@@ -1,8 +1,49 @@
+import { getAccessToken } from "@/lib/api";
+
 const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
+
+export type Row = Record<string, any>;
+
+const camelKey = (k: string) => k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+
+/** snake_case D1 row → camelCase (top-level keys only; JSON blobs are left intact). */
+export function camelRow<T = Row>(row: Row | null | undefined): T {
+  const out: Row = {};
+  if (row) for (const [k, v] of Object.entries(row)) out[camelKey(k)] = v;
+  return out as T;
+}
+
+export const camelRows = <T = Row>(rows: Row[] | null | undefined): T[] => (rows ?? []).map((r) => camelRow<T>(r));
+
+/**
+ * Coerce any stored timestamp to a Date. Handles ISO strings, SQLite
+ * `datetime('now')` strings (UTC without a zone), epoch ms/seconds, Date,
+ * and legacy Firestore Timestamp shapes found in imported data.
+ */
+export function toDate(v: unknown): Date | null {
+  if (v == null || v === "") return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === "number") return new Date(v < 1e12 ? v * 1000 : v);
+  if (typeof v === "string") {
+    const s = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v) ? v.replace(" ", "T") + "Z" : v;
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof v === "object") {
+    const o = v as any;
+    if (typeof o.toDate === "function") return o.toDate();
+    const secs = o.seconds ?? o._seconds;
+    if (typeof secs === "number") return new Date(secs * 1000);
+  }
+  return null;
+}
+
+export const toMillis = (v: unknown): number => toDate(v)?.getTime() ?? 0;
 
 async function dbFetch<T>(action: string, body?: unknown, accessToken?: string): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  const token = accessToken ?? getAccessToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}/db?action=${action}`, {
     method: "POST",
     headers,
@@ -75,26 +116,19 @@ export async function getWalletLedger(
   return dbFetch("get-wallet-ledger", opts ?? {}, accessToken);
 }
 
-export async function getAnnouncements(
-  accessToken?: string,
-): Promise<Record<string, any>[]> {
-  const res = await dbFetch<{ announcements: Record<string, any>[] }>(
-    "get-announcements",
-    {},
-    accessToken,
-  );
-  return res.announcements ?? [];
+export async function getAnnouncements(limit?: number): Promise<Row[]> {
+  const res = await dbFetch<{ announcements: Row[] }>("get-announcements", { limit });
+  return camelRows(res.announcements);
 }
 
-export async function saveAnnouncement(
-  announcement: Record<string, any>,
-  accessToken: string,
-): Promise<void> {
-  await dbFetch("save-announcement", announcement, accessToken);
+/** Create (no id) or update an announcement. Returns its id. */
+export async function saveAnnouncement(announcement: Row): Promise<string> {
+  const res = await dbFetch<{ id: string }>("save-announcement", announcement);
+  return res.id;
 }
 
-export async function deleteAnnouncement(id: string, accessToken: string): Promise<void> {
-  await dbFetch("delete-announcement", { id }, accessToken);
+export async function deleteAnnouncement(id: string): Promise<void> {
+  await dbFetch("delete-announcement", { id });
 }
 
 export async function getNotifications(

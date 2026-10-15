@@ -25,6 +25,21 @@ function parseSettingsData(row: Record<string, unknown> | null): Record<string, 
   try { return JSON.parse(String(data || "{}")); } catch { return {}; }
 }
 
+// Copy only whitelisted body fields into a row. `map` is { bodyKey: column }.
+// Body keys never become SQL identifiers, so callers can't inject column names.
+function pick(body: Record<string, any>, map: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, col] of Object.entries(map)) {
+    if (body[k] === undefined) continue;
+    const v = body[k];
+    out[col] = typeof v === "boolean" ? (v ? 1 : 0) : v;
+  }
+  return out;
+}
+
+// Attempt logs written by the client (claim/wheel/top-up diagnostics).
+const ATTEMPT_KINDS = ["claimAttempts", "wheelAttempts", "topUpAttempts"];
+
 // Raw D1 handle for queries not supported by the CRUD helpers (OR, LIKE)
 function rawDb() {
   const b = (getBindings() as any).DB;
@@ -151,20 +166,29 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Announcements ─────────────────────────────────────────────────────────
       case "get-announcements": {
-        const announcements = await queryDocs("announcements", [["enabled", "=", 1]], { orderBy: "created_at", orderDir: "DESC" });
+        const lim = Math.min(200, Math.max(1, Number(body.limit) || 100));
+        const announcements = await queryDocs("announcements", [["enabled", "=", 1]], { orderBy: "created_at", orderDir: "DESC", limit: lim });
         return json({ success: true, announcements });
       }
 
       case "save-announcement": {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const { id, ...rest } = body;
+        const fields = pick(body, {
+          title: "title", content: "content", type: "type", enabled: "enabled",
+          order: "order_num", imageUrl: "image_url", pinned: "pinned",
+        });
         const now = NOW();
-        if (id) {
-          await patchDoc("announcements", id, { ...rest, updated_at: now });
-        } else {
-          await insertDoc("announcements", { id: newId(), ...rest, created_at: now, updated_at: now });
+        if (body.id) {
+          await patchDoc("announcements", String(body.id), { ...fields, updated_at: now });
+          return json({ success: true, id: String(body.id) });
         }
-        return json({ success: true });
+        const id = newId();
+        await insertDoc("announcements", {
+          id, ...fields, created_by: caller.uid,
+          created_by_name: String(body.createdByName || caller.email || ""),
+          created_at: now, updated_at: now,
+        });
+        return json({ success: true, id });
       }
 
       case "delete-announcement": {
@@ -266,13 +290,14 @@ export default async function handler(req: Request): Promise<Response> {
         const WINDOW_MS = 60_000;
         const now = Date.now();
         const row = await getDoc("rate_limits", bucket);
-        if (!row || Number(row.reset_at) < now) {
-          await setDoc("rate_limits", bucket, { bucket_id: bucket, count: 1, reset_at: now + WINDOW_MS });
+        const windowStart = row?.window_start ? new Date(String(row.window_start)).getTime() : 0;
+        if (!row || windowStart + WINDOW_MS < now) {
+          await setDoc("rate_limits", bucket, { bucket_id: bucket, count: 1, window_start: new Date(now).toISOString(), updated_at: NOW() });
           return json({ success: true, allowed: true, retryAfterMs: 0, remaining: MAX - 1 });
         }
         const count = Number(row.count) + 1;
-        await patchDoc("rate_limits", bucket, { count });
-        const resetAt = Number(row.reset_at);
+        await patchDoc("rate_limits", bucket, { count, updated_at: NOW() });
+        const resetAt = windowStart + WINDOW_MS;
         return json({
           success: true,
           allowed: count <= MAX,
@@ -330,12 +355,16 @@ export default async function handler(req: Request): Promise<Response> {
       case "safe-add-history": {
         if (!caller) return json({ success: true });
         const { collectionName, payload } = body;
-        if (!collectionName || typeof payload !== "object") return json({ success: true });
+        if (!ATTEMPT_KINDS.includes(collectionName) || typeof payload !== "object" || !payload) return json({ success: true });
         try {
-          await insertDoc(String(collectionName), {
+          await insertDoc("attempt_logs", {
             id: newId(),
-            ...payload,
-            created_at: payload.created_at ?? NOW(),
+            kind: collectionName,
+            user_id: caller.uid,
+            attempt_id: payload.attemptId ? String(payload.attemptId) : null,
+            status: payload.status ? String(payload.status) : null,
+            data: JSON.stringify(payload),
+            created_at: NOW(),
           });
         } catch { /* silent */ }
         return json({ success: true });

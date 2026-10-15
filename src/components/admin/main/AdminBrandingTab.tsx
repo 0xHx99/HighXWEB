@@ -4,8 +4,7 @@ import AdminSection from "../shared/AdminSection";
 import { AdminTabProps } from "../shared/AdminTabProps";
 import ImageUploadField from "../shared/ImageUploadField";
 import { type HeroBannerConfig, type TickerConfig } from "@/contexts/SiteSettingsContext";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy } from "firebase/firestore";
+import { getAnnouncements } from "@/lib/db";
 
 const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const [tickerAnnouncements, setTickerAnnouncements] = useState<{ id: string; title: string }[]>([]);
@@ -13,9 +12,8 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   useEffect(() => {
     const loadAnn = async () => {
       try {
-        const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"));
-        const snap = await getDocs(q);
-        setTickerAnnouncements(snap.docs.map(d => ({ id: d.id, title: (d.data() as any).title || "" })));
+        const rows = await getAnnouncements();
+        setTickerAnnouncements(rows.map(a => ({ id: a.id, title: a.title || "" })));
       } catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("AdminBrandingTab.loadAnnouncements", err, "warn"); }
     };
     loadAnn();

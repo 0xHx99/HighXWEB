@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as fbLimit } from "firebase/firestore";
+import { getAnnouncements } from "@/lib/db";
 import { Zap, ChevronRight } from "lucide-react";
 
 interface Announcement { id: string; title: string; content: string; }
@@ -17,9 +16,7 @@ const AnnouncementTickerV2 = () => {
   useEffect(() => {
     (async () => {
       try {
-        const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), fbLimit(10));
-        const snap = await getDocs(q);
-        setAnnouncements(snap.docs.map(d => ({ id: d.id, ...d.data() } as Announcement)));
+        setAnnouncements((await getAnnouncements(10)) as Announcement[]);
       } catch (err) { console.error("Ticker load error:", err); }
     })();
   }, []);

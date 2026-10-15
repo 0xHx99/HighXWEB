@@ -6,8 +6,7 @@ import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { X, ExternalLink, ArrowRight, ChevronRight, Volume2, LogIn, Megaphone, Star, Package, Wallet, Navigation, Users, BoxesIcon, ShoppingCart, Wrench, RefreshCw, ShoppingBag } from "lucide-react";
 import logo from "@/assets/logo.png";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as fbLimit } from "firebase/firestore";
+import { getAnnouncements, toDate } from "@/lib/db";
 import { cachedQuery, invalidateCache } from "@/lib/firestoreCache";
 import TypingText from "@/components/TypingText";
 import Reveal, { RevealGroup } from "@/components/Reveal";
@@ -86,9 +85,7 @@ const Index = () => {
     const load = async () => {
       try {
         const loaded = await cachedQuery("index-announcements", async () => {
-          const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), fbLimit(5));
-          const snap = await getDocs(q);
-          return snap.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement));
+          return (await getAnnouncements(5)) as Announcement[];
         }, 5 * 60 * 1000);
         setAnnouncements(loaded);
         if (loaded.length > 0 && settings.ticker?.popupEnabled !== false) {
@@ -113,7 +110,8 @@ const Index = () => {
 
   const formatDate = (ts: any) => {
     if (!ts) return "";
-    const date = ts.toDate?.() || new Date(ts);
+    const date = toDate(ts);
+    if (!date) return "";
     return date.toLocaleDateString("th-TH", { month: "short", day: "numeric" });
   };
 

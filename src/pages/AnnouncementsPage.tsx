@@ -4,8 +4,7 @@ import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, roleHasPermission } from "@/contexts/SiteSettingsContext";
 import { Megaphone, Plus, Trash2, Save, Pin } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, addDoc, deleteDoc, doc, query, orderBy, serverTimestamp } from "firebase/firestore";
+import { getAnnouncements, saveAnnouncement, deleteAnnouncement, toDate } from "@/lib/db";
 import ImageUploadField from "@/components/admin/shared/ImageUploadField";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
@@ -33,9 +32,7 @@ const AnnouncementsPage = () => {
 
   const loadAnnouncements = async () => {
     try {
-      const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"));
-      const snapshot = await getDocs(q);
-      setAnnouncements(snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)));
+      setAnnouncements((await getAnnouncements()) as Announcement[]);
     } catch (err) { console.error("Failed to load announcements:", err); }
     setLoading(false);
   };
@@ -45,23 +42,23 @@ const AnnouncementsPage = () => {
     if (!user || !profile) return;
     setSaving(true);
     try {
-      await addDoc(collection(db, "announcements"), { title: title.trim(), content: content.trim(), imageUrl: imageUrl.trim() || null, pinned, createdBy: user.uid, createdByName: profile.displayName || profile.email || "", createdAt: serverTimestamp() });
+      await saveAnnouncement({ title: title.trim(), content: content.trim(), imageUrl: imageUrl.trim() || null, pinned, createdByName: profile.displayName || profile.email || "" });
       toast.success("สร้างประกาศสำเร็จ!");
       setTitle(""); setContent(""); setImageUrl(""); setPinned(false); setShowForm(false);
       loadAnnouncements();
       try { await logActivity(user, profile, "announcement_create", `สร้างประกาศ: ${title.trim()}`); } catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("Announcements.logActivity", err, "warn"); }
     } catch (err: any) {
-      if (err?.code === "permission-denied") toast.error("คุณไม่มีสิทธิ์สร้างประกาศ");
+      if (/permission/i.test(err?.message || "")) toast.error("คุณไม่มีสิทธิ์สร้างประกาศ");
       else toast.error("ไม่สามารถสร้างประกาศได้");
     } finally { setSaving(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("ต้องการลบประกาศนี้?")) return;
-    try { await deleteDoc(doc(db, "announcements", id)); setAnnouncements((p) => p.filter((a) => a.id !== id)); toast.success("ลบสำเร็จ"); } catch { toast.error("ไม่สามารถลบได้"); }
+    try { await deleteAnnouncement(id); setAnnouncements((p) => p.filter((a) => a.id !== id)); toast.success("ลบสำเร็จ"); } catch { toast.error("ไม่สามารถลบได้"); }
   };
 
-  const formatDate = (ts: any) => { if (!ts) return ""; const d = ts.toDate?.() || new Date(ts); return d.toLocaleDateString("th-TH", { year: "numeric", month: "long", day: "numeric" }); };
+  const formatDate = (ts: any) => { if (!ts) return ""; const d = toDate(ts); if (!d) return ""; return d.toLocaleDateString("th-TH", { year: "numeric", month: "long", day: "numeric" }); };
   const sorted = [...announcements].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
 
   return (
