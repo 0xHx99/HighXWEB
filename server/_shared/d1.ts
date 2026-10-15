@@ -61,6 +61,7 @@ function deserializeRow(row: Record<string, unknown>): Record<string, unknown> {
 // a different column. We derive the PK column from the table name.
 
 const PK_MAP: Record<string, string> = {
+  users: "uid",
   wallets: "user_id",
   ip_geo_cache: "ip",
   otp_codes: "user_id",
