@@ -9,8 +9,7 @@ import RedirectToLogin from "@/components/RedirectToLogin";
 import { Wallet, ArrowUpRight, ArrowDownRight, Clock, Search, Filter, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, query, where, orderBy, getDocs, limit } from "firebase/firestore";
+import { getMyTopUps, getMyWalletTransactions } from "@/lib/db";
 
 interface WalletTransaction {
   id: string;
@@ -57,19 +56,12 @@ const WalletHistoryPage = () => {
     try {
       const allTx: WalletTransaction[] = [];
 
-      const topUpQ = query(
-        collection(db, "topUpHistory"),
-        where("userId", "==", user.uid),
-        orderBy("createdAt", "desc"),
-        limit(100)
-      );
-      const topUpSnap = await getDocs(topUpQ);
-      topUpSnap.docs.forEach(d => {
-        const data = d.data();
+      const topUps = await getMyTopUps(100);
+      topUps.forEach(data => {
         const isAdmin = !!data.adminBy;
         const method = isAdmin ? "admin" : (data.method || "slip");
         allTx.push({
-          id: d.id,
+          id: data.id,
           type: isAdmin ? "admin_credit" : "topup",
           method,
           provider: data.provider,
@@ -84,18 +76,11 @@ const WalletHistoryPage = () => {
       });
 
       // Load wallet transactions (purchases)
-      const txQ = query(
-        collection(db, "walletTransactions"),
-        where("userId", "==", user.uid),
-        orderBy("createdAt", "desc"),
-        limit(100)
-      );
       try {
-        const txSnap = await getDocs(txQ);
-        txSnap.docs.forEach(d => {
-          const data = d.data();
+        const txs = await getMyWalletTransactions(100);
+        txs.filter(data => data.type === "purchase").forEach(data => {
           allTx.push({
-            id: d.id,
+            id: data.id,
             type: "purchase",
             amount: -Math.abs(data.amount),
             description: data.description || "ซื้อสินค้า",

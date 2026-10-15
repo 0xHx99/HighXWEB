@@ -14,7 +14,7 @@ export interface CreditInput {
   userName?: string;
   amount: number;
   gross?: number;
-  type: "topup_bank" | "topup_truewallet" | "topup_voucher" | "topup_giftcode" | "topup_qr" | "referral";
+  type: "topup_bank" | "topup_truewallet" | "topup_voucher" | "topup_giftcode" | "topup_qr" | "topup_reconcile_approve" | "referral";
   method: string;
   refId: string;
   description: string;
@@ -104,17 +104,25 @@ const TOPUP_COLS: Record<string, string> = {
   error: "error", attemptId: "attempt_id",
 };
 
-export async function recordTopUpAttempt(input: Record<string, unknown>) {
+/** Split loose top-up fields into real top_up_history columns + a JSON `meta` blob. */
+export function topUpRow(input: Record<string, unknown>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
   const meta: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     if (v === undefined) continue;
     const col = TOPUP_COLS[k];
-    if (col) row[col] = v; else meta[k] = v;
+    if (col) row[col] = typeof v === "object" && v !== null ? JSON.stringify(v) : v;
+    else meta[k] = v;
   }
   if (!row.type && row.method) row.type = row.method;
+  if (!row.status) row.status = "pending";
+  row.amount = Number(row.amount ?? 0) || 0;
+  return { ...row, meta: JSON.stringify(meta) };
+}
+
+export async function recordTopUpAttempt(input: Record<string, unknown>) {
   try {
-    await insertDoc("top_up_history", { id: newId(), source: "server", created_at: NOW(), ...row, meta: JSON.stringify(meta) });
+    await insertDoc("top_up_history", { id: newId(), source: "server", created_at: NOW(), ...topUpRow(input) });
   } catch (e) {
     console.warn("recordTopUpAttempt failed", e);
   }

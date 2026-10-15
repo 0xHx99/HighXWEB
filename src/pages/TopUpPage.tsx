@@ -13,8 +13,6 @@ import TopUpVoucher from "@/components/topup/TopUpVoucher";
 import TopUpGiftCode from "@/components/topup/TopUpGiftCode";
 import TopUpQR from "@/components/topup/TopUpQR";
 
-import { db } from "@/lib/firebase";
-import { collection, addDoc, doc, getDoc, setDoc, updateDoc, increment, serverTimestamp, query, where, getDocs, limit, runTransaction } from "firebase/firestore";
 import { applyLedger, generateAttemptId } from "@/lib/walletLedger";
 import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
@@ -154,10 +152,8 @@ const TopUpPage = () => {
     const attachment = imageAttachment(type === "bank" ? "bank-slip" : "truewallet-slip", slipFile.slipImage);
 
     try {
-      const { getIdToken } = await import("@/lib/firebaseIdToken");
-      const idToken = await getIdToken();
       const { data, error } = await api.functions.invoke('verify-slip', {
-        body: { action: "topup", type, base64: slipFile.slipImage, idToken },
+        body: { action: "topup", type, base64: slipFile.slipImage },
       });
       if (error) throw new Error(error.message);
       if (!data?.slipData) {
@@ -272,13 +268,13 @@ const TopUpPage = () => {
     // Defensive history-write helper: never let a logging failure swallow the attempt
     const safeAddHistory = async (payload: any) => {
       try {
-        await safeAddTopUpHistory({ ...payload, createdAt: serverTimestamp() });
+        await safeAddTopUpHistory(payload);
       } catch (e) {
         logError("voucher.addHistory", e);
         // Retry once after short delay
         try {
           await new Promise(r => setTimeout(r, 800));
-          await safeAddTopUpHistory({ ...payload, createdAt: serverTimestamp(), retryWrite: true });
+          await safeAddTopUpHistory({ ...payload, retryWrite: true });
         } catch (e2) { logError("voucher.addHistory.retry", e2); }
       }
     };
@@ -577,10 +573,8 @@ const TopUpPage = () => {
                 try {
                   // Server-side redemption: edge function (service account) validates
                   // the code, checks per-user duplicate guard, and increments usedCount.
-                  const idToken = await user!.getIdToken();
                   const { data, error } = await api.functions.invoke("redeem-giftcode", {
                     body: { code: giftCodeInput.trim() },
-                    headers: { Authorization: `Bearer ${idToken}` },
                   });
                   if (error) throw error;
                   if (!data?.success) {

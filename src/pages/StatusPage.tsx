@@ -4,7 +4,6 @@ import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Wifi, 
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { api } from "@/lib/api";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
-import { firebaseConfig } from "@/lib/config";
 
 interface ServiceStatus {
   name: string;
@@ -44,7 +43,7 @@ const StatusPage = () => {
     setLoading(true);
     try {
       const { data, error } = await api.functions.invoke("health-check", {
-        body: { projectId: firebaseConfig.projectId },
+        body: {},
       });
       if (error) throw error;
       setHealth(data as HealthResponse);

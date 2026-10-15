@@ -4,7 +4,7 @@
 
 import { verifyJwtRequest, corsHeaders, authErrorResponse, AuthError } from "./_shared/jwtAuth.ts";
 import { newId, getDoc, setDoc, patchDoc, deleteDoc, insertDoc, queryDocs, countDocs } from "./_shared/d1.ts";
-import { creditWallet } from "./_shared/wallet.ts";
+import { creditWallet, topUpRow } from "./_shared/wallet.ts";
 import { getBindings } from "./_shared/runtime.ts";
 
 const ADMIN_ROLES = ["owner", "admin"];
@@ -46,6 +46,16 @@ async function publicUser(uid: string): Promise<Record<string, unknown> | null> 
 
 async function siteSettings(): Promise<Record<string, any>> {
   return parseSettingsData(await getDoc("site_settings", "site"));
+}
+
+// A client-reported top-up history row. Always tagged source=client so it can
+// never enter the manual-review (credit) queue, and pinned to the caller
+// unless an admin writes it.
+function clientTopUp(input: Record<string, any>, caller: { uid: string; role: string }): Record<string, unknown> {
+  const { createdAt: _c, created_at: _c2, source: _s, id: _i, ...rest } = input || {};
+  const row = topUpRow(rest);
+  if (!ADMIN_ROLES.includes(caller.role) || !row.user_id) row.user_id = caller.uid;
+  return { id: newId(), ...row, source: "client", created_at: NOW() };
 }
 
 // Attempt logs written by the client (claim/wheel/top-up diagnostics).
@@ -317,8 +327,10 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Ledger ────────────────────────────────────────────────────────────────
       case "apply-ledger": {
-        if (!caller) return json({ success: false, error: "unauthorized" });
-        const targetUid = (body.userId && ADMIN_ROLES.includes(caller.role)) ? String(body.userId) : caller.uid;
+        // Credits real money — admins only. Customers are credited by the
+        // verify-slip / redeem-* / topup-qr handlers after provider checks.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const targetUid = body.userId ? String(body.userId) : caller.uid;
         const amount = Number(body.amount);
         if (!amount || amount <= 0) return json({ success: false, error: "invalid amount" });
         const VALID_TYPES = ["topup_bank", "topup_truewallet", "topup_voucher", "topup_giftcode", "topup_qr", "referral"] as const;
@@ -343,7 +355,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (!caller) return json({ success: false, error: "unauthorized" });
         await insertDoc("wallet_ledger", {
           id: newId(),
-          user_id: String(body.userId || caller.uid),
+          user_id: (body.userId && ADMIN_ROLES.includes(caller.role)) ? String(body.userId) : caller.uid,
           type: String(body.type || ""),
           amount: Number(body.amount || 0),
           balance_before: Number(body.balanceBefore ?? 0),
@@ -381,39 +393,15 @@ export default async function handler(req: Request): Promise<Response> {
 
       case "add-topup-history": {
         if (!caller) return json({ success: false, error: "unauthorized" });
-        await insertDoc("top_up_history", {
-          id: newId(),
-          user_id: String(body.userId || caller.uid),
-          status: String(body.status || "success"),
-          type: String(body.type || ""),
-          amount: Number(body.amount || 0),
-          credit_amount: Number(body.creditAmount ?? body.credit_amount ?? body.amount ?? 0),
-          ref_id: body.refId ?? body.ref_id ?? null,
-          ledger_id: body.ledgerId ?? body.ledger_id ?? null,
-          meta: JSON.stringify(typeof body.meta === "object" ? body.meta : {}),
-          source: "client",
-          created_at: NOW(),
-        });
+        await insertDoc("top_up_history", clientTopUp(body, caller));
         return json({ success: true });
       }
 
       case "flush-topup-history": {
         if (!caller) return json({ success: false, error: "unauthorized" });
         const items: any[] = Array.isArray(body.items) ? body.items : [];
-        await Promise.all(items.map((item) =>
-          insertDoc("top_up_history", {
-            id: newId(),
-            user_id: String(item.userId || caller!.uid),
-            status: String(item.status || "success"),
-            type: String(item.type || ""),
-            amount: Number(item.amount || 0),
-            credit_amount: Number(item.creditAmount ?? item.credit_amount ?? item.amount ?? 0),
-            ref_id: item.refId ?? item.ref_id ?? null,
-            ledger_id: item.ledgerId ?? item.ledger_id ?? null,
-            meta: JSON.stringify(typeof item.meta === "object" ? item.meta : {}),
-            source: "client",
-            created_at: NOW(),
-          }).catch(() => {})
+        await Promise.all(items.slice(0, 50).map((item) =>
+          insertDoc("top_up_history", clientTopUp(item, caller!)).catch(() => {})
         ));
         return json({ success: true });
       }
@@ -953,6 +941,109 @@ export default async function handler(req: Request): Promise<Response> {
         if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const rows = await rawDb().prepare("SELECT date, used, remaining FROM thunder_usage ORDER BY date DESC LIMIT 30").bind().all<Record<string, unknown>>();
         return json({ success: true, history: rows.results ?? [] });
+      }
+
+      // ── Wallet / top-up history (reads) ──────────────────────────────────────
+      case "my-topup-history": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const lim = Math.min(200, Math.max(1, Number(body.limit) || 100));
+        const rows = await rawDb().prepare("SELECT * FROM top_up_history WHERE user_id = ? ORDER BY created_at DESC LIMIT ?").bind(caller.uid, lim).all<Record<string, unknown>>();
+        return json({ success: true, topups: rows.results ?? [] });
+      }
+
+      case "my-wallet-transactions": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const lim = Math.min(200, Math.max(1, Number(body.limit) || 100));
+        const rows = await rawDb().prepare("SELECT * FROM wallet_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?").bind(caller.uid, lim).all<Record<string, unknown>>();
+        return json({ success: true, transactions: rows.results ?? [] });
+      }
+
+      case "admin-wallet-transactions": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
+        const rows = await rawDb().prepare(
+          "SELECT wt.*, COALESCE(wt.user_email, u.email) AS user_email, COALESCE(wt.user_name, u.display_name) AS user_name FROM wallet_transactions wt LEFT JOIN users u ON wt.user_id = u.uid ORDER BY wt.created_at DESC LIMIT ?",
+        ).bind(lim).all<Record<string, unknown>>();
+        return json({ success: true, transactions: rows.results ?? [] });
+      }
+
+      // ── Manual review (redeemed voucher but credit failed) ───────────────────
+      case "admin-review-queue": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const rows = await rawDb().prepare(
+          `SELECT th.*, COALESCE(th.user_email, u.email) AS user_email, COALESCE(th.user_name, u.display_name) AS user_name
+           FROM top_up_history th LEFT JOIN users u ON th.user_id = u.uid
+           WHERE th.status = 'failed_after_redeem' AND th.source = 'server'
+           ORDER BY th.created_at DESC LIMIT 500`,
+        ).bind().all<Record<string, unknown>>();
+        return json({ success: true, records: rows.results ?? [] });
+      }
+
+      case "admin-review-topup": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const id = String(body.id || "");
+        const row = id ? await getDoc("top_up_history", id) : null;
+        if (!row || row.status !== "failed_after_redeem" || row.source !== "server") return json({ success: false, error: "record not reviewable" });
+        if (row.review_status) return json({ success: false, error: "already reviewed" });
+        const actorName = String(body.actorName || caller.email);
+        if (body.decision === "approve") {
+          const amount = Number(row.credit_amount) || Number(row.amount) || 0;
+          if (amount <= 0) return json({ success: false, error: "invalid amount" });
+          const target = await publicUser(String(row.user_id));
+          // refId is unique per record, so a double click can't credit twice.
+          const credit = await creditWallet({
+            uid: String(row.user_id), email: target?.email as string | undefined, userName: (target?.display_name || target?.email) as string | undefined,
+            amount, type: "topup_reconcile_approve", method: String(row.method || row.type || "manual"),
+            refId: `reconcile_${id}`, description: `อนุมัติด้วยตนเอง — เดิมจาก ${row.method || "?"} (Ref: ${row.ref_id || "-"})`,
+            meta: { originalDocId: id, reviewer: caller.uid },
+          });
+          if (!credit.ok) return json({ success: false, error: credit.code });
+          await patchDoc("top_up_history", id, { review_status: "approved", reviewed_by: caller.uid, reviewed_by_name: actorName, reviewed_at: NOW(), status: "success" });
+          return json({ success: true, balanceAfter: credit.balanceAfter });
+        }
+        if (body.decision === "reject") {
+          await patchDoc("top_up_history", id, { review_status: "rejected", reviewed_by: caller.uid, reviewed_by_name: actorName, reviewed_at: NOW(), reject_reason: String(body.reason || "") });
+          return json({ success: true });
+        }
+        return json({ success: false, error: "decision must be approve or reject" });
+      }
+
+      // ── Slip verification log + auto-ban self check ──────────────────────────
+      case "log-slip-verification": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const { transRef, result, amount, ...rest } = body || {};
+        await insertDoc("slip_verify_logs", {
+          id: newId(), user_id: caller.uid, ref_id: transRef ? String(transRef).slice(0, 200) : null,
+          status: String(result || "failed").slice(0, 32), amount: Number(amount) || 0,
+          meta: JSON.stringify({ ...rest, userEmail: caller.email }), created_at: NOW(),
+        });
+        return json({ success: true });
+      }
+
+      case "self-check-auto-ban": {
+        // Bans the caller when recent wrong-account / duplicate slips exceed the
+        // configured threshold. Computed server-side from server-written rows.
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const s = await siteSettings();
+        if (s.autoBanEnabled === false) return json({ success: true, banned: false });
+        const maxAttempts = Number(s.autoBanMaxAttempts) || 3;
+        const windowHours = Number(s.autoBanWindowHours ?? 24);
+        const includeWrong = s.autoBanIncludeWrongAccount !== false;
+        const includeDup = s.autoBanIncludeDuplicate !== false;
+        const since = new Date(Date.now() - windowHours * 3_600_000).toISOString();
+        const rows = (await rawDb().prepare(
+          "SELECT status, error FROM top_up_history WHERE user_id = ? AND source = 'server' AND created_at > ? AND status IN ('failed', 'duplicate')",
+        ).bind(caller.uid, since).all<{ status: string; error: string | null }>()).results ?? [];
+        let wrong = 0, dup = 0;
+        for (const r of rows) {
+          const err = String(r.error || "").toLowerCase();
+          if (includeWrong && r.status === "failed" && (err.includes("ปลายทางไม่ตรง") || err.includes("ไม่ได้โอนเข้า"))) wrong++;
+          if (includeDup && r.status === "duplicate") dup++;
+        }
+        if (wrong + dup < maxAttempts) return json({ success: true, banned: false });
+        const reason = `ระบบแบนอัตโนมัติ: สลิปบัญชีผิด ${wrong} ครั้ง, สลิปซ้ำ ${dup} ครั้ง ใน ${windowHours} ชม. (รวม ${wrong + dup} ครั้ง)`;
+        await patchDoc("users", caller.uid, { banned: 1, banned_reason: reason, banned_at: NOW(), updated_at: NOW() });
+        return json({ success: true, banned: true, reason });
       }
 
       default:

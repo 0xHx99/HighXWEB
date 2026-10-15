@@ -5,9 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, where, doc, updateDoc, serverTimestamp, limit as flimit } from "firebase/firestore";
-import { applyLedger, generateAttemptId } from "@/lib/walletLedger";
+import { adminGetReviewQueue, adminReviewTopUp } from "@/lib/db";
 import { logActivity } from "@/lib/activityLogger";
 import { toast } from "sonner";
 import { AlertTriangle, Check, X, RefreshCw, Search, ShieldCheck, Wallet } from "lucide-react";
@@ -46,9 +44,7 @@ const AdminReconcilePage = () => {
   const load = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "topUpHistory"), where("needsManualReview", "==", true), flimit(500));
-      const snap = await getDocs(q);
-      const rows = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) } as ReviewRecord));
+      const rows = (await adminGetReviewQueue()) as ReviewRecord[];
       rows.sort((a, b) => (b.createdAt?.toDate?.()?.getTime?.() || 0) - (a.createdAt?.toDate?.()?.getTime?.() || 0));
       setRecords(rows);
     } catch (e) {
@@ -77,24 +73,8 @@ const AdminReconcilePage = () => {
     if (!confirm(`อนุมัติเครดิต ฿${amt.toLocaleString()} ให้ ${r.userName || r.userEmail}?`)) return;
     setBusyId(r.id);
     try {
-      const attemptId = generateAttemptId("recon");
-      await applyLedger({
-        userId: r.userId, userEmail: r.userEmail, userName: r.userName,
-        amount: amt, type: "topup_reconcile_approve",
-        description: `อนุมัติด้วยตนเอง — เดิมจาก ${r.method || "?"} (Ref: ${r.transRef || "-"})`,
-        refId: r.transRef || r.id, method: r.method,
-        actorId: user.uid, actorName: profile?.displayName || profile?.email || "",
-        meta: { attemptId, originalAttemptId: r.attemptId, originalDocId: r.id },
-      });
-      await updateDoc(doc(db, "topUpHistory", r.id), {
-        reviewStatus: "approved",
-        reviewedBy: user.uid,
-        reviewedByName: profile?.displayName || profile?.email || "",
-        reviewedAt: serverTimestamp(),
-        needsManualReview: false,
-        status: "success",
-        reconcileAttemptId: attemptId,
-      });
+      // Server credits the wallet (idempotent per record) and marks it approved
+      await adminReviewTopUp(r.id, "approve", { actorName: profile?.displayName || profile?.email || "" });
       await logActivity(user, profile, "admin_credit", `อนุมัติเครดิตจากการตรวจสอบ ฿${amt.toLocaleString()} ให้ ${r.userName || r.userEmail} (Ref: ${r.transRef})`);
       toast.success("อนุมัติสำเร็จ");
       load();
@@ -110,14 +90,7 @@ const AdminReconcilePage = () => {
     if (reason === null) return;
     setBusyId(r.id);
     try {
-      await updateDoc(doc(db, "topUpHistory", r.id), {
-        reviewStatus: "rejected",
-        reviewedBy: user.uid,
-        reviewedByName: profile?.displayName || profile?.email || "",
-        reviewedAt: serverTimestamp(),
-        rejectReason: reason || "",
-        needsManualReview: false,
-      });
+      await adminReviewTopUp(r.id, "reject", { reason: reason || "", actorName: profile?.displayName || profile?.email || "" });
       await logActivity(user, profile, "admin_credit", `ปฏิเสธคำขอเติมเงิน Ref: ${r.transRef} (${reason || "-"})`);
       toast.success("ปฏิเสธแล้ว");
       load();

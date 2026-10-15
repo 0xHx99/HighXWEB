@@ -8,8 +8,7 @@ import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { History, Search, Filter, Download, CheckCircle, XCircle, AlertTriangle, RefreshCw, CreditCard, Smartphone, Gift, Banknote } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as firestoreLimit } from "firebase/firestore";
+import { adminGetTopUpHistory, toTopUpDoc } from "@/lib/db";
 import * as XLSX from "xlsx";
 
 interface TopUpRecord {
@@ -54,9 +53,8 @@ const AllTopUpHistoryPage = () => {
   const loadRecords = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "topUpHistory"), firestoreLimit(500));
-      const snap = await getDocs(q);
-      const data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as TopUpRecord));
+      const { topups } = await adminGetTopUpHistory({ limit: 500 });
+      const data = topups.map((r) => toTopUpDoc(r) as TopUpRecord);
       data.sort((a, b) => {
         const ta = a.createdAt?.toDate?.()?.getTime() || 0;
         const tb = b.createdAt?.toDate?.()?.getTime() || 0;

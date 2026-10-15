@@ -110,3 +110,11 @@ CREATE TABLE IF NOT EXISTS thunder_usage (
   remaining INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Manual review of top-ups whose voucher was redeemed but credit failed
+ALTER TABLE top_up_history ADD COLUMN review_status TEXT;
+ALTER TABLE top_up_history ADD COLUMN reviewed_by TEXT;
+ALTER TABLE top_up_history ADD COLUMN reviewed_by_name TEXT;
+ALTER TABLE top_up_history ADD COLUMN reviewed_at TEXT;
+ALTER TABLE top_up_history ADD COLUMN reject_reason TEXT;
+CREATE INDEX IF NOT EXISTS idx_topup_status ON top_up_history (status, created_at);

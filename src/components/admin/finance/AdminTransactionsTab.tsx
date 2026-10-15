@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { AdminTabProps } from "../shared/AdminTabProps";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as firestoreLimit } from "firebase/firestore";
+import { adminGetTopUpHistory, adminGetWalletTransactions, toTopUpDoc } from "@/lib/db";
 import { toast } from "sonner";
 import { cleanupOldTopUpHistory } from "@/lib/activityLogger";
 
@@ -17,11 +16,11 @@ const AdminTransactionsTab = ({ form }: AdminTabProps) => {
   const loadAllTransactions = async () => {
     setTxLoading(true);
     try {
-      const topUpSnap = await getDocs(query(collection(db, "topUpHistory"), orderBy("createdAt", "desc"), firestoreLimit(200)));
-      setAllTopUps(topUpSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const { topups } = await adminGetTopUpHistory({ limit: 200 });
+      // admin-topup-history already camelCases; toTopUpDoc flattens meta + wraps dates
+      setAllTopUps(topups.map(toTopUpDoc));
       try {
-        const purchaseSnap = await getDocs(query(collection(db, "walletTransactions"), orderBy("createdAt", "desc"), firestoreLimit(200)));
-        setAllPurchases(purchaseSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+        setAllPurchases(await adminGetWalletTransactions(200));
       } catch { setAllPurchases([]); }
     } catch (err) { console.error(err); }
     finally { setTxLoading(false); }

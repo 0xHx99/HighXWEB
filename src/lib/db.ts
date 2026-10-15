@@ -581,3 +581,69 @@ export async function getThunderUsageHistory(): Promise<{ date: string; used: nu
   const res = await dbFetch<{ history: { date: string; used: number; remaining: number }[] }>("thunder-usage-history");
   return res.history ?? [];
 }
+
+// ── Top-up & wallet history ───────────────────────────────────────────────────
+
+const parseMeta = (v: unknown): Row => {
+  if (v && typeof v === "object") return v as Row;
+  if (typeof v === "string" && v.startsWith("{")) { try { return JSON.parse(v); } catch { /* fallthrough */ } }
+  return {};
+};
+
+/** A `top_up_history` row → the Firestore topUpHistory shape (meta fields flattened). */
+export function toTopUpDoc(r: Row): Row {
+  const row = camelRow<Row>(r);
+  const meta = parseMeta(row.meta);
+  const method = String(row.method || meta.method || row.type || "").replace(/^topup_/, "");
+  return {
+    ...meta,
+    ...row,
+    method,
+    transRef: row.refId ?? meta.transRef,
+    errorMessage: meta.errorMessage ?? row.error ?? undefined,
+    createdAt: toTimestamp(row.createdAt),
+    reviewedAt: toTimestamp(row.reviewedAt),
+    needsManualReview: row.status === "failed_after_redeem" && row.source === "server" && !row.reviewStatus,
+  };
+}
+
+export const toWalletTxDoc = (r: Row): Row => {
+  const row = camelRow<Row>(r);
+  return { ...row, createdAt: toTimestamp(row.createdAt) };
+};
+
+export async function getMyTopUps(limit = 100): Promise<Row[]> {
+  const res = await dbFetch<{ topups: Row[] }>("my-topup-history", { limit });
+  return (res.topups ?? []).map(toTopUpDoc);
+}
+
+export async function getMyWalletTransactions(limit = 100): Promise<Row[]> {
+  const res = await dbFetch<{ transactions: Row[] }>("my-wallet-transactions", { limit });
+  return (res.transactions ?? []).map(toWalletTxDoc);
+}
+
+export async function adminGetWalletTransactions(limit = 200): Promise<Row[]> {
+  const res = await dbFetch<{ transactions: Row[] }>("admin-wallet-transactions", { limit });
+  return (res.transactions ?? []).map(toWalletTxDoc);
+}
+
+export async function adminGetReviewQueue(): Promise<Row[]> {
+  const res = await dbFetch<{ records: Row[] }>("admin-review-queue");
+  return (res.records ?? []).map(toTopUpDoc);
+}
+
+export async function adminReviewTopUp(
+  id: string,
+  decision: "approve" | "reject",
+  opts: { reason?: string; actorName?: string } = {},
+): Promise<void> {
+  await dbFetch("admin-review-topup", { id, decision, ...opts });
+}
+
+export async function logSlipVerificationApi(entry: Row): Promise<void> {
+  await dbFetch("log-slip-verification", entry);
+}
+
+export async function selfCheckAutoBan(): Promise<{ banned: boolean; reason?: string }> {
+  return dbFetch("self-check-auto-ban");
+}
