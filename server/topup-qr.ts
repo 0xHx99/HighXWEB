@@ -1,23 +1,16 @@
 // topup-qr: create / status / webhook for QR-based PromptPay top-ups
 // Providers: plernpay, rdcw, promptpay (pure fallback - generates QR locally)
-import { getCallerRole } from "./_shared/firebaseAuth.ts";
+import { verifyJwtRequest, getCallerRole, corsHeaders } from "./_shared/jwtAuth.ts";
 import { creditWallet } from "./_shared/wallet.ts";
+import { getDoc, setDoc, patchDoc } from "./_shared/d1.ts";
 import { loadStoredProviderConfig, saveStoredProviderConfig, type ProviderCreds } from "./_shared/providerConfig.ts";
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
 
 const cleanEnv = (value: string | undefined | null) => {
   const v = (value || '').trim();
   return !v || v === 'PLACEHOLDER_VALUE_TO_BE_REPLACED' ? '' : v;
 };
 
-const FIREBASE_PROJECT_ID = cleanEnv(Deno.env.get('VITE_FIREBASE_PROJECT_ID'));
-const FIREBASE_SA = cleanEnv(Deno.env.get('FIREBASE_SERVICE_ACCOUNT'));
-
-// Provider credentials live in Firestore secureConfig/topupProviders (was Supabase Postgres).
+// Provider credentials live in D1 secure_config (was Supabase Postgres).
 const loadConfigFromPg = loadStoredProviderConfig;
 const saveConfigToPg = saveStoredProviderConfig;
 
@@ -57,116 +50,7 @@ function generatePromptPayQR(target: string, amount: number): string {
   return payload + ppCRC16(payload);
 }
 
-// ─────────── Firestore REST helpers (service account) ───────────
-let cachedToken: { token: string; exp: number } | null = null;
-async function gcpAccessToken(): Promise<string> {
-  if (cachedToken && Date.now() < cachedToken.exp - 60_000) return cachedToken.token;
-  if (!FIREBASE_SA) throw new Error('FIREBASE_SERVICE_ACCOUNT not configured');
-  // Support both raw JSON and base64-encoded JSON for the service account secret
-  const raw = FIREBASE_SA.trim();
-  let sa: any;
-  try {
-    sa = JSON.parse(raw.startsWith('{') ? raw : atob(raw));
-  } catch (e) {
-    throw new Error('FIREBASE_SERVICE_ACCOUNT ไม่ใช่ JSON หรือ base64-JSON ที่ถูกต้อง');
-  }
-  const now = Math.floor(Date.now() / 1000);
-  const header = { alg: 'RS256', typ: 'JWT' };
-  const claim = {
-    iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/datastore',
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now, exp: now + 3600,
-  };
-  const b64u = (s: string) => btoa(s).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
-  const unsigned = b64u(JSON.stringify(header)) + '.' + b64u(JSON.stringify(claim));
-  const pem = sa.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s+/g, '');
-  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
-  const sigB64 = btoa(String.fromCharCode(...sig)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
-  const jwt = unsigned + '.' + sigB64;
-  const r = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
-  });
-  const j = await r.json();
-  if (!j.access_token) throw new Error('Failed to get GCP token: ' + JSON.stringify(j));
-  cachedToken = { token: j.access_token, exp: Date.now() + (j.expires_in * 1000) };
-  return j.access_token;
-}
-
-function getServiceAccountProjectId(): string | null {
-  if (!FIREBASE_SA) return null;
-  try {
-    const raw = FIREBASE_SA.trim();
-    const sa = JSON.parse(raw.startsWith('{') ? raw : atob(raw));
-    return cleanEnv(sa.project_id) || null;
-  } catch { return null; }
-}
-
-function getFirestoreProjectId(): string {
-  const projectId = FIREBASE_PROJECT_ID || getServiceAccountProjectId();
-  if (!projectId) throw new Error('server missing valid Firebase project id');
-  return projectId;
-}
-
-const FS_BASE = () => `https://firestore.googleapis.com/v1/projects/${getFirestoreProjectId()}/databases/(default)/documents`;
-
-function toFsValue(v: any): any {
-  if (v === null || v === undefined) return { nullValue: null };
-  if (typeof v === 'string') return { stringValue: v };
-  if (typeof v === 'boolean') return { booleanValue: v };
-  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: v.toString() } : { doubleValue: v };
-  if (v instanceof Date) return { timestampValue: v.toISOString() };
-  if (Array.isArray(v)) return { arrayValue: { values: v.map(toFsValue) } };
-  if (typeof v === 'object') return { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, vv]) => [k, toFsValue(vv)])) } };
-  return { stringValue: String(v) };
-}
-function fromFsValue(f: any): any {
-  if (!f) return null;
-  if ('nullValue' in f) return null;
-  if ('stringValue' in f) return f.stringValue;
-  if ('booleanValue' in f) return f.booleanValue;
-  if ('integerValue' in f) return parseInt(f.integerValue);
-  if ('doubleValue' in f) return f.doubleValue;
-  if ('timestampValue' in f) return f.timestampValue;
-  if ('arrayValue' in f) return (f.arrayValue.values || []).map(fromFsValue);
-  if ('mapValue' in f) return Object.fromEntries(Object.entries(f.mapValue.fields || {}).map(([k, v]) => [k, fromFsValue(v)]));
-  return null;
-}
-
-async function fsCreate(coll: string, id: string, data: Record<string, any>) {
-  const token = await gcpAccessToken();
-  const fields = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toFsValue(v)]));
-  const r = await fetch(`${FS_BASE()}/${coll}?documentId=${encodeURIComponent(id)}`, {
-    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields }),
-  });
-  if (!r.ok) throw new Error(`Firestore create failed: ${await r.text()}`);
-  return await r.json();
-}
-async function fsGet(coll: string, id: string): Promise<Record<string, any> | null> {
-  const token = await gcpAccessToken();
-  const r = await fetch(`${FS_BASE()}/${coll}/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`Firestore get failed: ${await r.text()}`);
-  const j = await r.json();
-  return Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, fromFsValue(v)]));
-}
-async function fsUpdate(coll: string, id: string, data: Record<string, any>) {
-  const token = await gcpAccessToken();
-  const fields = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toFsValue(v)]));
-  const mask = Object.keys(data).map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
-  const r = await fetch(`${FS_BASE()}/${coll}/${encodeURIComponent(id)}?${mask}`, {
-    method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields }),
-  });
-  if (!r.ok) throw new Error(`Firestore update failed: ${await r.text()}`);
-  return await r.json();
-}
-
-// ─────────── Provider Config (Firestore secureConfig, env fallback) ───────────
+// ─────────── Provider Config (D1 secure_config, env fallback) ───────────
 let cachedConfig: { value: ProviderCreds; exp: number } | null = null;
 async function getProviderConfig(): Promise<ProviderCreds> {
   if (cachedConfig && Date.now() < cachedConfig.exp) return cachedConfig.value;
@@ -326,67 +210,11 @@ async function testProvider(provider: string): Promise<{ ok: boolean; message: s
   }
 }
 
-// ─────────── Owner verification (Firebase ID token) ───────────
-let cachedFirebaseJwks: { keys: JsonWebKey[]; exp: number } | null = null;
-
-function decodeB64Url(input: string): Uint8Array {
-  const normalized = input.replaceAll('-', '+').replaceAll('_', '/');
-  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
-  return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
-}
-
-function decodeJwtPart<T = any>(part: string): T {
-  return JSON.parse(new TextDecoder().decode(decodeB64Url(part))) as T;
-}
-
-async function getFirebaseJwks(): Promise<JsonWebKey[]> {
-  if (cachedFirebaseJwks && Date.now() < cachedFirebaseJwks.exp) return cachedFirebaseJwks.keys;
-  const r = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
-  if (!r.ok) throw new Error(`fetch Firebase public keys failed: HTTP ${r.status}`);
-  const j = await r.json();
-  const maxAge = /max-age=(\d+)/i.exec(r.headers.get('cache-control') || '')?.[1];
-  cachedFirebaseJwks = {
-    keys: j.keys || [],
-    exp: Date.now() + (Number(maxAge || 3600) * 1000),
-  };
-  return cachedFirebaseJwks.keys;
-}
-
-async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string }> {
-  // Accept either the env-configured project ID or the one in the service-account JSON
-  const expectedProjects = new Set<string>();
-  if (FIREBASE_PROJECT_ID) expectedProjects.add(FIREBASE_PROJECT_ID);
-  const saPid = getServiceAccountProjectId();
-  if (saPid) expectedProjects.add(saPid);
-  if (expectedProjects.size === 0) throw new Error('server missing VITE_FIREBASE_PROJECT_ID');
-  const parts = idToken.split('.');
-  if (parts.length !== 3) throw new Error('invalid JWT format');
-  const header = decodeJwtPart<{ alg?: string; kid?: string }>(parts[0]);
-  const payload = decodeJwtPart<{ sub?: string; aud?: string; iss?: string; exp?: number; iat?: number }>(parts[1]);
-  if (header.alg !== 'RS256' || !header.kid) throw new Error('unsupported JWT header');
-  const keyJwk = (await getFirebaseJwks()).find((k: any) => k.kid === header.kid);
-  if (!keyJwk) throw new Error('Firebase public key not found for token');
-  const key = await crypto.subtle.importKey('jwk', keyJwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-  const verified = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, decodeB64Url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
-  if (!verified) throw new Error('invalid JWT signature');
-  const now = Math.floor(Date.now() / 1000);
-  if (!payload.exp || payload.exp <= now) throw new Error('token expired');
-  if (!payload.iat || payload.iat > now + 300) throw new Error('invalid token issue time');
-  if (!payload.aud || !expectedProjects.has(payload.aud)) {
-    throw new Error(`token audience mismatch (got ${payload.aud}, expected one of ${[...expectedProjects].join(',')})`);
-  }
-  if (!payload.iss || payload.iss !== `https://securetoken.google.com/${payload.aud}`) throw new Error('token issuer mismatch');
-  if (!payload.sub || payload.sub.length > 128) throw new Error('token missing uid');
-  return { uid: payload.sub };
-}
-
-// Provider credentials are payment secrets: only a Firestore owner may read
-// or change them. (Previously ANY signed-in customer could load or replace
-// them, e.g. swap the PlernPay merchant to redirect payments.)
-async function verifyOwner(idToken: string | undefined): Promise<{ ok: boolean; uid?: string; reason?: string }> {
-  if (!idToken) return { ok: false, reason: 'missing idToken' };
+// ─────────── Owner verification ───────────
+// Provider credentials are payment secrets: only an owner role may read or change them.
+async function verifyOwner(req: Request): Promise<{ ok: boolean; uid?: string; reason?: string }> {
   try {
-    const { uid } = await verifyFirebaseIdToken(idToken);
+    const { uid } = await verifyJwtRequest(req);
     if ((await getCallerRole(uid)) !== 'owner') return { ok: false, reason: 'owner only' };
     return { ok: true, uid };
   } catch (e) {
@@ -407,14 +235,14 @@ export default async function handler(req: Request): Promise<Response> {
       const body = await req.json().catch(() => ({}));
       const reference = body.reference || body.userRef || body.merchantRef;
       if (!reference) return err('reference missing', 'BAD_REQUEST');
-      const session = await fsGet('qrTopUpSessions', reference);
+      const session = await getDoc('qr_top_up_sessions', reference);
       if (!session) return err('session not found', 'NOT_FOUND');
       // Never trust the webhook body (anyone can POST here). Treat it only as
       // a hint and ask the provider for the real status.
-      if (session.status !== 'pending' || session.provider !== 'plernpay' || !session.providerRef) return ok({ ok: true });
-      const live = await statusPlernPay(session.providerRef);
+      if (session.status !== 'pending' || session.provider !== 'plernpay' || !session.provider_ref) return ok({ ok: true });
+      const live = await statusPlernPay(session.provider_ref);
       if (live !== 'pending') {
-        await fsUpdate('qrTopUpSessions', reference, { status: live, paidAt: live === 'paid' ? new Date() : null });
+        await patchDoc('qr_top_up_sessions', reference, { status: live, paid_at: live === 'paid' ? new Date().toISOString() : null });
       }
       console.log(`[topup-qr] webhook ${reference} -> verified ${live}`);
       return ok({ ok: true });
@@ -425,10 +253,9 @@ export default async function handler(req: Request): Promise<Response> {
       const body = await req.json();
       const { provider = 'promptpay', amount, promptpayTarget } = body;
 
-      // Require signed-in Firebase user; bind session to verified UID (ignore client-supplied userId)
       let userId: string;
       try {
-        const verified = await verifyFirebaseIdToken(String(body.idToken || ""));
+        const verified = await verifyJwtRequest(req);
         userId = verified.uid;
       } catch (e) {
         return err(`unauthorized: ${e instanceof Error ? e.message : String(e)}`, 'UNAUTHORIZED');
@@ -442,9 +269,16 @@ export default async function handler(req: Request): Promise<Response> {
       else if (p === 'rdcw') result = await createRDCW({ provider: p, amount, userId, promptpayTarget });
       else result = await createPromptPay({ provider: 'promptpay', amount, userId, promptpayTarget });
 
-      await fsCreate('qrTopUpSessions', result.reference, {
-        userId, amount, provider: p, status: 'pending', qrPayload: result.qrPayload,
-        providerRef: result.providerRef || '', createdAt: new Date(), expiresAt: result.expiresAt, credited: false,
+      await setDoc('qr_top_up_sessions', result.reference, {
+        id: result.reference,
+        user_id: userId,
+        amount,
+        provider: p,
+        status: 'pending',
+        qr_payload: result.qrPayload,
+        provider_ref: result.providerRef || '',
+        expires_at: result.expiresAt,
+        credited: 0,
       });
       return ok({ success: true, ...result, provider: p });
     }
@@ -454,19 +288,19 @@ export default async function handler(req: Request): Promise<Response> {
       const body = await req.json();
       const reference = body.reference;
       if (!reference) return err('reference required', 'BAD_REQUEST');
-      const session = await fsGet('qrTopUpSessions', reference);
+      const session = await getDoc('qr_top_up_sessions', reference);
       if (!session) return err('session not found', 'NOT_FOUND');
 
       // Local expiry check FIRST — avoid calling PlernPay for already-expired QR
-      if (session.status === 'pending' && session.expiresAt && new Date(session.expiresAt).getTime() < Date.now()) {
-        await fsUpdate('qrTopUpSessions', reference, { status: 'expired' });
+      if (session.status === 'pending' && session.expires_at && new Date(session.expires_at).getTime() < Date.now()) {
+        await patchDoc('qr_top_up_sessions', reference, { status: 'expired' });
         session.status = 'expired';
       }
       // If still pending and provider supports polling, refresh from upstream
-      if (session.status === 'pending' && session.provider === 'plernpay' && session.providerRef) {
-        const live = await statusPlernPay(session.providerRef);
+      if (session.status === 'pending' && session.provider === 'plernpay' && session.provider_ref) {
+        const live = await statusPlernPay(session.provider_ref);
         if (live !== 'pending') {
-          await fsUpdate('qrTopUpSessions', reference, { status: live, paidAt: live === 'paid' ? new Date() : null });
+          await patchDoc('qr_top_up_sessions', reference, { status: live, paid_at: live === 'paid' ? new Date().toISOString() : null });
           session.status = live;
         }
       }
@@ -479,23 +313,22 @@ export default async function handler(req: Request): Promise<Response> {
       const reference = body.reference;
       if (!reference) return err('reference required', 'BAD_REQUEST');
 
-      // Verify caller and ensure session belongs to them
       let callerUid: string;
       try {
-        const verified = await verifyFirebaseIdToken(String(body.idToken || ""));
+        const verified = await verifyJwtRequest(req);
         callerUid = verified.uid;
       } catch (e) {
         return err(`unauthorized: ${e instanceof Error ? e.message : String(e)}`, 'UNAUTHORIZED');
       }
 
-      const session = await fsGet('qrTopUpSessions', reference);
+      const session = await getDoc('qr_top_up_sessions', reference);
       if (!session) return err('session not found', 'NOT_FOUND');
-      if (session.userId !== callerUid) return err('session does not belong to caller', 'FORBIDDEN');
+      if (session.user_id !== callerUid) return err('session does not belong to caller', 'FORBIDDEN');
       if (session.credited) return ok({ success: true, alreadyCredited: true });
       if (session.status !== 'paid') return err('session ยังไม่ paid', 'NOT_PAID');
       // Re-confirm with the provider before money moves (the status may have
       // been set by the old unauthenticated webhook).
-      if (session.provider !== 'plernpay' || (await statusPlernPay(session.providerRef)) !== 'paid') {
+      if (session.provider !== 'plernpay' || (await statusPlernPay(session.provider_ref)) !== 'paid') {
         return err('ยืนยันการชำระเงินกับผู้ให้บริการไม่ได้', 'NOT_VERIFIED');
       }
       const amount = Number(session.amount) || 0;
@@ -506,14 +339,14 @@ export default async function handler(req: Request): Promise<Response> {
         history: { provider: session.provider },
       });
       if (!credited.ok && credited.code !== 'DUPLICATE_REF') return err('เติมเงินไม่สำเร็จ กรุณาลองใหม่', credited.code);
-      await fsUpdate('qrTopUpSessions', reference, { credited: true, creditedAt: new Date() });
+      await patchDoc('qr_top_up_sessions', reference, { credited: 1, credited_at: new Date().toISOString() });
       if (!credited.ok) return ok({ success: true, alreadyCredited: true });
       return ok({ success: true, amount, balanceAfter: credited.balanceAfter });
     }
 
     if (action === 'test_provider') {
       const body = await req.json().catch(() => ({}));
-      const v = await verifyOwner(body.idToken);
+      const v = await verifyOwner(req);
       if (!v.ok) return err(`unauthorized: ${v.reason}`, 'UNAUTHORIZED');
       cachedConfig = null; // force re-fetch latest creds
       const result = await testProvider(String(body.provider || '').toLowerCase());
@@ -521,20 +354,18 @@ export default async function handler(req: Request): Promise<Response> {
     }
 
     if (action === 'has_owner') {
-      const v = await verifyOwner((await req.json().catch(() => ({}))).idToken);
+      const v = await verifyOwner(req);
       if (!v.ok) return err(`unauthorized: ${v.reason}`, 'UNAUTHORIZED');
-      // Ownership is the Firestore role; the caller just proved they are one.
       return ok({ success: true, hasOwner: true, count: 1, latestClaimedAt: null, latestUid: v.uid, owners: [{ uid: v.uid }] });
     }
 
     if (action === 'claim_owner') {
-      // Ownership comes from the Firestore role now; self-claiming is disabled.
-      return err('ปิดการใช้งานแล้ว สิทธิ์เจ้าของมาจาก role ใน Firestore', 'GONE');
+      // Self-claiming is disabled. Owner role is assigned via D1 user record.
+      return err('ปิดการใช้งานแล้ว สิทธิ์เจ้าของมาจาก role ใน D1', 'GONE');
     }
 
     if (action === 'load_config') {
-      const body = await req.json().catch(() => ({}));
-      const v = await verifyOwner(body.idToken);
+      const v = await verifyOwner(req);
       if (!v.ok) return err(`unauthorized: ${v.reason}`, 'UNAUTHORIZED');
       const stored = (await loadConfigFromPg()) as any;
       const env = Deno.env.toObject();
@@ -568,7 +399,7 @@ export default async function handler(req: Request): Promise<Response> {
 
     if (action === 'save_config') {
       const body = await req.json().catch(() => ({}));
-      const v = await verifyOwner(body.idToken);
+      const v = await verifyOwner(req);
       if (!v.ok) return err(`unauthorized: ${v.reason}`, 'UNAUTHORIZED');
       if (!body.config || typeof body.config !== 'object') return err('config required', 'BAD_REQUEST');
       await saveConfigToPg(body.config, v.uid!);

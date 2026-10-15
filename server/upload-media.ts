@@ -7,7 +7,7 @@
 // are stored under <bucket>/<uid>/..., and only the uploader or an admin may
 // delete them. Public URL = MEDIA_PUBLIC_URL + "/" + key.
 
-import { verifyFirebaseRequest, getCallerRole, authErrorResponse } from "./_shared/firebaseAuth.ts";
+import { verifyJwtRequest, getCallerRole, authErrorResponse } from "./_shared/jwtAuth.ts";
 import { getBindings } from "./_shared/runtime.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -22,7 +22,7 @@ const RULES: Record<string, { roles: string[]; maxBytes: number; types: RegExp }
 export default async function handler(req: Request): Promise<Response> {
   let uid: string;
   try {
-    uid = (await verifyFirebaseRequest(req)).uid;
+    uid = (await verifyJwtRequest(req)).uid;
   } catch (e) {
     return authErrorResponse(e);
   }

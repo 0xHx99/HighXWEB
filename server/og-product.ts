@@ -1,14 +1,12 @@
 // Dynamic Open Graph meta server for product share links.
-// Fetches product info from public Firestore (settings/site) and returns
+// Fetches product info from D1 site_settings and returns
 // HTML with OG/Twitter meta tags. Browsers are auto-redirected to the SPA route.
 //
-// Usage:
-//   https://<project>.supabase.co/functions/v1/og-product?id=<productId>
-//   https://<project>.supabase.co/functions/v1/og-product?id=<productId>&to=<siteOrigin>
-//
-// Optional `to` overrides the redirect target origin. Defaults to https://hightxclient.com
+// Usage: /api/og-product?id=<productId>&to=<siteOrigin>
+// Optional `to` overrides the redirect target origin.
 
-const FIREBASE_PROJECT_ID = "hightxclient";
+import { getDoc } from "./_shared/d1.ts";
+
 const DEFAULT_ORIGIN = "https://hightxclient.com";
 const DEFAULT_BRAND = "HightXClient";
 
@@ -16,25 +14,6 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
-
-// Firestore REST returns {fields:{key:{stringValue|integerValue|...}}}
-function fsValue(v: any): any {
-  if (v == null) return null;
-  if ("stringValue" in v) return v.stringValue;
-  if ("integerValue" in v) return Number(v.integerValue);
-  if ("doubleValue" in v) return Number(v.doubleValue);
-  if ("booleanValue" in v) return v.booleanValue;
-  if ("nullValue" in v) return null;
-  if ("arrayValue" in v) return (v.arrayValue.values || []).map(fsValue);
-  if ("mapValue" in v) {
-    const out: any = {};
-    const fields = v.mapValue.fields || {};
-    for (const k of Object.keys(fields)) out[k] = fsValue(fields[k]);
-    return out;
-  }
-  if ("timestampValue" in v) return v.timestampValue;
-  return null;
-}
 
 function escapeHtml(s: string): string {
   return String(s)
@@ -125,14 +104,13 @@ export default async function handler(req: Request): Promise<Response> {
       return new Response("Missing product id", { status: 400, headers: corsHeaders });
     }
 
-    // Fetch settings/site from public Firestore REST
-    const fsUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/site`;
-    const fsRes = await fetch(fsUrl);
-    if (!fsRes.ok) {
+    // Fetch settings from D1
+    const settingsRow = await getDoc("site_settings", "site");
+    if (!settingsRow) {
       return new Response("Failed to load settings", { status: 200, headers: corsHeaders });
     }
-    const fsDoc = await fsRes.json();
-    const data = fsValue({ mapValue: { fields: fsDoc.fields } }) || {};
+    let data: Record<string, any> = {};
+    try { data = typeof settingsRow.data === "string" ? JSON.parse(settingsRow.data) : (settingsRow.data as any || {}); } catch {}
     const products: any[] = Array.isArray(data.products) ? data.products : [];
     const product = products.find((p) => p && p.id === productId);
 
