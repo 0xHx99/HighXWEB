@@ -1,26 +1,19 @@
-import React, { createContext, useContext, useEffect, useState, useRef } from "react";
-import { auth, db } from "@/lib/firebase";
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import {
+  loginWithEmail,
+  registerWithEmail,
+  logoutUser,
+  refreshAccessToken,
+  loginWithGoogle,
+  impersonateUser,
+  type AuthUser,
+} from "@/lib/auth";
+import { getUserBanStatus, getSettings } from "@/lib/db";
+import { setAccessToken } from "@/lib/api";
 import { logActivity } from "@/lib/activityLogger";
 import { sendWebhook, getClientInfo, parseUserAgent } from "@/lib/webhookSender";
 import { loginEmbed, signupEmbed, maskEmail, maskIp, isPiiMaskingEnabled } from "@/lib/webhookTemplates";
 import { logError } from "@/lib/errorLogger";
-
-import {
-  onAuthStateChanged, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut, 
-  User, 
-  updateProfile, 
-  sendEmailVerification, 
-  sendPasswordResetEmail,
-  sendSignInLinkToEmail,
-  isSignInWithEmailLink,
-  signInWithEmailLink,
-  GoogleAuthProvider,
-  signInWithPopup,
-} from "firebase/auth";
-import { doc, getDoc, setDoc, onSnapshot } from "firebase/firestore";
 import { AlertTriangle, Ban } from "lucide-react";
 
 export type UserRole = "owner" | "admin" | "moderator" | "reseller" | "hightxcrew" | "vip" | "user";
@@ -53,7 +46,7 @@ export const ROLE_BADGE_STYLES: Record<UserRole, string> = {
   moderator: "bg-gradient-to-r from-blue-500/20 to-indigo-500/20 text-blue-400 border-blue-500/30",
   reseller: "bg-gradient-to-r from-emerald-500/20 to-teal-500/20 text-emerald-400 border-emerald-500/30",
   hightxcrew: "bg-gradient-to-r from-orange-500/20 to-red-500/20 text-orange-400 border-orange-500/30",
-  vip: "bg-gradient-to-r from-purple-500/20 to-violet-500/20 text-purple-400 border-purple-500/30",
+  vip: "bg-gradient-to-r from-purple-500/20 to-violet-500/20 text-purple-400 border-violet-500/30",
   user: "bg-muted/30 text-muted-foreground border-border/30",
 };
 
@@ -68,12 +61,21 @@ export interface UserProfile {
 }
 
 const normalizeUserRole = (role: unknown): UserRole => {
-  const roleValue = typeof role === "string" ? role.toLowerCase().trim() : "";
-  return ROLE_HIERARCHY.includes(roleValue as UserRole) ? (roleValue as UserRole) : "user";
+  const v = typeof role === "string" ? role.toLowerCase().trim() : "";
+  return ROLE_HIERARCHY.includes(v as UserRole) ? (v as UserRole) : "user";
 };
 
+const authUserToProfile = (u: AuthUser): UserProfile => ({
+  uid: u.uid,
+  email: u.email,
+  displayName: u.displayName || u.email.split("@")[0],
+  role: normalizeUserRole(u.role),
+  banned: u.banned,
+  bannedReason: u.bannedReason,
+});
+
 interface AuthContextType {
-  user: User | null;
+  user: AuthUser | null;
   profile: UserProfile | null;
   realProfile: UserProfile | null;
   impersonating: boolean;
@@ -112,318 +114,278 @@ const AuthContext = createContext<AuthContextType>({
 
 export const useAuth = () => useContext(AuthContext);
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [impersonatedProfile, setImpersonatedProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-  // Track whether current auth change is from an actual login action (not page refresh)
-  const pendingLoginWebhookRef = useRef(false);
-
-  // Helper: send login webhook (fire-and-forget)
-  const fireLoginWebhook = (userProfile: UserProfile, method: string = "Email/Password") => {
-    (async () => {
-      try {
-        const siteSettingsRef = doc(db, "settings", "site");
-        const siteSettingsSnap = await getDoc(siteSettingsRef);
-        if (!siteSettingsSnap.exists()) return;
-
-        const siteSettings = siteSettingsSnap.data();
-        const clientInfo = await getClientInfo();
-        const mask = isPiiMaskingEnabled(siteSettings);
-        await sendWebhook(siteSettings, "login", [loginEmbed({
-          userName: userProfile.displayName || "-",
-          email: mask ? maskEmail(userProfile.email || "-") : (userProfile.email || "-"),
-          role: userProfile.role || "user",
-          method,
-          deviceInfo: parseUserAgent(clientInfo.userAgent),
-          ip: `\`${mask ? maskIp(clientInfo.ip) : clientInfo.ip}\``,
-          brandName: siteSettings.brandName || "System",
-        })]);
-      } catch (err) { logError("fireLoginWebhook", err); }
-    })();
-  };
-
-  // Popup state for ban notification (replaces window.alert + adds real-time kick)
-  const [bannedInfo, setBannedInfo] = useState<{ reason: string } | null>(null);
-  const banListenerRef = useRef<null | (() => void)>(null);
-
-  const forceSignOutBanned = async (reason: string) => {
-    setBannedInfo({ reason: reason || "ไม่ระบุเหตุผล" });
-    try { await signOut(auth); } catch (err) { logError("AuthContext.forceSignOutBanned", err); }
-    setUser(null);
-    setProfile(null);
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      // Tear down previous real-time ban listener on any auth change
-      if (banListenerRef.current) { banListenerRef.current(); banListenerRef.current = null; }
-
-      if (firebaseUser) {
-        try {
-          const docRef = doc(db, "users", firebaseUser.uid);
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            const data = docSnap.data() as Partial<UserProfile> & { role?: string };
-            // Check if user is banned
-            if (data.banned) {
-              await forceSignOutBanned(data.bannedReason || "");
-              return;
-            }
-            const normalizedProfile: UserProfile = {
-              uid: firebaseUser.uid,
-              email: data.email || firebaseUser.email || "",
-              displayName: data.displayName || firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "",
-              role: normalizeUserRole(data.role),
-              banned: data.banned || false,
-              bannedReason: data.bannedReason || "",
-            };
-            setProfile(normalizedProfile);
-            // Backfill only harmless profile fields. role/email are locked by
-            // Firestore rules for self-writes, and including them here made the
-            // whole write fail for legacy docs (and drop the user to "user").
-            const backfill: Partial<UserProfile> = {};
-            if (!data.displayName && normalizedProfile.displayName) backfill.displayName = normalizedProfile.displayName;
-            if (Object.keys(backfill).length) {
-              setDoc(docRef, backfill, { merge: true }).catch((err) => logError("AuthContext.backfillProfile", err));
-            }
-            
-            // Only fire login webhook if this was an actual login action (not page refresh)
-            if (pendingLoginWebhookRef.current) {
-              pendingLoginWebhookRef.current = false;
-              fireLoginWebhook(normalizedProfile, "Email/Password");
-            }
-
-          } else {
-            const newProfile: UserProfile = {
-              uid: firebaseUser.uid,
-              email: firebaseUser.email || "",
-              displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "",
-              role: "user",
-            };
-            await setDoc(docRef, newProfile);
-            setProfile(newProfile);
-          }
-          } catch (err) {
-           logError("AuthContext.loadProfile", err);
-           setProfile({
-             uid: firebaseUser.uid,
-             email: firebaseUser.email || "",
-             displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "",
-             role: "user",
-           });
-         } finally {
-           pendingLoginWebhookRef.current = false;
-         }
-         setUser(firebaseUser);
-
-         // Real-time ban listener — kicks user out instantly when admin bans them
-         try {
-           const liveRef = doc(db, "users", firebaseUser.uid);
-           banListenerRef.current = onSnapshot(liveRef, (snap) => {
-             if (!snap.exists()) return;
-             const d = snap.data() as Partial<UserProfile>;
-             if (d.banned && auth.currentUser?.uid === firebaseUser.uid) {
-               forceSignOutBanned(d.bannedReason || "");
-             }
-           }, (err) => logError("AuthContext.banListener", err));
-         } catch (err) { logError("AuthContext.banListener.setup", err); }
-      } else {
-        setUser(null);
-        setProfile(null);
-      }
-      setLoading(false);
-    });
-    return () => {
-      unsubscribe();
-      if (banListenerRef.current) { banListenerRef.current(); banListenerRef.current = null; }
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (cfg: {
+            client_id: string;
+            callback: (r: { credential: string }) => void;
+            auto_select?: boolean;
+          }) => void;
+          prompt: (notification?: unknown) => void;
+          cancel: () => void;
+        };
+      };
     };
+  }
+}
+
+const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [impersonatedUser, setImpersonatedUser] = useState<AuthUser | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [bannedInfo, setBannedInfo] = useState<{ reason: string } | null>(null);
+  const accessTokenRef = useRef<string | null>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const banPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const setToken = useCallback((token: string | null) => {
+    accessTokenRef.current = token;
+    setAccessToken(token);
   }, []);
 
+  const clearTimers = useCallback(() => {
+    if (refreshTimerRef.current) { clearTimeout(refreshTimerRef.current); refreshTimerRef.current = null; }
+    if (banPollRef.current) { clearInterval(banPollRef.current); banPollRef.current = null; }
+  }, []);
+
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = setTimeout(async () => {
+      const result = await refreshAccessToken();
+      if (result) {
+        setToken(result.accessToken);
+        setUser(result.user);
+        scheduleRefresh();
+      } else {
+        setToken(null);
+        setUser(null);
+        clearTimers();
+      }
+    }, 14 * 60 * 1000);
+  }, [setToken, clearTimers]);
+
+  const startBanPolling = useCallback((uid: string) => {
+    if (banPollRef.current) clearInterval(banPollRef.current);
+    banPollRef.current = setInterval(async () => {
+      const token = accessTokenRef.current;
+      if (!token) return;
+      try {
+        const status = await getUserBanStatus(uid, token);
+        if (status.banned) {
+          setBannedInfo({ reason: status.bannedReason || "ไม่ระบุเหตุผล" });
+          setToken(null);
+          setUser(null);
+          setImpersonatedUser(null);
+          clearTimers();
+        }
+      } catch { /* ignore */ }
+    }, 30_000);
+  }, [setToken, clearTimers]);
+
+  const applySession = useCallback(
+    (authUser: AuthUser, token: string) => {
+      setToken(token);
+      setUser(authUser);
+      scheduleRefresh();
+      startBanPolling(authUser.uid);
+    },
+    [setToken, scheduleRefresh, startBanPolling],
+  );
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const result = await refreshAccessToken();
+        if (result) {
+          applySession(result.user, result.accessToken);
+          if (normalizeUserRole(result.user.role) === "owner") {
+            const impUid = sessionStorage.getItem("impersonate_uid");
+            if (impUid) {
+              try {
+                const imp = await impersonateUser(result.accessToken, impUid);
+                setImpersonatedUser(imp.user);
+              } catch { sessionStorage.removeItem("impersonate_uid"); }
+            }
+          }
+        }
+      } catch { /* no saved session */ } finally {
+        setLoading(false);
+      }
+    })();
+    return clearTimers;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Initialize Google Identity Services
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+    if (!clientId) return;
+    const init = () => {
+      window.google?.accounts.id.initialize({
+        client_id: clientId,
+        callback: async (response) => {
+          if (!response.credential) return;
+          try {
+            const result = await loginWithGoogle(response.credential);
+            applySession(result.user, result.accessToken);
+            await fireLoginWebhook(result.user, result.accessToken, "Google Sign-In");
+          } catch (err) { logError("googleSignIn.callback", err); }
+        },
+      });
+    };
+    if (window.google) {
+      init();
+    } else {
+      const iv = setInterval(() => { if (window.google) { clearInterval(iv); init(); } }, 200);
+      return () => clearInterval(iv);
+    }
+  }, [applySession]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const fireLoginWebhook = async (authUser: AuthUser, token: string, method = "Email/Password") => {
+    try {
+      let siteSettings: any = {};
+      try { siteSettings = await getSettings(token); } catch {}
+      const clientInfo = await getClientInfo();
+      const mask = isPiiMaskingEnabled(siteSettings);
+      const profile = authUserToProfile(authUser);
+      await sendWebhook(siteSettings, "login", [loginEmbed({
+        userName: profile.displayName || "-",
+        email: mask ? maskEmail(profile.email || "-") : (profile.email || "-"),
+        role: profile.role || "user",
+        method,
+        deviceInfo: parseUserAgent(clientInfo.userAgent),
+        ip: `\`${mask ? maskIp(clientInfo.ip) : clientInfo.ip}\``,
+        brandName: siteSettings.brandName || "System",
+      })]);
+    } catch (err) { logError("fireLoginWebhook", err); }
+  };
 
   const login = async (email: string, password: string) => {
-    pendingLoginWebhookRef.current = true;
-    await signInWithEmailAndPassword(auth, email, password);
+    const result = await loginWithEmail(email, password);
+    applySession(result.user, result.accessToken);
+    await fireLoginWebhook(result.user, result.accessToken, "Email/Password");
   };
 
   const register = async (email: string, password: string, displayName: string) => {
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-    try { await updateProfile(cred.user, { displayName }); } catch (err) { logError("register.updateProfile", err); }
-    // Send verification email (don't let failure block signup webhook)
-    try { await sendEmailVerification(cred.user); } catch (err) { logError("register.sendEmailVerification", err); }
-    const newProfile: UserProfile = {
-      uid: cred.user.uid,
-      email: cred.user.email || email,
-      displayName,
-      role: "user",
-    };
-    await setDoc(doc(db, "users", cred.user.uid), newProfile);
-    setProfile(newProfile);
-    try { await logActivity(cred.user, newProfile, "user_register", `สมัครสมาชิกใหม่: ${displayName}`); } catch (err) { logError("register.logActivity", err); }
-    
-    // Signup webhook
+    const result = await registerWithEmail(email, password, displayName);
+    applySession(result.user, result.accessToken);
+    const profile = authUserToProfile(result.user);
+    try { await logActivity(result.user as any, profile, "user_register", `สมัครสมาชิกใหม่: ${displayName}`); } catch (err) { logError("register.logActivity", err); }
     try {
-      const siteSettingsRef = doc(db, "settings", "site");
-
-      const siteSettingsSnap = await getDoc(siteSettingsRef);
-      if (siteSettingsSnap.exists()) {
-        const siteSettings = siteSettingsSnap.data();
-        const clientInfo = await getClientInfo();
-        const mask = isPiiMaskingEnabled(siteSettings);
-        await sendWebhook(siteSettings, "signup", [signupEmbed({
-          userName: displayName || "-",
-          email: mask ? maskEmail(email || "-") : (email || "-"),
-          method: "Email + Password",
-          deviceInfo: parseUserAgent(clientInfo.userAgent),
-          ip: `\`${mask ? maskIp(clientInfo.ip) : clientInfo.ip}\``,
-          timezone: clientInfo.timezone,
-          language: clientInfo.language,
-          screenSize: clientInfo.screenSize,
-          referrer: document.referrer || undefined,
-          brandName: siteSettings.brandName || "System",
-          fieldsEnabled: siteSettings.signupEmbedFields,
-        })]);
-      }
+      let siteSettings: any = {};
+      try { siteSettings = await getSettings(result.accessToken); } catch {}
+      const clientInfo = await getClientInfo();
+      const mask = isPiiMaskingEnabled(siteSettings);
+      await sendWebhook(siteSettings, "signup", [signupEmbed({
+        userName: displayName || "-",
+        email: mask ? maskEmail(email || "-") : (email || "-"),
+        method: "Email + Password",
+        deviceInfo: parseUserAgent(clientInfo.userAgent),
+        ip: `\`${mask ? maskIp(clientInfo.ip) : clientInfo.ip}\``,
+        timezone: clientInfo.timezone,
+        language: clientInfo.language,
+        screenSize: clientInfo.screenSize,
+        referrer: document.referrer || undefined,
+        brandName: siteSettings.brandName || "System",
+        fieldsEnabled: siteSettings.signupEmbedFields,
+      })]);
     } catch (err) { logError("register.signupWebhook", err); }
   };
 
   const logout = async () => {
-    await signOut(auth);
-    setProfile(null);
+    const token = accessTokenRef.current;
+    if (token) await logoutUser(token);
+    setToken(null);
+    setUser(null);
+    setImpersonatedUser(null);
+    clearTimers();
+    try { sessionStorage.removeItem("impersonate_uid"); } catch {}
   };
 
   const resetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email);
+    const { forgotPassword } = await import("@/lib/auth");
+    await forgotPassword(email);
   };
 
   const resendVerification = async () => {
-    if (auth.currentUser && !auth.currentUser.emailVerified) {
-      await sendEmailVerification(auth.currentUser);
-    }
+    const token = accessTokenRef.current;
+    if (!token) return;
+    await fetch(`${API_BASE}/auth?action=send-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      credentials: "include",
+      body: JSON.stringify({}),
+    });
   };
 
   const sendEmailLink = async (email: string) => {
-    const actionCodeSettings = {
-      url: window.location.origin + "/login",
-      handleCodeInApp: true,
-    };
-    await sendSignInLinkToEmail(auth, email, actionCodeSettings);
-    window.localStorage.setItem("emailForSignIn", email);
+    await fetch(`${API_BASE}/auth?action=send-email-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    try { localStorage.setItem("emailForSignIn", email); } catch {}
   };
 
   const signInWithGoogle = async () => {
-    const provider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, provider);
-    const firebaseUser = result.user;
-    // Check/create profile in Firestore
-    const docRef = doc(db, "users", firebaseUser.uid);
-    const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) {
-      const newProfile: UserProfile = {
-        uid: firebaseUser.uid,
-        email: firebaseUser.email || "",
-        displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "",
-        role: "user",
-      };
-      await setDoc(docRef, newProfile);
-      setProfile(newProfile);
-      try { await logActivity(firebaseUser, newProfile, "user_register", `สมัครสมาชิกใหม่ (Google): ${newProfile.displayName}`); } catch (err) { logError("googleSignup.logActivity", err); }
-      
-      // Signup webhook for Google
-      try {
-        const siteSettingsRef = doc(db, "settings", "site");
-        const siteSettingsSnap = await getDoc(siteSettingsRef);
-        if (siteSettingsSnap.exists()) {
-          const siteSettings = siteSettingsSnap.data();
-          const clientInfo = await getClientInfo();
-          const mask = isPiiMaskingEnabled(siteSettings);
-          await sendWebhook(siteSettings, "signup", [signupEmbed({
-            userName: newProfile.displayName || "-",
-            email: mask ? maskEmail(newProfile.email || "-") : (newProfile.email || "-"),
-            method: "Google OAuth",
-            deviceInfo: parseUserAgent(clientInfo.userAgent),
-            ip: `\`${mask ? maskIp(clientInfo.ip) : clientInfo.ip}\``,
-            timezone: clientInfo.timezone,
-            language: clientInfo.language,
-            screenSize: clientInfo.screenSize,
-            referrer: document.referrer || undefined,
-            brandName: siteSettings.brandName || "System",
-            fieldsEnabled: siteSettings.signupEmbedFields,
-          })]);
-        }
-      } catch (err) { logError("googleSignup.webhook", err); }
-    } else {
-      // Existing user logging in via Google — fire login webhook
-      const data = docSnap.data() as Partial<UserProfile>;
-      const existingProfile: UserProfile = {
-        uid: firebaseUser.uid,
-        email: data.email || firebaseUser.email || "",
-        displayName: data.displayName || firebaseUser.displayName || "",
-        role: normalizeUserRole(data.role),
-      };
-      fireLoginWebhook(existingProfile, "Google Sign-In");
+    if (!window.google?.accounts?.id) {
+      throw new Error("Google Sign-In not available. Please reload the page.");
     }
+    window.google.accounts.id.prompt();
   };
-
-  const hasPermission = (requiredRole: UserRole): boolean => {
-    const activeProfile = impersonatedProfile || profile;
-    if (!activeProfile) return false;
-    const userRole = normalizeUserRole(activeProfile.role);
-    const userIndex = ROLE_HIERARCHY.indexOf(userRole);
-    const requiredIndex = ROLE_HIERARCHY.indexOf(requiredRole);
-    if (userIndex < 0 || requiredIndex < 0) return false;
-    return userIndex <= requiredIndex;
-  };
-
-  const isEmailVerified = user?.emailVerified ?? false;
 
   const startImpersonation = async (uid: string) => {
-    if (profile?.role !== "owner") { throw new Error("owner only"); }
-    if (!uid || uid === profile.uid) return;
-    try {
-      const snap = await getDoc(doc(db, "users", uid));
-      if (!snap.exists()) throw new Error("ไม่พบผู้ใช้");
-      const d = snap.data() as Partial<UserProfile>;
-      const imp: UserProfile = {
-        uid,
-        email: d.email || "",
-        displayName: d.displayName || "",
-        role: normalizeUserRole(d.role),
-      };
-      setImpersonatedProfile(imp);
-      try { localStorage.setItem("impersonate_uid", uid); } catch { /* ignore */ }
-    } catch (err) {
-      logError("AuthContext.startImpersonation", err);
-      throw err;
-    }
+    if (normalizeUserRole(user?.role) !== "owner") throw new Error("owner only");
+    if (!uid || uid === user?.uid) return;
+    const token = accessTokenRef.current;
+    if (!token) throw new Error("not authenticated");
+    const result = await impersonateUser(token, uid);
+    setImpersonatedUser(result.user);
+    try { sessionStorage.setItem("impersonate_uid", uid); } catch {}
   };
 
   const stopImpersonation = () => {
-    setImpersonatedProfile(null);
-    try { localStorage.removeItem("impersonate_uid"); } catch { /* ignore */ }
+    setImpersonatedUser(null);
+    try { sessionStorage.removeItem("impersonate_uid"); } catch {}
   };
 
-  // Rehydrate impersonation on page load (owner only)
-  useEffect(() => {
-    if (profile?.role !== "owner") { setImpersonatedProfile(null); return; }
-    try {
-      const uid = localStorage.getItem("impersonate_uid");
-      if (uid && !impersonatedProfile) startImpersonation(uid).catch(() => {});
-    } catch { /* ignore */ }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.uid, profile?.role]);
+  const hasPermission = (requiredRole: UserRole): boolean => {
+    const activeUser = impersonatedUser || user;
+    if (!activeUser) return false;
+    const userRole = normalizeUserRole(activeUser.role);
+    const ui = ROLE_HIERARCHY.indexOf(userRole);
+    const ri = ROLE_HIERARCHY.indexOf(requiredRole);
+    if (ui < 0 || ri < 0) return false;
+    return ui <= ri;
+  };
+
+  const activeUser = impersonatedUser || user;
+  const profile = activeUser ? authUserToProfile(activeUser) : null;
+  const realProfile = user ? authUserToProfile(user) : null;
+  const isEmailVerified = user?.emailVerified ?? false;
 
   return (
     <AuthContext.Provider value={{
-      user,
-      profile: impersonatedProfile || profile,
-      realProfile: profile,
-      impersonating: !!impersonatedProfile,
+      user: activeUser,
+      profile,
+      realProfile,
+      impersonating: !!impersonatedUser,
       startImpersonation,
       stopImpersonation,
-      loading, login, register, logout, resetPassword, resendVerification, sendEmailLink, signInWithGoogle, hasPermission, isEmailVerified
+      loading,
+      login,
+      register,
+      logout,
+      resetPassword,
+      resendVerification,
+      sendEmailLink,
+      signInWithGoogle,
+      hasPermission,
+      isEmailVerified,
     }}>
       {children}
       {bannedInfo && (

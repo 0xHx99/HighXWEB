@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
-import { auth, db } from "@/lib/firebase";
-import { doc, setDoc, onSnapshot, deleteField } from "firebase/firestore";
-import { onAuthStateChanged } from "firebase/auth";
+import { useAuth } from "@/contexts/AuthContext";
+import { getSettings, saveSettings } from "@/lib/db";
+import { getAccessToken } from "@/lib/api";
 import { TENANT_BRAND, TENANT_THEME, TENANT_HERO, TENANT_DEFAULT_CATEGORIES, TENANT_URLS } from "@/lib/tenantConfig";
 
 export type ParticleMode = "default" | "snow" | "stars" | "bubbles";
@@ -936,76 +936,40 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const setLivePreview = (patch: Partial<SiteSettings> | null) => setLivePreviewState(patch);
 
-  // Redeemable codes (giftCodes, coupons) live in siteSettingsPrivate/commerce,
-  // which only admins can read. The public settings/site doc is readable by
-  // anyone, so it must never carry them.
-  const privateRef = useRef<Partial<SiteSettings> | null>(null);
-  const legacyPublicRef = useRef<Partial<SiteSettings>>({});
-  const migratingRef = useRef(false);
+  const { profile } = useAuth();
+  const fetchedForUidRef = useRef<string | null | undefined>(undefined);
 
-  // One-time move of legacy codes out of the public doc. Runs only once both
-  // docs are known and the private one is readable (i.e. for admins); the
-  // public-doc delete needs owner rights, so other admins just skip it.
-  const migrateLegacyPrivate = () => {
-    const priv = privateRef.current;
-    const legacy = legacyPublicRef.current as any;
-    if (!priv || migratingRef.current) return;
-    const toStrip = PRIVATE_COMMERCE_KEYS.filter((k) => legacy[k] !== undefined);
-    if (!toStrip.length) return;
-    const toMove = toStrip.filter((k) => Array.isArray(legacy[k]) && !Array.isArray((priv as any)[k]));
-    migratingRef.current = true;
-    (async () => {
-      if (toMove.length) {
-        await setDoc(doc(db, "siteSettingsPrivate", "commerce"), Object.fromEntries(toMove.map((k) => [k, legacy[k]])), { merge: true });
-      }
-      await setDoc(doc(db, "settings", "site"), Object.fromEntries(toStrip.map((k) => [k, deleteField()])), { merge: true });
-    })()
-      .catch((err) => console.warn("[settings] private migration skipped:", err?.code || err))
-      .finally(() => { migratingRef.current = false; });
+  const fetchAndApplySettings = async () => {
+    try {
+      const token = getAccessToken() || undefined;
+      const raw = await getSettings(token) as Partial<SiteSettings>;
+      setSettings((prev) => ({
+        ...prev,
+        ...raw,
+        theme: { ...defaultTheme, ...prev.theme, ...(raw.theme || {}) },
+        products: raw.products ?? prev.products ?? [],
+        categories: raw.categories ?? prev.categories ?? defaultSettings.categories,
+        socialLinks: raw.socialLinks ?? prev.socialLinks ?? [],
+        permissions: raw.permissions ?? prev.permissions ?? DEFAULT_PERMISSIONS,
+        rolePermissions: raw.rolePermissions ?? prev.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS,
+      }));
+    } catch { /* use defaults */ } finally {
+      setLoading(false);
+    }
   };
 
+  // Initial fetch on mount
   useEffect(() => {
-    let unsubPrivate: null | (() => void) = null;
-    const unsubAuth = onAuthStateChanged(auth, (u) => {
-      if (unsubPrivate) { unsubPrivate(); unsubPrivate = null; }
-      privateRef.current = null;
-      if (!u) return;
-      unsubPrivate = onSnapshot(doc(db, "siteSettingsPrivate", "commerce"), (snap) => {
-        const data = (snap.exists() ? snap.data() : {}) as Partial<SiteSettings>;
-        privateRef.current = data;
-        setSettings((prev) => ({ ...prev, ...pickPrivate(data) }));
-        migrateLegacyPrivate();
-      }, () => { /* not an admin: no access, expected */ });
-    });
-    return () => { unsubAuth(); if (unsubPrivate) unsubPrivate(); };
-  }, []);
+    fetchAndApplySettings();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Re-fetch when user logs in/out so admin gets private settings
   useEffect(() => {
-    const docRef = doc(db, "settings", "site");
-    const unsubscribe = onSnapshot(docRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const raw = docSnap.data() as Partial<SiteSettings>;
-        legacyPublicRef.current = pickPrivate(raw);
-        // Private doc (when readable) wins over any legacy public copy.
-        const data = { ...raw, ...(privateRef.current ? pickPrivate(privateRef.current) : {}) };
-        migrateLegacyPrivate();
-        setSettings((prev) => ({
-          ...prev,
-          ...data,
-          theme: { ...defaultTheme, ...prev.theme, ...(data.theme || {}) },
-          products: data.products ?? prev.products ?? [],
-          categories: data.categories ?? prev.categories ?? defaultSettings.categories,
-          socialLinks: data.socialLinks ?? prev.socialLinks ?? [],
-          permissions: data.permissions ?? prev.permissions ?? DEFAULT_PERMISSIONS,
-          rolePermissions: data.rolePermissions ?? prev.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS,
-        }));
-      }
-      setLoading(false);
-    }, () => {
-      setLoading(false);
-    });
-    return unsubscribe;
-  }, []);
+    const uid = profile?.uid ?? null;
+    if (uid === fetchedForUidRef.current) return;
+    fetchedForUidRef.current = uid;
+    fetchAndApplySettings();
+  }, [profile?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     // Only cache non-sensitive UI fields (theme/branding/layout) for fast first paint.
@@ -1117,18 +1081,13 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       theme: { ...baseSettings.theme, ...(newSettings.theme || {}) },
     };
     setSettings(merged);
-    // Clear any active live preview once we've persisted the change
     setLivePreviewState(null);
     try {
-      const publicPart: any = { ...merged };
-      for (const k of PRIVATE_COMMERCE_KEYS) delete publicPart[k];
-      await setDoc(doc(db, "settings", "site"), publicPart, { merge: true });
-      const privatePatch = pickPrivate(newSettings);
-      if (Object.keys(privatePatch).length) {
-        await setDoc(doc(db, "siteSettingsPrivate", "commerce"), privatePatch, { merge: true });
-      }
+      const token = getAccessToken();
+      if (!token) throw new Error("not authenticated");
+      await saveSettings(merged as Record<string, any>, token);
     } catch (err) {
-      console.error("Failed to save settings to Firestore:", err);
+      console.error("Failed to save settings:", err);
     }
   };
 

@@ -1,13 +1,13 @@
 /**
  * Lightweight IP geolocation lookup with multi-tier cache:
  *   1. localStorage (per-device, 7d TTL)
- *   2. Firestore /ipGeoCache/{ip} (shared across all admins, 30d TTL)
+ *   2. D1 /ipGeoCache (shared across all admins, 30d TTL)
  *   3. ipapi.co → ip-api.com fallback
  * Includes 429 cooldown to avoid hammering the upstream API when limited.
  */
 
-import { db } from "@/lib/firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { ipGeoGet, ipGeoSet } from "@/lib/db";
+import { getAccessToken } from "@/lib/api";
 
 export interface IpGeo {
   country?: string;      // e.g. "TH"
@@ -20,7 +20,7 @@ export interface IpGeo {
 
 const STORAGE_KEY = "ip_geo_cache_v1";
 const CACHE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days local
-const REMOTE_CACHE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days Firestore
+const REMOTE_CACHE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days remote
 const inflight = new Map<string, Promise<IpGeo | null>>();
 
 // Backoff state when upstream returns 429 — pause all lookups for a window
@@ -69,16 +69,13 @@ export const getCachedIpGeo = (ip: string): IpGeo | null => {
   return null;
 };
 
-// Sanitize IP for Firestore doc id (replace ":" in ipv6, etc.)
-const ipDocId = (ip: string) => ip.replace(/[^0-9a-zA-Z.-]/g, "_").slice(0, 60);
-
 const fetchRemoteCache = async (ip: string): Promise<IpGeo | null> => {
   try {
-    const snap = await getDoc(doc(db, "ipGeoCache", ipDocId(ip)));
-    if (!snap.exists()) return null;
-    const data = snap.data() as IpGeo;
-    if (!data.fetchedAt || Date.now() - data.fetchedAt > REMOTE_CACHE_MS) return null;
-    return data;
+    const token = getAccessToken() ?? undefined;
+    const data = await ipGeoGet(ip, token);
+    if (!data || !data.fetchedAt) return null;
+    if (Date.now() - (data.fetchedAt as number) > REMOTE_CACHE_MS) return null;
+    return data as IpGeo;
   } catch {
     return null;
   }
@@ -86,7 +83,8 @@ const fetchRemoteCache = async (ip: string): Promise<IpGeo | null> => {
 
 const persistRemoteCache = (ip: string, geo: IpGeo) => {
   // fire and forget
-  setDoc(doc(db, "ipGeoCache", ipDocId(ip)), geo, { merge: true }).catch(() => {});
+  const token = getAccessToken() ?? undefined;
+  ipGeoSet(ip, geo, token).catch(() => {});
 };
 
 export const lookupIpGeo = async (ip: string): Promise<IpGeo | null> => {
@@ -96,7 +94,7 @@ export const lookupIpGeo = async (ip: string): Promise<IpGeo | null> => {
   if (inflight.has(ip)) return inflight.get(ip)!;
 
   const job = (async (): Promise<IpGeo | null> => {
-    // 1) Try Firestore-shared cache (free, shared across admins)
+    // 1) Try remote shared cache (free, shared across admins)
     const remote = await fetchRemoteCache(ip);
     if (remote) {
       const map = load(); map[ip] = remote; save(map);
@@ -165,4 +163,3 @@ export const formatGeoLabel = (g: IpGeo): string => {
   const parts = [g.city, g.region && g.region !== g.city ? g.region : null, g.countryName].filter(Boolean);
   return parts.join(", ");
 };
-

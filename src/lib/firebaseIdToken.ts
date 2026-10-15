@@ -1,12 +1,7 @@
-// Helper to fetch the current user's Firebase ID token, or empty string if not signed in.
-import { auth } from "@/lib/firebase";
+// Firebase has been replaced by Cloudflare D1 + custom JWT auth.
+// Access tokens are now managed by AuthContext via src/lib/api.ts getAccessToken().
+import { getAccessToken } from "@/lib/api";
 
-export async function getIdToken(forceRefresh = false): Promise<string> {
-  const u = auth?.currentUser;
-  if (!u) return "";
-  try {
-    return await u.getIdToken(forceRefresh);
-  } catch {
-    return "";
-  }
+export async function getIdToken(_forceRefresh = false): Promise<string> {
+  return getAccessToken() ?? "";
 }

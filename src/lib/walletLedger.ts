@@ -1,5 +1,6 @@
-import { db } from "@/lib/firebase";
-import { doc, runTransaction, serverTimestamp, collection } from "firebase/firestore";
+import { applyLedger as applyLedgerApi, recordLedgerOnly as recordLedgerOnlyApi, safeAddHistory as safeAddHistoryApi } from "@/lib/db";
+import type { LedgerEntry, LedgerResult } from "@/lib/db";
+import { getAccessToken } from "@/lib/api";
 import { logError } from "@/lib/errorLogger";
 
 export type LedgerType =
@@ -14,149 +15,52 @@ export type LedgerType =
   | "purchase"
   | "wheel_spend"
   | "wheel_prize"
-  
   | "refund"
   | "adjust";
 
-export interface LedgerEntry {
-  type: LedgerType;
-  /** Positive for credit (add money), negative for debit (subtract money). */
-  amount: number;
-  description: string;
-  userId: string;
-  userEmail?: string | null;
-  userName?: string | null;
-  /** Free-form correlation id (transRef, voucherCode, batchId, etc.). */
-  refId?: string;
-  /** Optional method label used in dashboards. */
-  method?: string;
-  /** Any structured data to keep around for forensics. */
-  meta?: Record<string, any>;
-  /** Actor who initiated (for admin operations). */
-  actorId?: string;
-  actorName?: string;
-  /**
-   * If true, atomically reserves `processedSlips/{refId}` inside the same txn,
-   * so the same refId can never apply ledger twice (hard guarantee against slip
-   * replay across sessions/tabs/race conditions). Throws DUPLICATE_REF if seen.
-   */
-  requireUniqueRefId?: boolean;
-}
-
-export interface LedgerResult {
-  balanceBefore: number;
-  balanceAfter: number;
-  ledgerId: string;
-}
+export type { LedgerEntry, LedgerResult };
 
 /**
- * Atomically updates wallets/{userId}.balance and writes a walletLedger record
- * inside the same Firestore transaction. Returns balance before/after so callers
- * can show clear UI feedback. Throws on failure (do not swallow — caller decides).
- *
- * IMPORTANT: this never reads outside the transaction, so it is safe to call
- * from places where a doc may not yet exist (will create wallet doc on the fly).
+ * Atomically updates wallet balance and writes a ledger record server-side.
+ * Returns balance before/after. Throws on failure.
  */
 export async function applyLedger(entry: LedgerEntry): Promise<LedgerResult> {
-  if (!entry.userId) throw new Error("walletLedger: missing userId");
-  if (!Number.isFinite(entry.amount)) throw new Error("walletLedger: amount must be a number");
-
-  const walletRef = doc(db, "wallets", entry.userId);
-  const ledgerRef = doc(collection(db, "walletLedger"));
-  const slipRef = entry.requireUniqueRefId && entry.refId
-    ? doc(db, "processedSlips", String(entry.refId).replace(/[\/#?]/g, "_"))
-    : null;
-
-  const result = await runTransaction(db, async (tx) => {
-    // ── ALL READS first ──
-    const snap = await tx.get(walletRef);
-    if (slipRef) {
-      const slipSnap = await tx.get(slipRef);
-      if (slipSnap.exists()) {
-        const e: any = new Error("DUPLICATE_REF");
-        e.code = "DUPLICATE_REF";
-        throw e;
-      }
-    }
-
-    const currentBalance = snap.exists() ? Number(snap.data()?.balance || 0) : 0;
-    const nextBalance = currentBalance + entry.amount;
-
-    // ── WRITES ──
-    if (snap.exists()) {
-      tx.update(walletRef, {
-        balance: nextBalance,
-        ...(entry.amount > 0 ? { lastTopUp: serverTimestamp() } : {}),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      tx.set(walletRef, {
-        balance: nextBalance,
-        userId: entry.userId,
-        ...(entry.amount > 0 ? { lastTopUp: serverTimestamp() } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    tx.set(ledgerRef, {
-      ...entry,
-      balanceBefore: currentBalance,
-      balanceAfter: nextBalance,
-      createdAt: serverTimestamp(),
-    });
-
-    if (slipRef) {
-      tx.set(slipRef, {
-        userId: entry.userId,
-        amount: entry.amount,
-        type: entry.type,
-        ledgerId: ledgerRef.id,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    return { balanceBefore: currentBalance, balanceAfter: nextBalance };
-  });
-
-  return { ...result, ledgerId: ledgerRef.id };
+  const token = getAccessToken();
+  if (!token) throw new Error("walletLedger: not authenticated");
+  return applyLedgerApi(entry, token);
 }
 
 /**
- * Writes a walletLedger record WITHOUT touching the wallet balance. Use when
- * the balance was already updated atomically elsewhere (e.g., inside a Firestore
- * transaction that combines multiple writes) and you only need an audit trail.
+ * Writes a walletLedger record WITHOUT touching the wallet balance.
  */
-export async function recordLedgerOnly(entry: LedgerEntry & { balanceBefore?: number; balanceAfter?: number }): Promise<void> {
-  const { addDoc, collection: col, serverTimestamp: ts } = await import("firebase/firestore");
+export async function recordLedgerOnly(
+  entry: LedgerEntry & { balanceBefore?: number; balanceAfter?: number },
+): Promise<void> {
+  const token = getAccessToken();
+  if (!token) return;
   try {
-    await addDoc(col(db, "walletLedger"), {
-      ...entry,
-      balanceTrackedExternally: true,
-      createdAt: ts(),
-    });
+    await recordLedgerOnlyApi(entry, token);
   } catch (e) {
     logError("recordLedgerOnly", e);
   }
 }
 
 /**
- * Defensive history writer with one retry. Use for any non-critical history
- * write (top-up, claim, voucher attempt) so transient Firestore hiccups do not
- * silently lose the record. Never throws — failures are logged.
+ * Defensive history writer with one retry. Never throws.
  */
 export async function safeAddHistory(
   collectionName: string,
-  payload: Record<string, any>
+  payload: Record<string, any>,
 ): Promise<void> {
-  const { addDoc, collection: col, serverTimestamp: ts } = await import("firebase/firestore");
+  const token = getAccessToken();
+  if (!token) return;
   try {
-    await addDoc(col(db, collectionName), { ...payload, createdAt: ts() });
+    await safeAddHistoryApi(collectionName, payload, token);
   } catch (e) {
     logError(`safeAddHistory.${collectionName}`, e);
     try {
       await new Promise((r) => setTimeout(r, 800));
-      await addDoc(col(db, collectionName), { ...payload, createdAt: ts(), retryWrite: true });
+      await safeAddHistoryApi(collectionName, { ...payload, retryWrite: true }, token);
     } catch (e2) {
       logError(`safeAddHistory.${collectionName}.retry`, e2);
     }

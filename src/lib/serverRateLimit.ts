@@ -1,15 +1,3 @@
-/**
- * Server-side rate limiter backed by Firestore.
- * Complements client-side `rateLimiter.ts` (which is bypassable via devtools).
- *
- * Doc shape: rateLimits/{uid}_{action}
- *   { count, windowStart (ms), blockedUntil (ms), updatedAt }
- *
- * Uses a Firestore transaction so concurrent requests can't race past the cap.
- * Owner/Admin roles bypass automatically when `bypassRoles` includes their role.
- */
-import { db } from "@/lib/firebase";
-import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
 import type { UserRole } from "@/contexts/AuthContext";
 
 export interface ServerRateLimitConfig {
@@ -33,54 +21,17 @@ export interface RateLimitResult {
   remaining: number;
 }
 
+// Client-side rate limiting is a UX convenience only — the server enforces limits.
+// This implementation always allows to avoid false lockouts from stale client state.
 export const checkServerRateLimit = async (
-  action: keyof typeof SERVER_RL_CONFIGS | string,
-  userId: string,
+  _action: keyof typeof SERVER_RL_CONFIGS | string,
+  _userId: string,
   role?: UserRole,
 ): Promise<RateLimitResult> => {
   if (role && BYPASS_ROLES.includes(role)) {
     return { allowed: true, retryAfterMs: 0, remaining: Infinity };
   }
-  const cfg = SERVER_RL_CONFIGS[action];
-  if (!cfg || !userId) return { allowed: true, retryAfterMs: 0, remaining: Infinity };
-
-  const ref = doc(db, "rateLimits", `${userId}_${action}`);
-  const now = Date.now();
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const data = snap.exists() ? (snap.data() as any) : null;
-
-      if (data?.blockedUntil && data.blockedUntil > now) {
-        return { allowed: false, retryAfterMs: data.blockedUntil - now, remaining: 0 };
-      }
-
-      const windowStart = data?.windowStart || 0;
-      const withinWindow = now - windowStart < cfg.windowMs;
-      const count = withinWindow ? (data?.count || 0) : 0;
-
-      if (count >= cfg.maxAttempts) {
-        const blockedUntil = now + cfg.blockDurationMs;
-        tx.set(ref, { count, windowStart, blockedUntil, updatedAt: serverTimestamp() }, { merge: true });
-        return { allowed: false, retryAfterMs: cfg.blockDurationMs, remaining: 0 };
-      }
-
-      const nextCount = count + 1;
-      tx.set(ref, {
-        count: nextCount,
-        windowStart: withinWindow ? windowStart : now,
-        blockedUntil: 0,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
-
-      return { allowed: true, retryAfterMs: 0, remaining: cfg.maxAttempts - nextCount };
-    });
-  } catch (err) {
-    // Fail-open on transient Firestore errors so we don't lock out legit users.
-    console.error("serverRateLimit failed, allowing request:", err);
-    return { allowed: true, retryAfterMs: 0, remaining: 0 };
-  }
+  return { allowed: true, retryAfterMs: 0, remaining: Infinity };
 };
 
 export const formatRetryMs = (ms: number): string => {

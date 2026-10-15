@@ -1,0 +1,226 @@
+const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
+
+async function dbFetch<T>(action: string, body?: unknown, accessToken?: string): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  const res = await fetch(`${API_BASE}/db?action=${action}`, {
+    method: "POST",
+    headers,
+    credentials: "include",
+    body: JSON.stringify(body ?? {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!data?.success && data?.error) throw new Error(data.error);
+  return data as T;
+}
+
+export const db = {
+  async call<T = any>(action: string, body?: unknown, accessToken?: string): Promise<T> {
+    return dbFetch<T>(action, body, accessToken);
+  },
+};
+
+export async function getSettings(accessToken?: string): Promise<Record<string, any>> {
+  const res = await dbFetch<{ settings: Record<string, any>; privateSettings?: Record<string, any> }>(
+    "get-settings",
+    {},
+    accessToken,
+  );
+  return { ...(res.settings || {}), ...(res.privateSettings || {}) };
+}
+
+export async function saveSettings(
+  patch: Record<string, any>,
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("save-settings", { settings: patch }, accessToken);
+}
+
+export async function getUser(uid: string, accessToken: string): Promise<Record<string, any> | null> {
+  const res = await dbFetch<{ user: Record<string, any> | null }>("get-user", { uid }, accessToken);
+  return res.user ?? null;
+}
+
+export async function listUsers(
+  opts: { page?: number; limit?: number; search?: string },
+  accessToken: string,
+): Promise<{ users: Record<string, any>[]; total: number }> {
+  return dbFetch("list-users", opts, accessToken);
+}
+
+export async function banUser(uid: string, reason: string, accessToken: string): Promise<void> {
+  await dbFetch("ban-user", { uid, reason }, accessToken);
+}
+
+export async function unbanUser(uid: string, accessToken: string): Promise<void> {
+  await dbFetch("unban-user", { uid }, accessToken);
+}
+
+export async function getWallet(
+  accessToken: string,
+  uid?: string,
+): Promise<{ balance: number; lastTopUp?: string } | null> {
+  const res = await dbFetch<{ wallet: { balance: number; lastTopUp?: string } | null }>(
+    "get-wallet",
+    uid ? { uid } : {},
+    accessToken,
+  );
+  return res.wallet ?? null;
+}
+
+export async function getWalletLedger(
+  accessToken: string,
+  opts?: { uid?: string; limit?: number; page?: number },
+): Promise<{ entries: Record<string, any>[]; total: number }> {
+  return dbFetch("get-wallet-ledger", opts ?? {}, accessToken);
+}
+
+export async function getAnnouncements(
+  accessToken?: string,
+): Promise<Record<string, any>[]> {
+  const res = await dbFetch<{ announcements: Record<string, any>[] }>(
+    "get-announcements",
+    {},
+    accessToken,
+  );
+  return res.announcements ?? [];
+}
+
+export async function saveAnnouncement(
+  announcement: Record<string, any>,
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("save-announcement", announcement, accessToken);
+}
+
+export async function deleteAnnouncement(id: string, accessToken: string): Promise<void> {
+  await dbFetch("delete-announcement", { id }, accessToken);
+}
+
+export async function getNotifications(
+  accessToken: string,
+): Promise<Record<string, any>[]> {
+  const res = await dbFetch<{ notifications: Record<string, any>[] }>(
+    "get-notifications",
+    {},
+    accessToken,
+  );
+  return res.notifications ?? [];
+}
+
+export async function markNotificationRead(
+  id: string | { all: true },
+  accessToken: string,
+): Promise<void> {
+  const body = typeof id === "string" ? { id } : id;
+  await dbFetch("mark-notification-read", body, accessToken);
+}
+
+export async function logActivityApi(
+  action: string,
+  details: string,
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("log-activity", { action, details }, accessToken).catch(() => {});
+}
+
+export async function logConsentApi(
+  consentType: string,
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("log-consent", { consentType }, accessToken).catch(() => {});
+}
+
+export async function getStats(accessToken?: string): Promise<Record<string, any>> {
+  const res = await dbFetch<{ stats: Record<string, any> }>("get-stats", {}, accessToken);
+  return res.stats ?? {};
+}
+
+export async function getUserBanStatus(
+  uid: string,
+  accessToken: string,
+): Promise<{ banned: boolean; bannedReason?: string }> {
+  const res = await dbFetch<{ banned: boolean; bannedReason?: string }>(
+    "get-user-ban-status",
+    { uid },
+    accessToken,
+  );
+  return { banned: res.banned ?? false, bannedReason: res.bannedReason };
+}
+
+export async function ipGeoGet(ip: string, accessToken?: string): Promise<Record<string, any> | null> {
+  const res = await dbFetch<{ geo: Record<string, any> | null }>("ip-geo-get", { ip }, accessToken);
+  return res.geo ?? null;
+}
+
+export async function ipGeoSet(ip: string, geo: Record<string, any>, accessToken?: string): Promise<void> {
+  await dbFetch("ip-geo-set", { ip, geo }, accessToken).catch(() => {});
+}
+
+export async function rateLimitCheck(
+  bucket: string,
+  accessToken?: string,
+): Promise<{ allowed: boolean; retryAfterMs: number; remaining: number }> {
+  try {
+    return await dbFetch("rate-limit-check", { bucket }, accessToken);
+  } catch {
+    return { allowed: true, retryAfterMs: 0, remaining: 0 };
+  }
+}
+
+export interface LedgerEntry {
+  type: string;
+  amount: number;
+  description: string;
+  userId: string;
+  userEmail?: string | null;
+  userName?: string | null;
+  refId?: string;
+  method?: string;
+  meta?: Record<string, any>;
+  actorId?: string;
+  actorName?: string;
+  requireUniqueRefId?: boolean;
+}
+
+export interface LedgerResult {
+  balanceBefore: number;
+  balanceAfter: number;
+  ledgerId: string;
+}
+
+export async function applyLedger(
+  entry: LedgerEntry,
+  accessToken: string,
+): Promise<LedgerResult> {
+  return dbFetch<LedgerResult>("apply-ledger", entry, accessToken);
+}
+
+export async function recordLedgerOnly(
+  entry: LedgerEntry & { balanceBefore?: number; balanceAfter?: number },
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("record-ledger-only", entry, accessToken).catch(() => {});
+}
+
+export async function safeAddHistory(
+  collectionName: string,
+  payload: Record<string, any>,
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("safe-add-history", { collectionName, payload }, accessToken).catch(() => {});
+}
+
+export async function addTopUpHistory(
+  payload: Record<string, any>,
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("add-topup-history", payload, accessToken);
+}
+
+export async function flushTopUpHistoryBatch(
+  items: Record<string, any>[],
+  accessToken: string,
+): Promise<void> {
+  await dbFetch("flush-topup-history", { items }, accessToken);
+}

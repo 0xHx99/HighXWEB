@@ -1,7 +1,12 @@
 // Server-side wallet credit — all money writes go through here.
-// Uses D1 transactions via runTransaction (atomic batch).
+// Uses D1 batch (atomic) for all writes. Balance update uses SQL expression
+// `balance + ?` so concurrent credits are serialized at the SQLite layer with
+// no TOCTOU race between the pre-read and the write.
 
-import { getDoc, insertDoc, newId, runTransaction, setDoc } from "./d1.ts";
+import { getBindings } from "./runtime.ts";
+import { insertDoc, newId } from "./d1.ts";
+
+function d() { return (getBindings() as any).DB as { prepare(s: string): { bind(...v: unknown[]): { first<T>(): Promise<T | null>; run(): Promise<unknown> }; all<T>(): Promise<{ results: T[] }> }; batch(ss: unknown[]): Promise<unknown[]> } }
 
 export interface CreditInput {
   uid: string;
@@ -31,82 +36,53 @@ export async function creditWallet(input: CreditInput): Promise<CreditResult> {
   }
 
   const gid = guardId(input.refId);
-
-  // Check for duplicate refId
-  const existing = await getDoc("processed_slips", gid);
-  if (existing) return { ok: false, code: "DUPLICATE_REF" };
-
-  // Read current wallet balance
-  const wallet = await getDoc("wallets", input.uid);
-  const before = Number(wallet?.balance ?? 0);
-  const after = before + input.amount;
   const ledgerId = newId();
   const now = NOW();
+  const db = d();
+
+  // Check duplicate slip — fast path before acquiring the batch lock.
+  const dupRow = await db.prepare("SELECT ref_id FROM processed_slips WHERE ref_id = ?").bind(gid).first<{ ref_id: string }>();
+  if (dupRow) return { ok: false, code: "DUPLICATE_REF" };
+
+  // Atomic upsert: balance = balance + ? avoids TOCTOU; reads back new balances.
+  // SQLite serializes writes so two concurrent requests never lose a credit.
+  const walletStmt = db.prepare(
+    `INSERT INTO wallets (user_id, balance, total_top_up, last_top_up, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET
+       balance      = wallets.balance + excluded.balance,
+       total_top_up = wallets.total_top_up + excluded.total_top_up,
+       last_top_up  = excluded.last_top_up,
+       updated_at   = excluded.updated_at`
+  ).bind(input.uid, input.amount, input.amount, now, now, now);
+
+  const ledgerStmt = db.prepare(
+    `INSERT INTO wallet_ledger (id, user_id, type, amount, balance_before, balance_after, description, user_email, user_name, ref_id, method, meta, source, created_at)
+     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 'server', ?)`
+  ).bind(ledgerId, input.uid, input.type, input.amount, input.description,
+    input.email ?? null, input.userName ?? null, input.refId, input.method,
+    JSON.stringify(input.meta ?? {}), now);
+
+  const slipStmt = db.prepare(
+    `INSERT INTO processed_slips (ref_id, user_id, amount, type, ledger_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+  ).bind(gid, input.uid, input.amount, input.type, ledgerId, now);
+
+  const histStmt = db.prepare(
+    `INSERT INTO top_up_history (id, user_id, status, type, amount, credit_amount, ref_id, ledger_id, meta, source, created_at) VALUES (?, ?, 'success', ?, ?, ?, ?, ?, ?, 'server', ?)`
+  ).bind(newId(), input.uid, input.type, input.gross ?? input.amount, input.amount,
+    input.refId, ledgerId, JSON.stringify(input.history ?? {}), now);
 
   try {
-    await runTransaction(async (t) => {
-      // Upsert wallet
-      if (wallet) {
-        t.patch("wallets", input.uid, {
-          balance: after,
-          total_top_up: Number(wallet.total_top_up ?? 0) + input.amount,
-          last_top_up: now,
-          updated_at: now,
-        });
-      } else {
-        t.set("wallets", input.uid, {
-          user_id: input.uid,
-          balance: after,
-          total_top_up: input.amount,
-          last_top_up: now,
-          created_at: now,
-          updated_at: now,
-        });
-      }
+    await db.batch([walletStmt, ledgerStmt, slipStmt, histStmt]);
 
-      // Ledger entry
-      t.insert("wallet_ledger", {
-        id: ledgerId,
-        user_id: input.uid,
-        type: input.type,
-        amount: input.amount,
-        balance_before: before,
-        balance_after: after,
-        description: input.description,
-        user_email: input.email ?? null,
-        user_name: input.userName ?? null,
-        ref_id: input.refId,
-        method: input.method,
-        meta: JSON.stringify(input.meta ?? {}),
-        source: "server",
-        created_at: now,
-      });
+    // Read actual balances after atomic write for accurate ledger values.
+    const w = await db.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(input.uid).first<{ balance: number }>();
+    const after = Number(w?.balance ?? input.amount);
+    const before = after - input.amount;
+    // Backfill balance_before/after in the ledger row we just wrote.
+    await db.prepare("UPDATE wallet_ledger SET balance_before = ?, balance_after = ? WHERE id = ?")
+      .bind(before, after, ledgerId).run();
 
-      // Replay guard
-      t.set("processed_slips", gid, {
-        ref_id: gid,
-        user_id: input.uid,
-        amount: input.amount,
-        type: input.type,
-        ledger_id: ledgerId,
-        created_at: now,
-      });
-
-      // Top-up history row
-      t.insert("top_up_history", {
-        id: newId(),
-        user_id: input.uid,
-        status: "success",
-        type: input.type,
-        amount: input.gross ?? input.amount,
-        credit_amount: input.amount,
-        ref_id: input.refId,
-        ledger_id: ledgerId,
-        meta: JSON.stringify(input.history ?? {}),
-        source: "server",
-        created_at: now,
-      });
-    });
     return { ok: true, balanceBefore: before, balanceAfter: after, ledgerId };
   } catch (e: any) {
     if (String(e?.message).includes("UNIQUE constraint failed: processed_slips")) {

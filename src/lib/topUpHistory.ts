@@ -1,10 +1,9 @@
 // Reliable topUpHistory writer with retry + localStorage fallback queue.
-// Ensures that even during transient network / Firestore failures the top-up
-// attempt is not silently dropped — fixes the "wallet credited but no history"
-// bug reported on the main site.
+// Ensures that even during transient network failures the top-up
+// attempt is not silently dropped — fixes the "wallet credited but no history" bug.
 
-import { addDoc, collection, serverTimestamp, Timestamp } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { addTopUpHistory, flushTopUpHistoryBatch } from "@/lib/db";
+import { getAccessToken } from "@/lib/api";
 import { logError } from "@/lib/errorLogger";
 
 const QUEUE_KEY = "topupHistory:pendingQueue:v1";
@@ -24,9 +23,7 @@ const readQueue = (): any[] => {
 const writeQueue = (items: any[]) => {
   try {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(items.slice(-MAX_QUEUE)));
-  } catch {
-    // ignore quota errors — best effort
-  }
+  } catch {}
 };
 
 const enqueue = (payload: any) => {
@@ -36,57 +33,45 @@ const enqueue = (payload: any) => {
 };
 
 /**
- * Write a topUpHistory doc with retries and a localStorage fallback queue.
+ * Write a topUpHistory record with retries and a localStorage fallback queue.
  * Never throws — logging must never break the top-up flow itself.
  */
 export async function safeAddTopUpHistory(payload: Record<string, any>): Promise<void> {
-  const base = { ...payload };
-  // Ensure createdAt is always present. serverTimestamp() is preferred, but
-  // when the write is retried from the offline queue we fall back to a client
-  // Timestamp so the record still shows up in history.
-  if (!base.createdAt) base.createdAt = serverTimestamp();
+  const base = { ...payload, createdAt: payload.createdAt ?? Date.now() };
+  const token = getAccessToken();
+  if (!token) { enqueue(base); return; }
 
-  const attempts = [0, 600, 1800]; // 3 tries: immediate, ~0.6s, ~1.8s
+  const attempts = [0, 600, 1800]; // immediate, ~0.6s, ~1.8s
   for (let i = 0; i < attempts.length; i++) {
     if (attempts[i] > 0) await sleep(attempts[i]);
     try {
-      await addDoc(collection(db, "topUpHistory"), {
-        ...base,
-        ...(i > 0 ? { retryAttempt: i } : {}),
-      });
-      return; // success
+      await addTopUpHistory({ ...base, ...(i > 0 ? { retryAttempt: i } : {}) }, token);
+      return;
     } catch (err) {
       logError(`safeAddTopUpHistory.attempt${i + 1}`, err);
     }
   }
 
   // All retries failed → persist locally so we can flush later.
-  enqueue({
-    ...base,
-    createdAt: Timestamp.now(),
-    fromOfflineQueue: true,
-  });
+  enqueue({ ...base, fromOfflineQueue: true });
 }
 
 /**
- * Flush any queued top-up history records to Firestore.
+ * Flush any queued top-up history records to the server.
  * Call this on app start and after successful writes.
  */
 export async function flushTopUpHistoryQueue(): Promise<void> {
   const queue = readQueue();
   if (queue.length === 0) return;
 
-  const remaining: any[] = [];
-  for (const item of queue) {
-    try {
-      // Strip our internal marker before writing
-      const { __queuedAt, ...doc } = item;
-      void __queuedAt;
-      await addDoc(collection(db, "topUpHistory"), doc);
-    } catch (err) {
-      logError("flushTopUpHistoryQueue", err);
-      remaining.push(item);
-    }
+  const token = getAccessToken();
+  if (!token) return;
+
+  try {
+    const items = queue.map(({ __queuedAt, ...doc }: any) => { void __queuedAt; return doc; });
+    await flushTopUpHistoryBatch(items, token);
+    writeQueue([]);
+  } catch (err) {
+    logError("flushTopUpHistoryQueue", err);
   }
-  writeQueue(remaining);
 }
