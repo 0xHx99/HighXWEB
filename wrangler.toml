@@ -1,0 +1,14 @@
+# Cloudflare Pages project: static site (dist/) + API (functions/ → /api/*).
+# Created/updated by `npm run setup` (scripts/setup.mjs). Secrets are NOT
+# stored here — they are set with `wrangler pages secret put`.
+name = "hightxclient"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-09-01"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "hightxclient-media"
+
+[vars]
+# Public base URL of the R2 bucket (r2.dev subdomain or a custom domain).
+MEDIA_PUBLIC_URL = "https://pub-db084d0d8c2b41feb028cf82bd2d4487.r2.dev"

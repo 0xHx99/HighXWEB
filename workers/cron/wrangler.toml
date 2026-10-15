@@ -1,0 +1,13 @@
+name = "hightxclient-cron"
+main = "index.ts"
+compatibility_date = "2026-09-01"
+# Cron-only Worker: no public URL needed (and none = nothing to attack).
+workers_dev = false
+
+[triggers]
+crons = ["*/15 * * * *", "0 20 * * *", "30 20 * * *"]
+
+[vars]
+# Set by `npm run setup`; must match the Pages project's URL.
+SITE_URL = "https://hightxclient.pages.dev"
+# CRON_SECRET is a secret: `wrangler secret put CRON_SECRET`
