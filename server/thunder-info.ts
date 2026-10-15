@@ -1,14 +1,14 @@
 // Thunder slip-API account info (remaining quota) for the admin dashboard.
 // Login required; the key comes from secureConfig/topupProviders or env.
 
-import { verifyFirebaseRequest, authErrorResponse } from "./_shared/firebaseAuth.ts";
+import { verifyJwtRequest, authErrorResponse } from "./_shared/jwtAuth.ts";
 import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 
 export default async function handler(req: Request): Promise<Response> {
   try {
-    await verifyFirebaseRequest(req);
+    await verifyJwtRequest(req);
   } catch (e) {
     return authErrorResponse(e);
   }

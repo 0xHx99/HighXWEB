@@ -1,11 +1,9 @@
-// Moves keys claimed more than 90 days ago from `keys` to `archivedKeys`.
+// Moves keys claimed more than 90 days ago from `keys` to `archived_keys`.
 // Auth: `x-cron-secret: <CRON_SECRET>` (scheduled job) or an admin's
-// Firebase ID token in body.idToken. (Previously any signed-in user could
-// trigger it.) Rewritten from firebase-admin to the REST client so it runs
-// on Cloudflare Workers.
+// access token in body.idToken.
 
-import { verifyIdToken, getCallerRole } from "./_shared/firebaseAuth.ts";
-import { firestore, setDoc, deleteDoc, newId } from "./_shared/firestoreRest.ts";
+import { verifyIdToken, getCallerRole } from "./_shared/jwtAuth.ts";
+import { queryDocs, insertDoc, deleteDoc, newId, runTransaction } from "./_shared/d1.ts";
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 
@@ -22,30 +20,43 @@ export default async function handler(req: Request): Promise<Response> {
     }
     if (!authorized) return json({ success: false, error: "unauthorized" });
 
-    const fs = await firestore();
-    const cutoff = Date.now() - 90 * 24 * 3600 * 1000;
-    const claimed = await fs.query("keys", [["claimed", "EQUAL", true]]);
-    const old = claimed.filter((d) => {
-      const t = d.data.claimedAt ? new Date(d.data.claimedAt).getTime() : 0;
-      return t > 0 && t < cutoff;
+    const cutoff = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
+    const claimed = await queryDocs("keys", [["claimed", "=", 1]]);
+    const old = claimed.filter((k) => {
+      const t = String(k.claimed_at || "");
+      return t > "" && t < cutoff;
     });
 
-    // 2 writes per key; Firestore commits allow 500 writes.
     for (let i = 0; i < old.length; i += 200) {
-      const writes: unknown[] = [];
-      for (const d of old.slice(i, i + 200)) {
-        const id = d.path.split("/").pop()!;
-        writes.push(setDoc(`archivedKeys/${id}`, d.data, ["archivedAt"]));
-        writes.push(deleteDoc(d.path));
-      }
-      await fs.commit(writes);
+      const batch = old.slice(i, i + 200);
+      await runTransaction(async (t) => {
+        for (const k of batch) {
+          const id = String(k.id);
+          t.insert("archived_keys", {
+            id,
+            key_value: k.key_value,
+            product_id: k.product_id,
+            duration_id: k.duration_id,
+            product_name: k.product_name || "",
+            duration_label: k.duration_label || "",
+            archived_reason: "auto_archive_90d",
+            archived_at: new Date().toISOString(),
+            original_batch_id: k.batch_id || null,
+          });
+          t.delete("keys", id);
+        }
+      });
     }
 
     if (old.length) {
-      await fs.commit([setDoc(`activityLogs/${newId()}`, {
-        action: "auto_archive_keys", userId: "system", userEmail: "system@auto", userName: "ระบบอัตโนมัติ",
+      await insertDoc("activity_logs", {
+        id: newId(),
+        user_id: "system",
+        action: "auto_archive_keys",
         details: `Auto-Archive ${old.length} คีย์เก่าเกิน 90 วัน`,
-      }, ["timestamp"])]);
+        ip: null,
+        created_at: new Date().toISOString(),
+      });
     }
     return json({ success: true, archived: old.length, message: old.length ? `Archived ${old.length} keys older than 90 days` : "No keys to archive" });
   } catch (err) {
