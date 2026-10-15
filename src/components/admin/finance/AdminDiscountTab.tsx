@@ -1,8 +1,6 @@
 import { Save, Tag, Crown, Eye, Percent, Package, Plus, Trash2, UserCog } from "lucide-react";
 import { useEffect, useState, useMemo } from "react";
-import { collection } from "firebase/firestore";
-import { db } from "@/lib/firebase";
-import { liveDocs } from "@/lib/liveCollection";
+import { getAllUsers } from "@/lib/db";
 import { AdminTabProps } from "../shared/AdminTabProps";
 import type { DiscountSettings, BundleDiscount, UserDiscountRule } from "@/contexts/SiteSettingsContext";
 
@@ -41,12 +39,9 @@ const AdminDiscountTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   useEffect(() => {
     // Shared with the Admin page's user list instead of a second full listener.
     let alive = true;
-    liveDocs("users", () => collection(db, "users")).then((snap) => {
+    getAllUsers().then((rows) => {
       if (!alive) return;
-      setAllUsers(snap.docs.map(d => {
-        const data = d.data() as any;
-        return { uid: data.uid || d.id, email: data.email || "", displayName: data.displayName };
-      }));
+      setAllUsers(rows.map(u => ({ uid: u.uid, email: u.email, displayName: u.displayName })));
     }).catch(() => {});
     return () => { alive = false; };
   }, []);

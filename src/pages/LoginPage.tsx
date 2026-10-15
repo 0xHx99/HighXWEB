@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
@@ -6,9 +6,7 @@ import { Navigate, Link, useLocation } from "react-router-dom";
 import logo from "@/assets/logo.png";
 import { LogIn, UserPlus, ArrowLeft, Mail, KeyRound, RefreshCw, CheckCircle, AlertTriangle, Gift, Link2, Shield, FileText, ScrollText } from "lucide-react";
 import { checkRateLimit, formatRetryTime, resetRateLimit } from "@/lib/rateLimiter";
-import { db, auth as firebaseAuth } from "@/lib/firebase";
-import { doc, getDoc, setDoc, increment, addDoc, collection, serverTimestamp } from "firebase/firestore";
-import { isSignInWithEmailLink, signInWithEmailLink } from "firebase/auth";
+import { applyReferral } from "@/lib/db";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 
 const LoginPage = () => {
@@ -29,26 +27,6 @@ const LoginPage = () => {
   const [showTos, setShowTos] = useState(false);
   const [tosAccepted, setTosAccepted] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
-
-  // Handle email link sign-in callback
-  useEffect(() => {
-    if (isSignInWithEmailLink(firebaseAuth, window.location.href)) {
-      let emailForSignIn = window.localStorage.getItem("emailForSignIn");
-      if (!emailForSignIn) {
-        emailForSignIn = window.prompt("กรุณากรอกอีเมลของคุณเพื่อยืนยัน") || "";
-      }
-      if (emailForSignIn) {
-        signInWithEmailLink(firebaseAuth, emailForSignIn, window.location.href)
-          .then(() => {
-            window.localStorage.removeItem("emailForSignIn");
-          })
-          .catch((err) => {
-            console.error("Email link sign-in error:", err);
-            setError("ลิงก์ไม่ถูกต้องหรือหมดอายุแล้ว กรุณาลองใหม่");
-          });
-      }
-    }
-  }, []);
 
   if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground text-sm">กำลังโหลด...</p></div>;
 
@@ -139,43 +117,10 @@ const LoginPage = () => {
     setLoading(true);
     try {
       await register(email, password, displayName.trim());
-      // Handle referral after registration
+      // Referral rewards are validated and credited server-side
       if (referralCode.trim() && settings.referral?.enabled) {
-        try {
-          const { getAuth } = await import("firebase/auth");
-          const currentUser = getAuth().currentUser;
-          if (currentUser) {
-            // Find referrer by checking users collection for matching referral code (uid-based)
-            const referrerRef = doc(db, "users", referralCode.trim());
-            const referrerSnap = await getDoc(referrerRef);
-            if (referrerSnap.exists() && referralCode.trim() !== currentUser.uid) {
-              const referrerData = referrerSnap.data();
-              const referralCount = referrerData.referralCount || 0;
-              if (referralCount < (settings.referral.maxReferrals || 50)) {
-                if (settings.referral.rewardType === "credit") {
-                  // Give credit to referrer
-                  const referrerWalletRef = doc(db, "wallets", referralCode.trim());
-                  const referrerWalletSnap = await getDoc(referrerWalletRef);
-                  if (referrerWalletSnap.exists()) {
-                    await setDoc(referrerWalletRef, { balance: increment(settings.referral.referrerReward) }, { merge: true });
-                  } else {
-                    await setDoc(referrerWalletRef, { balance: settings.referral.referrerReward, userId: referralCode.trim() });
-                  }
-                  await addDoc(collection(db, "walletTransactions"), { userId: referralCode.trim(), amount: settings.referral.referrerReward, description: `รางวัลแนะนำเพื่อน: ${displayName.trim()}`, type: "referral_reward", createdAt: serverTimestamp() });
-
-                  // Give credit to referee
-                  const refereeWalletRef = doc(db, "wallets", currentUser.uid);
-                  await setDoc(refereeWalletRef, { balance: settings.referral.refereeReward, userId: currentUser.uid }, { merge: true });
-                  await addDoc(collection(db, "walletTransactions"), { userId: currentUser.uid, amount: settings.referral.refereeReward, description: `รางวัลสมัครจากการแนะนำ`, type: "referral_bonus", createdAt: serverTimestamp() });
-                }
-                // Update referrer count
-                await setDoc(referrerRef, { referralCount: increment(1) }, { merge: true });
-                // Store referral info on new user
-                await setDoc(doc(db, "users", currentUser.uid), { referredBy: referralCode.trim() }, { merge: true });
-              }
-            }
-          }
-        } catch (refErr) { console.error("Referral error:", refErr); }
+        try { await applyReferral(referralCode.trim()); }
+        catch (refErr) { console.error("Referral error:", refErr); }
       }
       setSuccess("สมัครสำเร็จ! กรุณาตรวจสอบอีเมลเพื่อยืนยัน (หากไม่พบ ให้เช็คกล่องจดหมายขยะ/Spam)");
     }

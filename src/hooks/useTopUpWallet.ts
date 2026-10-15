@@ -42,9 +42,9 @@ export const useTopUpWallet = (userId?: string) => {
         .map((e) => ({
           id: String(e.id || ""),
           amount: Number(e.amount || 0),
-          transRef: String(e.ref_id || ""),
+          transRef: String(e.refId || ""),
           status: (e.meta as any)?.status || "success",
-          createdAt: e.created_at,
+          createdAt: e.createdAt,
           slipData: (e.meta as any)?.slipData,
         }));
       setTopUpHistory(records);

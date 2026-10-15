@@ -5,11 +5,9 @@ import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { Wallet, Search, ChevronLeft, ChevronRight, RefreshCw, Users, Plus, Minus, DollarSign } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, doc, getDoc, updateDoc, setDoc, increment, addDoc, serverTimestamp } from "firebase/firestore";
+import { adminGetCustomerBalances, adminAdjustCredit } from "@/lib/db";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
-import { liveDocs } from "@/lib/liveCollection";
 
 interface WalletRecord {
   userId: string;
@@ -42,30 +40,15 @@ const CustomerBalancesPage = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [walletSnap, usersSnap] = await Promise.all([
-        // Shared listeners: refreshing only pays for wallets/users that changed.
-        liveDocs("wallets", () => collection(db, "wallets")),
-        liveDocs("users", () => collection(db, "users")),
-      ]);
-
-      const userMap: Record<string, { displayName?: string; email?: string }> = {};
-      usersSnap.docs.forEach((d) => {
-        const data = d.data();
-        userMap[d.id] = { displayName: data.displayName, email: data.email };
-      });
-
-      const data = walletSnap.docs
-        .map((d) => {
-          const wData = d.data();
-          return {
-            userId: d.id,
-            balance: wData.balance || 0,
-            userName: userMap[d.id]?.displayName,
-            userEmail: userMap[d.id]?.email,
-          } as WalletRecord;
-        })
-        .filter((w) => w.balance > 0);
-
+      // Page through every wallet with a positive balance (server caps 500/page).
+      const data: WalletRecord[] = [];
+      for (let p = 1; ; p++) {
+        const { balances, total } = await adminGetCustomerBalances({ page: p, limit: 500, minBalance: 0.01 });
+        for (const b of balances) {
+          data.push({ userId: b.userId, balance: Number(b.balance || 0), userName: b.displayName, userEmail: b.email } as WalletRecord);
+        }
+        if (!balances.length || data.length >= total) break;
+      }
       setWallets(data);
     } catch (err) {
       console.error("Failed to load wallets:", err);
@@ -117,20 +100,11 @@ const CustomerBalancesPage = () => {
 
     setAdjusting(true);
     try {
-      const walletRef = doc(db, "wallets", w.userId);
-      await updateDoc(walletRef, { balance: increment(amount), lastTopUp: serverTimestamp() });
-
-      await addDoc(collection(db, "topUpHistory"), {
+      await adminAdjustCredit({
         userId: w.userId,
-        userEmail: w.userEmail || "",
-        userName: w.userName || w.userEmail || "",
         amount,
-        transRef: `ADMIN_${adjustMode === "deduct" ? "DEDUCT" : "ADD"}_${Date.now()}`,
-        status: "success",
-        method: "admin",
-        adminNote: adjustNote || `${adjustMode === "deduct" ? "ลบเครดิต" : "แอดเครดิต"}โดย ${profile?.displayName || profile?.email}`,
-        adminBy: user!.uid,
-        createdAt: serverTimestamp(),
+        note: adjustNote || "",
+        actorName: profile?.displayName || profile?.email || "",
       });
 
       await logActivity(user!, profile!, "admin_credit", `${adjustMode === "deduct" ? "ลบ" : "แอด"}เครดิต ฿${rawAmount.toLocaleString()} ${adjustMode === "deduct" ? "จาก" : "ให้"} ${w.userName || w.userEmail}${adjustNote ? ` (${adjustNote})` : ""}`);

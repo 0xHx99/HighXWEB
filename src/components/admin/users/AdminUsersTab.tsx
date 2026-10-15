@@ -2,14 +2,14 @@ import { useState, useEffect } from "react";
 import { Search, ArrowUpDown, Crown, Wallet, Key, DollarSign, Ban, ShieldOff, Trash2, Timer, Package, History } from "lucide-react";
 import { useAuth, UserRole, UserProfile, ROLE_HIERARCHY, ROLE_LABELS } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { db } from "@/lib/firebase";
-import { doc, updateDoc, getDoc, setDoc, increment, serverTimestamp, addDoc, collection, onSnapshot, query, where, getDocs, deleteDoc } from "firebase/firestore";
-import { applyLedger, generateAttemptId } from "@/lib/walletLedger";
-import { api } from "@/lib/api";
+import { generateAttemptId } from "@/lib/walletLedger";
+import { api, getAccessToken } from "@/lib/api";
+import { banUser, unbanUser, getWallet, adminAdjustCredit, adminLegacySpend, adminResetCooldown } from "@/lib/db";
+import { adminSetRole, type AuthUser } from "@/lib/auth";
+import { useWalletBalance } from "@/hooks/useWalletBalance";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
 import type { AdminTabWithUsersProps, FirestoreUser } from "../shared/AdminTabProps";
-import { User } from "firebase/auth";
 
 const ROLE_COLORS: Record<string, string> = {
   owner: "from-yellow-500 to-amber-400", admin: "from-red-500 to-rose-400",
@@ -19,19 +19,12 @@ const ROLE_COLORS: Record<string, string> = {
 };
 
 const CreditDisplay = ({ userId }: { userId: string }) => {
-  const [bal, setBal] = useState<number | null>(null);
-  useEffect(() => {
-    if (!userId) return;
-    const unsub = onSnapshot(doc(db, "wallets", userId), (snap) => {
-      setBal(snap.exists() ? (snap.data().balance || 0) : 0);
-    });
-    return () => unsub();
-  }, [userId]);
+  const bal = useWalletBalance(userId);
   if (bal === null) return <span className="text-xs text-muted-foreground">กำลังโหลด...</span>;
   return <span className="font-bold text-foreground">฿{bal.toLocaleString()}</span>;
 };
 
-const ResetCooldownSection = ({ user, profile, users }: { user: User; profile: UserProfile; users: FirestoreUser[] }) => {
+const ResetCooldownSection = ({ user, profile, users }: { user: AuthUser; profile: UserProfile; users: FirestoreUser[] }) => {
   const { settings } = useSiteSettings();
   const [search, setSearch] = useState("");
   const [userId, setUserId] = useState("");
@@ -48,17 +41,9 @@ const ResetCooldownSection = ({ user, profile, users }: { user: User; profile: U
     if (!confirm(`รีเซ็ต Cooldown ${productLabel} ของ ${targetUser?.displayName || targetUser?.email}?`)) return;
     setResetting(true);
     try {
-      let q;
-      if (selectedProductId === "all") {
-        q = query(collection(db, "claimHistory"), where("userId", "==", userId));
-      } else {
-        q = query(collection(db, "claimHistory"), where("userId", "==", userId), where("productId", "==", selectedProductId));
-      }
-      const snap = await getDocs(q);
-      const deletes = snap.docs.map(d => deleteDoc(doc(db, "claimHistory", d.id)));
-      await Promise.all(deletes);
-      toast.success(`รีเซ็ต Cooldown ${productLabel} ของ ${targetUser?.displayName || targetUser?.email} สำเร็จ (ลบ ${snap.size} รายการ)`);
-      await logActivity(user, profile, "admin_reset_cooldown", `รีเซ็ต Cooldown ${productLabel} ของ ${targetUser?.displayName || targetUser?.email} (${snap.size} รายการ)`);
+      const deleted = await adminResetCooldown(userId, selectedProductId === "all" ? undefined : selectedProductId);
+      toast.success(`รีเซ็ต Cooldown ${productLabel} ของ ${targetUser?.displayName || targetUser?.email} สำเร็จ (ลบ ${deleted} รายการ)`);
+      await logActivity(user, profile, "admin_reset_cooldown", `รีเซ็ต Cooldown ${productLabel} ของ ${targetUser?.displayName || targetUser?.email} (${deleted} รายการ)`);
       setUserId(""); setSearch(""); setSelectedProductId("all");
     } catch (err) { console.error(err); toast.error("ไม่สามารถรีเซ็ต Cooldown ได้"); }
     setResetting(false);
@@ -111,7 +96,7 @@ const ResetCooldownSection = ({ user, profile, users }: { user: User; profile: U
   );
 };
 
-const LegacySpendSection = ({ user, profile, users }: { user: User; profile: UserProfile; users: FirestoreUser[] }) => {
+const LegacySpendSection = ({ user, profile, users }: { user: AuthUser; profile: UserProfile; users: FirestoreUser[] }) => {
   const [search, setSearch] = useState("");
   const [userId, setUserId] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -126,35 +111,9 @@ const LegacySpendSection = ({ user, profile, users }: { user: User; profile: Use
     if (!confirm(`บันทึกยอดสะสมย้อนหลัง ฿${value.toLocaleString()} ให้ ${target?.displayName || target?.email}?\n(ยอดนี้จะนับรวมเข้า VIP Tier และประวัติการเติมเงิน แต่ไม่เพิ่มเครดิตในกระเป๋า)`)) return;
     setSaving(true);
     try {
-      const ts = Date.now();
       const reason = note || "ย้ายข้อมูลจากระบบเดิม";
-      // 1) walletTransactions purchase record → counts toward VIP totalSpend
-      await addDoc(collection(db, "walletTransactions"), {
-        userId,
-        userEmail: target?.email || "",
-        userName: target?.displayName || target?.email || "",
-        amount: value,
-        type: "purchase",
-        method: "legacy_migration",
-        note: `[ย้ายระบบ] ${reason}`,
-        adminBy: user.uid,
-        adminName: profile?.displayName || profile?.email || "",
-        createdAt: serverTimestamp(),
-      });
-      // 2) topUpHistory record → shows in user's top-up history
-      await addDoc(collection(db, "topUpHistory"), {
-        userId,
-        userEmail: target?.email || "",
-        userName: target?.displayName || target?.email || "",
-        amount: value,
-        transRef: `LEGACY_${ts}`,
-        status: "success",
-        method: "legacy_migration",
-        adminNote: `[ย้ายระบบ] ${reason}`,
-        adminBy: user.uid,
-        legacy: true,
-        createdAt: serverTimestamp(),
-      });
+      // Server writes a walletTransactions "purchase" (VIP totalSpend) + a topUpHistory row
+      await adminLegacySpend({ userId, amount: value, note: reason, actorName: profile?.displayName || profile?.email || "" });
       await logActivity(user, profile, "admin_legacy_spend", `เพิ่มยอดสะสมย้อนหลัง ฿${value.toLocaleString()} ให้ ${target?.displayName || target?.email} (${reason})`);
       toast.success(`เพิ่มยอดสะสม ฿${value.toLocaleString()} ให้ ${target?.displayName || target?.email} สำเร็จ`);
       setUserId(""); setSearch(""); setAmount(""); setNote("");
@@ -228,7 +187,7 @@ const AdminUsersTab = ({ form, setForm, handleSave, user, profile, users, loadUs
   const updateUserRole = async (uid: string, newRole: UserRole) => {
     if ((newRole === "owner" || newRole === "admin") && !isOwner) { toast.error("เฉพาะ Owner เท่านั้นที่สามารถกำหนดยศนี้ได้"); return; }
     try {
-      await updateDoc(doc(db, "users", uid), { role: newRole });
+      await adminSetRole(getAccessToken() ?? "", uid, newRole);
       toast.success("อัปเดตยศสำเร็จ!");
       loadUsers();
     } catch (e: any) {
@@ -336,13 +295,13 @@ const AdminUsersTab = ({ form, setForm, handleSave, user, profile, users, loadUs
                       onClick={async () => {
                         if (u.banned) {
                           if (!confirm(`ปลดแบน ${u.displayName || u.email}?`)) return;
-                          await updateDoc(doc(db, "users", u.uid), { banned: false, bannedReason: "", bannedAt: "" });
+                          await unbanUser(u.uid);
                           toast.success("ปลดแบนสำเร็จ");
                           await logActivity(user!, profile!, "user_unban", `ปลดแบน: ${u.displayName || u.email}`);
                         } else {
                           const reason = prompt(`เหตุผลในการแบน ${u.displayName || u.email}:`);
                           if (reason === null) return;
-                          await updateDoc(doc(db, "users", u.uid), { banned: true, bannedReason: reason || "ไม่ระบุ", bannedAt: new Date().toISOString() });
+                          await banUser(u.uid, reason || "ไม่ระบุ");
                           toast.success("แบนผู้ใช้สำเร็จ");
                           await logActivity(user!, profile!, "user_ban", `แบน: ${u.displayName || u.email} | เหตุผล: ${reason || "ไม่ระบุ"}`);
                         }
@@ -426,33 +385,20 @@ const AdminUsersTab = ({ form, setForm, handleSave, user, profile, users, loadUs
             if (isNaN(rawAmount) || rawAmount === 0) { toast.error("จำนวนเงินไม่ถูกต้อง"); return; }
             const amount = creditMode === "deduct" ? -rawAmount : rawAmount;
             if (amount < 0) {
-              const walletRef = doc(db, "wallets", creditUserId);
-              const walletSnap = await getDoc(walletRef);
-              const currentBalance = walletSnap.exists() ? (walletSnap.data().balance || 0) : 0;
+              const currentBalance = Number((await getWallet(undefined, creditUserId))?.balance ?? 0);
               if (currentBalance + amount < 0) { toast.error(`ยอดเงินไม่พอ (คงเหลือ ฿${currentBalance.toLocaleString()})`); return; }
             }
             setAddingCredit(true);
             try {
               const targetUser = users.find(u => u.uid === creditUserId);
               const adminAttemptId = generateAttemptId(creditMode === "deduct" ? "admindeduct" : "adminadd");
-              await applyLedger({
+              // Server applies the wallet change + ledger + topUpHistory row atomically per step
+              await adminAdjustCredit({
                 userId: creditUserId,
-                userEmail: targetUser?.email || "",
-                userName: targetUser?.displayName || targetUser?.email || "",
                 amount,
-                type: creditMode === "deduct" ? "topup_admin_deduct" : "topup_admin_add",
-                description: creditNote || `${creditMode === "deduct" ? "หัก" : "เพิ่ม"}เครดิตโดย ${profile?.displayName || profile?.email}`,
-                refId: `ADMIN_${creditMode === "deduct" ? "DEDUCT" : "ADD"}_${Date.now()}`,
-                method: "admin",
-                actorId: user.uid,
+                note: creditNote || "",
+                attemptId: adminAttemptId,
                 actorName: profile?.displayName || profile?.email || "",
-                meta: { attemptId: adminAttemptId, note: creditNote || "" },
-              });
-              await addDoc(collection(db, "topUpHistory"), {
-                userId: creditUserId, userEmail: targetUser?.email || "", userName: targetUser?.displayName || targetUser?.email || "",
-                amount, transRef: `ADMIN_${creditMode === "deduct" ? "DEDUCT" : "ADD"}_${Date.now()}`, status: "success", method: "admin",
-                adminNote: creditNote || `${creditMode === "deduct" ? "ลบเครดิต" : "แอดเครดิต"}โดย ${profile?.displayName || profile?.email}`,
-                adminBy: user.uid, attemptId: adminAttemptId, createdAt: serverTimestamp(),
               });
               await logActivity(user, profile, "admin_credit", `${creditMode === "deduct" ? "ลบ" : "แอด"}เครดิต ฿${rawAmount.toLocaleString()} ${creditMode === "deduct" ? "จาก" : "ให้"} ${targetUser?.displayName || targetUser?.email}${creditNote ? ` (${creditNote})` : ""}`);
               toast.success(`${creditMode === "deduct" ? "หัก" : "เพิ่ม"}เครดิต ฿${rawAmount.toLocaleString()} ${creditMode === "deduct" ? "จาก" : "ให้"} ${targetUser?.displayName || targetUser?.email} สำเร็จ`);
@@ -505,9 +451,7 @@ const AdminUsersTab = ({ form, setForm, handleSave, user, profile, users, loadUs
             if (!confirm(`ตั้งรหัสผ่านใหม่ให้ ${targetUser?.displayName || targetUser?.email}?`)) return;
             setResettingPw(true);
             try {
-              const { getIdToken } = await import("@/lib/firebaseIdToken");
-              const idToken = await getIdToken();
-              const { data, error } = await api.functions.invoke('admin-reset-password', { body: { uid: resetPwUserId, newPassword: resetPwNewPassword, idToken } });
+              const { data, error } = await api.functions.invoke('admin-reset-password', { body: { uid: resetPwUserId, newPassword: resetPwNewPassword } });
               if (error) throw error;
               if (data?.success) {
                 toast.success(`ตั้งรหัสผ่านใหม่ให้ ${targetUser?.displayName || targetUser?.email} สำเร็จ`);

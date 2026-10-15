@@ -5,8 +5,7 @@ import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { History, Search, RefreshCw, Download, User as UserIcon, Wallet, ShoppingBag, CircleDot, ScrollText, ReceiptText, Loader2, Copy } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, where, limit as fLimit } from "firebase/firestore";
+import { findUser, adminGetClaimHistory, adminGetTopUpHistory, adminGetWheelHistory, adminGetReconcile, adminGetActivityLogs, toDate } from "@/lib/db";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 
@@ -21,17 +20,7 @@ type Activity = {
   meta?: Record<string, any>;
 };
 
-const toDateSafe = (v: any): Date | null => {
-  if (!v) return null;
-  try {
-    if (typeof v?.toDate === "function") return v.toDate();
-    if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
-    if (typeof v === "number") return new Date(v);
-    if (typeof v === "string") { const d = new Date(v); return isNaN(d.getTime()) ? null : d; }
-    if (v?.seconds) return new Date(v.seconds * 1000);
-  } catch { /* */ }
-  return null;
-};
+const toDateSafe = toDate;
 
 const fmt = (d: Date | null) =>
   d ? d.toLocaleString("th-TH", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-";
@@ -70,26 +59,14 @@ const AllUserHistoryPage = () => {
     let name: string | undefined;
 
     try {
-      // Resolve via users collection
+      // Resolve the user by email or uid
       const isEmail = raw.includes("@");
-      if (isEmail) {
-        email = raw.toLowerCase();
-        const us = await getDocs(query(collection(db, "users"), where("email", "==", email), fLimit(1)));
-        if (!us.empty) {
-          const u = us.docs[0];
-          uid = u.id;
-          name = (u.data() as any).displayName || (u.data() as any).name;
-        }
-      } else {
-        uid = raw;
-        try {
-          const us = await getDocs(query(collection(db, "users"), where("__name__", "==", uid), fLimit(1)));
-          if (!us.empty) {
-            const d = us.docs[0].data() as any;
-            email = d.email;
-            name = d.displayName || d.name;
-          }
-        } catch { /* */ }
+      if (isEmail) email = raw.toLowerCase(); else uid = raw;
+      const u = await findUser(isEmail ? { email } : { uid });
+      if (u) {
+        uid = u.uid;
+        email = u.email;
+        name = u.displayName;
       }
     } catch (e) {
       console.warn("resolve user failed", e);
@@ -99,70 +76,65 @@ const AllUserHistoryPage = () => {
 
     const out: Activity[] = [];
 
-    const runQ = async (col: string, field: string, value: string, mapper: (id: string, d: any) => Activity | null) => {
+    const runQ = async (label: string, fetchRows: () => Promise<Record<string, any>[]>, mapper: (d: any) => Activity | null) => {
       try {
-        const snap = await getDocs(query(collection(db, col), where(field, "==", value), fLimit(500)));
-        snap.forEach(doc => {
-          const m = mapper(doc.id, doc.data());
+        for (const d of await fetchRows()) {
+          const m = mapper(d);
           if (m) out.push(m);
-        });
+        }
       } catch (e) {
-        console.warn(`[user-history] ${col}.${field} failed`, e);
+        console.warn(`[user-history] ${label} failed`, e);
       }
     };
 
     const tasks: Promise<void>[] = [];
 
-    // Keys claimed
-    if (uid) tasks.push(runQ("keys", "claimedBy", uid, (id, d) => ({
-      id: `claim:${id}`, source: "claim", ts: toDateSafe(d.claimedAt),
-      title: `คีย์: ${d.productId || ""} ${d.durationId || ""}`,
-      detail: `${d.key || ""}${d.purchaseType ? ` · ${d.purchaseType}` : ""}`,
-      amount: typeof d.price === "number" ? -d.price : undefined,
-      amountCls: "text-rose-300",
-      meta: d,
-    })));
-    if (email) tasks.push(runQ("keys", "claimedByEmail", email, (id, d) => ({
-      id: `claim:${id}`, source: "claim", ts: toDateSafe(d.claimedAt),
-      title: `คีย์: ${d.productId || ""} ${d.durationId || ""}`,
-      detail: `${d.key || ""}${d.purchaseType ? ` · ${d.purchaseType}` : ""}`,
-      amount: typeof d.price === "number" ? -d.price : undefined,
-      amountCls: "text-rose-300",
-      meta: d,
-    })));
+    if (uid) {
+      const userId = uid;
 
-    // Top-up
-    if (uid) tasks.push(runQ("topUpHistory", "userId", uid, (id, d) => ({
-      id: `topup:${id}`, source: "topup", ts: toDateSafe(d.createdAt),
-      title: `เติม ${d.method || "bank"} · ${d.status || ""}`,
-      detail: d.transRef || d.error || d.errorMessage || "",
-      amount: d.amount, amountCls: "text-emerald-300", meta: d,
-    })));
+      // Keys claimed
+      tasks.push(runQ("claims", async () => (await adminGetClaimHistory({ userId, limit: 500 })).claims, (d) => ({
+        id: `claim:${d.id}`, source: "claim", ts: toDateSafe(d.claimedAt || d.createdAt),
+        title: `คีย์: ${d.productName || d.productId || ""} ${d.durationLabel || d.durationId || ""}`,
+        detail: `${d.keyValue || ""}${d.purchaseType ? ` · ${d.purchaseType}` : ""}`,
+        amount: typeof d.price === "number" ? -d.price : undefined,
+        amountCls: "text-rose-300",
+        meta: d,
+      })));
 
-    // Wheel
-    if (uid) tasks.push(runQ("wheelClaims", "userId", uid, (id, d) => ({
-      id: `wheel:${id}`, source: "wheel", ts: toDateSafe(d.claimedAt),
-      title: `วงล้อ: ${d.wheelName || ""} → ${d.prizeLabel || ""}`,
-      detail: `${d.productName || ""}${d.key ? ` · key: ${d.key}` : ""}`,
-      amount: d.costCredit ? -d.costCredit : 0, amountCls: "text-rose-300", meta: d,
-    })));
+      // Top-up
+      tasks.push(runQ("topups", async () => (await adminGetTopUpHistory({ userId, limit: 500 })).topups, (d) => ({
+        id: `topup:${d.id}`, source: "topup", ts: toDateSafe(d.createdAt),
+        title: `เติม ${d.method || d.type || "bank"} · ${d.status || ""}`,
+        detail: d.refId || d.error || "",
+        amount: d.amount, amountCls: "text-emerald-300", meta: d,
+      })));
 
-    // Ledger
-    if (uid) tasks.push(runQ("walletLedger", "userId", uid, (id, d) => ({
-      id: `ledger:${id}`, source: "ledger", ts: toDateSafe(d.createdAt || d.at),
-      title: `${d.type || "ledger"}`,
-      detail: d.description || d.refId || "",
-      amount: d.amount, amountCls: (d.amount || 0) >= 0 ? "text-emerald-300" : "text-rose-300",
-      meta: d,
-    })));
+      // Wheel
+      tasks.push(runQ("wheel", async () => (await adminGetWheelHistory({ userId, limit: 500 })).claims, (d) => ({
+        id: `wheel:${d.id}`, source: "wheel", ts: toDateSafe(d.claimedAt || d.createdAt),
+        title: `วงล้อ: ${d.wheelName || ""} → ${d.prizeLabel || ""}`,
+        detail: `${d.productName || ""}${d.keyValue ? ` · key: ${d.keyValue}` : ""}`,
+        amount: d.costCredit ? -d.costCredit : 0, amountCls: "text-rose-300", meta: d,
+      })));
 
-    // Activity logs
-    if (uid) tasks.push(runQ("activityLogs", "userId", uid, (id, d) => ({
-      id: `act:${id}`, source: "activity", ts: toDateSafe(d.timestamp),
-      title: d.action || "activity",
-      detail: d.details || "",
-      meta: d,
-    })));
+      // Ledger
+      tasks.push(runQ("ledger", async () => (await adminGetReconcile({ userId, limit: 500 })).entries, (d) => ({
+        id: `ledger:${d.id}`, source: "ledger", ts: toDateSafe(d.createdAt),
+        title: `${d.type || "ledger"}`,
+        detail: d.description || d.refId || "",
+        amount: d.amount, amountCls: (d.amount || 0) >= 0 ? "text-emerald-300" : "text-rose-300",
+        meta: d,
+      })));
+
+      // Activity logs
+      tasks.push(runQ("activity", async () => (await adminGetActivityLogs({ userId, limit: 500 })).logs, (d) => ({
+        id: `act:${d.id}`, source: "activity", ts: toDateSafe(d.createdAt),
+        title: d.action || "activity",
+        detail: d.details || "",
+        meta: d,
+      })));
+    }
 
     await Promise.all(tasks);
 

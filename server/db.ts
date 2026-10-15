@@ -489,7 +489,12 @@ export default async function handler(req: Request): Promise<Response> {
         if (body.wheelId) { wheres.push("ws.wheel_id = ?"); params.push(body.wheelId); }
         const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
         const rows = await db2.prepare(`SELECT ws.*, u.email as user_email, u.display_name as user_name FROM wheel_spins ws LEFT JOIN users u ON ws.user_id=u.uid ${w} ORDER BY ws.created_at DESC LIMIT ?`).bind(...params, lim).all<Record<string, unknown>>();
-        const claimRows = await db2.prepare(`SELECT wc.*, u.email as user_email FROM wheel_claims wc LEFT JOIN users u ON wc.user_id=u.uid ORDER BY wc.created_at DESC LIMIT ?`).bind(lim).all<Record<string, unknown>>();
+        const cw: string[] = [];
+        const cp: unknown[] = [];
+        if (body.userId) { cw.push("wc.user_id = ?"); cp.push(body.userId); }
+        if (body.wheelId) { cw.push("wc.wheel_id = ?"); cp.push(body.wheelId); }
+        const cwSql = cw.length ? "WHERE " + cw.join(" AND ") : "";
+        const claimRows = await db2.prepare(`SELECT wc.*, COALESCE(wc.user_email, u.email) as user_email FROM wheel_claims wc LEFT JOIN users u ON wc.user_id=u.uid ${cwSql} ORDER BY COALESCE(wc.claimed_at, wc.created_at) DESC LIMIT ?`).bind(...cp, lim).all<Record<string, unknown>>();
         return json({ success: true, spins: rows.results, claims: claimRows.results });
       }
 

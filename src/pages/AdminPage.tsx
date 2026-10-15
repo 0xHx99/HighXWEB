@@ -42,9 +42,8 @@ const AdminEffectsTab = lazy(() => import("@/components/admin/main/AdminEffectsT
 
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import PermIcon from "@/components/PermIcon";
-import { db } from "@/lib/firebase";
-import { collection, doc, onSnapshot } from "firebase/firestore";
-import { liveDocs } from "@/lib/liveCollection";
+import { getAllUsers } from "@/lib/db";
+import { useWalletBalance } from "@/hooks/useWalletBalance";
 import { toast } from "sonner";
 import { sendDailySummary, useDailySummaryScheduler } from "@/hooks/useDailySummaryScheduler";
 import { useSwipeNavigation } from "@/hooks/useSwipeNavigation";
@@ -64,14 +63,7 @@ const generateId = () => Math.random().toString(36).substring(2, 10);
 // sendDailySummary moved to src/hooks/useDailySummaryScheduler.ts
 
 const CreditDisplay = ({ userId }: { userId: string }) => {
-  const [bal, setBal] = useState<number | null>(null);
-  useEffect(() => {
-    if (!userId) return;
-    const unsub = onSnapshot(doc(db, "wallets", userId), (snap) => {
-      setBal(snap.exists() ? (snap.data().balance || 0) : 0);
-    });
-    return () => unsub();
-  }, [userId]);
+  const bal = useWalletBalance(userId);
   if (bal === null) return <span className="text-xs text-muted-foreground">กำลังโหลด...</span>;
   return <span className="font-bold text-foreground">฿{bal.toLocaleString()}</span>;
 };
@@ -132,9 +124,8 @@ const AdminPage = () => {
 
   const loadUsers = useCallback(async () => {
     try {
-      // Shared listener: reopening Admin no longer re-reads every user.
-      const snapshot = await liveDocs("users", () => collection(db, "users"));
-      setUsers(snapshot.docs.map((d) => ({ ...(d.data() as FirestoreUser), uid: (d.data() as any).uid || d.id })));
+      const rows = await getAllUsers(true);
+      setUsers(rows.map((u) => ({ ...u, role: u.role as UserRole, bannedReason: u.bannedReason ?? undefined, bannedAt: u.bannedAt ?? undefined })));
     } catch (err) { console.error("Failed to load users:", err); }
   }, []);
 
