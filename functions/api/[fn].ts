@@ -6,6 +6,7 @@
 import { installEnv, type Bindings } from "../../server/_shared/runtime";
 
 const handlers: Record<string, () => Promise<{ default: (req: Request) => Promise<Response> }>> = {
+  "auth": () => import("../../server/auth"),
   "admin-reset-password": () => import("../../server/admin-reset-password"),
   "auto-archive-keys": () => import("../../server/auto-archive-keys"),
   "claim-keys": () => import("../../server/claim-keys"),

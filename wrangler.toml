@@ -9,6 +9,13 @@ compatibility_date = "2026-09-01"
 binding = "MEDIA"
 bucket_name = "hightxclient-media"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "hightxclient-db"
+database_id = "placeholder-run-wrangler-d1-create-hightxclient-db"
+
 [vars]
 # Public base URL of the R2 bucket (r2.dev subdomain or a custom domain).
 MEDIA_PUBLIC_URL = "https://pub-db084d0d8c2b41feb028cf82bd2d4487.r2.dev"
+# Replace with: openssl rand -hex 32
+JWT_SECRET = "REPLACE_WITH_32_CHAR_RANDOM_SECRET"

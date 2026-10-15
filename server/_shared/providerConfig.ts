@@ -1,10 +1,7 @@
-// Payment-provider credentials (Thunder, PlernPay, ...).
-// Stored in Firestore secureConfig/topupProviders — readable only by the
-// service account (rules: owner-only, and the admin UI goes through the
-// owner-checked topup-qr load/save actions). Env vars are the fallback.
-// Replaces the old Supabase Postgres table `topup_provider_config`.
+// Payment-provider credentials — stored in D1 `secure_config` table.
+// Replaces Firestore secureConfig/topupProviders.
 
-import { firestore, setDoc } from "./firestoreRest.ts";
+import { getDoc, patchDoc, setDoc } from "./d1.ts";
 
 export type ProviderCreds = {
   thunder?: { apiKey?: string; enabled?: boolean };
@@ -14,20 +11,28 @@ export type ProviderCreds = {
   truewallet?: { apiUrl?: string; enabled?: boolean };
 };
 
-const DOC = "secureConfig/topupProviders";
+const ROW_ID = "topupProviders";
 
 export async function loadStoredProviderConfig(): Promise<ProviderCreds> {
   try {
-    const fs = await firestore();
-    const [d] = await fs.batchGet([DOC]);
-    return (d.data.config as ProviderCreds) || {};
+    const row = await getDoc("secure_config", ROW_ID);
+    if (!row) return {};
+    const data = row.data;
+    if (typeof data === "object" && data !== null) return (data as any).config ?? data as ProviderCreds;
+    try { const parsed = JSON.parse(String(data)); return parsed.config ?? parsed; } catch { return {}; }
   } catch (e) {
     console.warn("[providerConfig] load failed:", e);
     return {};
   }
 }
 
-export async function saveStoredProviderConfig(config: ProviderCreds, uid: string) {
-  const fs = await firestore();
-  await fs.commit([setDoc(DOC, { config, updatedByUid: uid }, ["updatedAt"])]);
+export async function saveStoredProviderConfig(config: ProviderCreds, uid: string): Promise<void> {
+  const payload = JSON.stringify({ config, updatedByUid: uid });
+  const now = new Date().toISOString();
+  const existing = await getDoc("secure_config", ROW_ID);
+  if (existing) {
+    await patchDoc("secure_config", ROW_ID, { data: payload, updated_at: now });
+  } else {
+    await setDoc("secure_config", ROW_ID, { id: ROW_ID, data: payload, updated_at: now });
+  }
 }

@@ -5,9 +5,30 @@
 // request, so the router calls installEnv(ctx.env) BEFORE dynamically
 // importing a handler; module-level `Deno.env.get` calls then see real values.
 
+export interface D1Database {
+  prepare(sql: string): D1PreparedStatement;
+  batch(statements: D1PreparedStatement[]): Promise<D1Result[]>;
+  exec(sql: string): Promise<D1ExecResult>;
+}
+export interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  first<T = Record<string, unknown>>(col?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<D1Result<T>>;
+  run(): Promise<D1Result>;
+}
+export interface D1Result<T = Record<string, unknown>> {
+  results: T[];
+  success: boolean;
+  error?: string;
+  meta: { duration: number; changes?: number; last_row_id?: number; rows_read?: number; rows_written?: number };
+}
+export interface D1ExecResult { count: number; duration: number; }
+
 export interface Bindings {
   /** R2 bucket for product images / music (see wrangler.toml). */
   MEDIA?: R2BucketLike;
+  /** D1 SQLite database (replaces Firestore). */
+  DB?: D1Database;
   [key: string]: unknown;
 }
 

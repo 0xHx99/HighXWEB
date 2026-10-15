@@ -1,59 +1,57 @@
-// Small aggregate docs that replace whole-collection scans.
-//
-// stats/keyCounts            storefront stock + sold counts (get-key-counts)
-// stats/leaderboard_YYYY-MM  per-user monthly spend (leaderboard)
-//
-// Checkout and the wheel bump these with atomic increments in the same commit
-// that claims the keys, so reading them costs 1 document instead of N keys.
+// Aggregate stats stored in D1 `stats` table as JSON blobs.
+// stats/keyCounts  — storefront stock + sold counts
+// stats/leaderboard_YYYY-MM — per-user monthly spend
 
-import { docName, toFsValue } from "./firestoreRest.ts";
+import { getDoc, patchDoc, setDoc } from "./d1.ts";
 
-export const STOCK_DOC = "stats/keyCounts";
-export const leaderboardDoc = (month: string) => `stats/leaderboard_${month}`;
+export const STOCK_DOC_ID = "keyCounts";
+export const leaderboardDocId = (month: string) => `leaderboard_${month}`;
 
-/** Bangkok calendar month, e.g. "2026-10". */
 export function bangkokMonth(d = new Date()): string {
   return new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 7);
 }
 
-const seg = (s: string) => (/^[A-Za-z_][A-Za-z_0-9]*$/.test(s) ? s : "`" + s.replace(/[`\\]/g, (c) => "\\" + c) + "`");
-const fieldPath = (parts: string[]) => parts.map(seg).join(".");
+async function readStatsDoc(id: string): Promise<Record<string, any>> {
+  const row = await getDoc("stats", id);
+  if (!row) return {};
+  const data = row.data;
+  if (typeof data === "object" && data !== null) return data as Record<string, any>;
+  try { return JSON.parse(String(data)); } catch { return {}; }
+}
 
-function nest(sets: Array<[string[], unknown]>): Record<string, any> {
-  const root: Record<string, any> = {};
-  for (const [parts, value] of sets) {
-    let cur = root;
-    parts.forEach((p, i) => {
-      if (i === parts.length - 1) cur[p] = toFsValue(value);
-      else {
-        cur[p] ||= { mapValue: { fields: {} } };
-        cur = cur[p].mapValue.fields;
-      }
-    });
+async function writeStatsDoc(id: string, data: Record<string, any>): Promise<void> {
+  const existing = await getDoc("stats", id);
+  if (existing) {
+    await patchDoc("stats", id, { data: JSON.stringify(data), updated_at: new Date().toISOString() });
+  } else {
+    await setDoc("stats", id, { id, data: JSON.stringify(data), updated_at: new Date().toISOString() });
   }
-  return root;
 }
 
-/**
- * One commit write that sets some nested fields and atomically increments
- * others. Creates the document if it doesn't exist.
- */
-export function incrementWrite(path: string, increments: Array<[string[], number]>, sets: Array<[string[], unknown]> = []) {
-  return {
-    update: { name: docName(path), fields: nest(sets) },
-    updateMask: { fieldPaths: sets.map(([p]) => fieldPath(p)) },
-    updateTransforms: increments
-      .filter(([, n]) => n !== 0)
-      .map(([p, n]) => ({ fieldPath: fieldPath(p), increment: toFsValue(n) })),
-  };
+export async function incrementStockSold(productId: string, durationId: string, n: number): Promise<void> {
+  const key = `${productId}_${durationId}`;
+  const data = await readStatsDoc(STOCK_DOC_ID);
+  data.counts = data.counts || {};
+  data.sold = data.sold || {};
+  data.totals = data.totals || { stock: 0, sales: 0 };
+  data.counts[key] = (Number(data.counts[key]) || 0) - n;
+  data.sold[productId] = (Number(data.sold[productId]) || 0) + n;
+  data.totals.stock = (Number(data.totals.stock) || 0) - n;
+  data.totals.sales = (Number(data.totals.sales) || 0) + n;
+  await writeStatsDoc(STOCK_DOC_ID, data);
 }
 
-/** `n` keys of one product/duration left stock and were sold. */
-export function stockSoldWrite(productId: string, durationId: string, n: number) {
-  return incrementWrite(STOCK_DOC, [
-    [["counts", `${productId}_${durationId}`], -n],
-    [["sold", productId], n],
-    [["totals", "stock"], -n],
-    [["totals", "sales"], n],
-  ]);
+export async function incrementLeaderboard(userId: string, amount: number, month?: string): Promise<void> {
+  const docId = leaderboardDocId(month ?? bangkokMonth());
+  const data = await readStatsDoc(docId);
+  data[userId] = (Number(data[userId]) || 0) + amount;
+  await writeStatsDoc(docId, data);
+}
+
+export async function getStockCounts(): Promise<Record<string, any>> {
+  return readStatsDoc(STOCK_DOC_ID);
+}
+
+export async function getLeaderboard(month?: string): Promise<Record<string, number>> {
+  return readStatsDoc(leaderboardDocId(month ?? bangkokMonth()));
 }
