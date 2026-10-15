@@ -1,4 +1,4 @@
-import { User } from "firebase/auth";
+import type { AuthUser } from "@/lib/auth";
 import { UserProfile, UserRole } from "@/contexts/AuthContext";
 
 /**
@@ -22,7 +22,7 @@ export interface AdminTabWithSettingsProps extends AdminTabProps {
  * Props for tabs that need user/profile context
  */
 export interface AdminTabWithAuthProps extends AdminTabProps {
-  user: User;
+  user: AuthUser;
   profile: UserProfile;
 }
 

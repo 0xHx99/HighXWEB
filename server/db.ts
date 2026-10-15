@@ -380,6 +380,207 @@ export default async function handler(req: Request): Promise<Response> {
         return json({ success: true });
       }
 
+      // ── Claim history ────────────────────────────────────────────────────────
+      case "get-claim-history": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 100));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        let where = "WHERE user_id = ?";
+        const params: unknown[] = [caller.uid];
+        if (body.productId) { where += " AND product_id = ?"; params.push(body.productId); }
+        if (body.dateFrom) { where += " AND created_at >= ?"; params.push(body.dateFrom); }
+        if (body.dateTo) { where += " AND created_at <= ?"; params.push(body.dateTo); }
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT * FROM claim_history ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM claim_history ${where}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, claims: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      case "admin-claim-history": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.userId) { wheres.push("user_id = ?"); params.push(body.userId); }
+        if (body.productId) { wheres.push("product_id = ?"); params.push(body.productId); }
+        if (body.dateFrom) { wheres.push("created_at >= ?"); params.push(body.dateFrom); }
+        if (body.dateTo) { wheres.push("created_at <= ?"); params.push(body.dateTo); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT ch.*, u.email as user_email, u.display_name as user_name FROM claim_history ch LEFT JOIN users u ON ch.user_id=u.uid ${w} ORDER BY ch.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM claim_history ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, claims: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      // ── Top-up history (admin) ────────────────────────────────────────────────
+      case "admin-topup-history": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.userId) { wheres.push("th.user_id = ?"); params.push(body.userId); }
+        if (body.status) { wheres.push("th.status = ?"); params.push(body.status); }
+        if (body.dateFrom) { wheres.push("th.created_at >= ?"); params.push(body.dateFrom); }
+        if (body.dateTo) { wheres.push("th.created_at <= ?"); params.push(body.dateTo); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT th.*, u.email as user_email, u.display_name as user_name FROM top_up_history th LEFT JOIN users u ON th.user_id=u.uid ${w} ORDER BY th.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM top_up_history th ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, topups: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      // ── Wheel history (admin) ─────────────────────────────────────────────────
+      case "admin-wheel-history": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.userId) { wheres.push("ws.user_id = ?"); params.push(body.userId); }
+        if (body.wheelId) { wheres.push("ws.wheel_id = ?"); params.push(body.wheelId); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const rows = await db2.prepare(`SELECT ws.*, u.email as user_email, u.display_name as user_name FROM wheel_spins ws LEFT JOIN users u ON ws.user_id=u.uid ${w} ORDER BY ws.created_at DESC LIMIT ?`).bind(...params, lim).all<Record<string, unknown>>();
+        const claimRows = await db2.prepare(`SELECT wc.*, u.email as user_email FROM wheel_claims wc LEFT JOIN users u ON wc.user_id=u.uid ORDER BY wc.created_at DESC LIMIT ?`).bind(lim).all<Record<string, unknown>>();
+        return json({ success: true, spins: rows.results, claims: claimRows.results });
+      }
+
+      // ── Activity logs (admin) ─────────────────────────────────────────────────
+      case "admin-activity-logs": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.userId) { wheres.push("al.user_id = ?"); params.push(body.userId); }
+        if (body.action) { wheres.push("al.action = ?"); params.push(body.action); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT al.*, u.email as user_email FROM activity_logs al LEFT JOIN users u ON al.user_id=u.uid ${w} ORDER BY al.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM activity_logs al ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, logs: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      // ── Customer balances (admin) ─────────────────────────────────────────────
+      case "admin-customer-balances": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 100));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.search) { wheres.push("(u.email LIKE ? OR u.display_name LIKE ?)"); params.push(`%${body.search}%`, `%${body.search}%`); }
+        if (body.minBalance != null) { wheres.push("w.balance >= ?"); params.push(Number(body.minBalance)); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT w.user_id, w.balance, w.total_top_up, w.last_top_up, u.email, u.display_name, u.role FROM wallets w LEFT JOIN users u ON w.user_id=u.uid ${w} ORDER BY w.balance DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM wallets w LEFT JOIN users u ON w.user_id=u.uid ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, balances: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      // ── Keys (admin) ──────────────────────────────────────────────────────────
+      case "admin-keys": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.productId) { wheres.push("product_id = ?"); params.push(body.productId); }
+        if (body.durationId) { wheres.push("duration_id = ?"); params.push(body.durationId); }
+        if (body.claimed != null) { wheres.push("claimed = ?"); params.push(body.claimed ? 1 : 0); }
+        if (body.search) { wheres.push("(key_value LIKE ? OR batch_id LIKE ?)"); params.push(`%${body.search}%`, `%${body.search}%`); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT * FROM keys ${w} ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM keys ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, keys: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      case "admin-archived-keys": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.productId) { wheres.push("product_id = ?"); params.push(body.productId); }
+        if (body.search) { wheres.push("key_value LIKE ?"); params.push(`%${body.search}%`); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT * FROM archived_keys ${w} ORDER BY archived_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM archived_keys ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, keys: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      case "admin-key-import-logs": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const lim = Math.min(200, Math.max(1, Number(body.limit) || 50));
+        const rows = await queryDocs("key_import_logs", [], { orderBy: "created_at", orderDir: "DESC", limit: lim });
+        return json({ success: true, logs: rows });
+      }
+
+      // ── Link pages (admin) ────────────────────────────────────────────────────
+      case "admin-link-pages": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const lim = Math.min(200, Math.max(1, Number(body.limit) || 100));
+        const db2 = rawDb();
+        const rows = await db2.prepare(`SELECT lp.*, u.email as owner_email FROM link_pages lp LEFT JOIN users u ON lp.owner_id=u.uid ORDER BY lp.created_at DESC LIMIT ?`).bind(lim).all<Record<string, unknown>>();
+        return json({ success: true, pages: rows.results });
+      }
+
+      case "admin-link-clicks": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.pageId) { wheres.push("page_id = ?"); params.push(body.pageId); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const rows = await db2.prepare(`SELECT * FROM link_clicks ${w} ORDER BY created_at DESC LIMIT ?`).bind(...params, lim).all<Record<string, unknown>>();
+        return json({ success: true, clicks: rows.results });
+      }
+
+      // ── Reconcile (admin) — wallet_ledger with user join ─────────────────────
+      case "admin-reconcile": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const page = Math.max(1, Number(body.page) || 1);
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 100));
+        const off = (page - 1) * lim;
+        const db2 = rawDb();
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.userId) { wheres.push("wl.user_id = ?"); params.push(body.userId); }
+        if (body.type) { wheres.push("wl.type = ?"); params.push(body.type); }
+        if (body.dateFrom) { wheres.push("wl.created_at >= ?"); params.push(body.dateFrom); }
+        if (body.dateTo) { wheres.push("wl.created_at <= ?"); params.push(body.dateTo); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const [rows, countRow] = await Promise.all([
+          db2.prepare(`SELECT wl.*, u.email as ue FROM wallet_ledger wl LEFT JOIN users u ON wl.user_id=u.uid ${w} ORDER BY wl.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM wallet_ledger wl ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, entries: rows.results, total: countRow?.n ?? 0 });
+      }
+
       default:
         return json({ success: false, error: `unknown action: ${action}` });
     }

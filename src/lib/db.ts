@@ -224,3 +224,87 @@ export async function flushTopUpHistoryBatch(
 ): Promise<void> {
   await dbFetch("flush-topup-history", { items }, accessToken);
 }
+
+export async function getClaimHistory(
+  accessToken: string,
+  opts?: { page?: number; limit?: number; productId?: string; dateFrom?: string; dateTo?: string },
+): Promise<{ claims: Record<string, any>[]; total: number }> {
+  return dbFetch("get-claim-history", opts ?? {}, accessToken);
+}
+
+export async function adminGetClaimHistory(
+  opts: { page?: number; limit?: number; userId?: string; productId?: string; dateFrom?: string; dateTo?: string },
+  accessToken: string,
+): Promise<{ claims: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-claim-history", opts, accessToken);
+}
+
+export async function adminGetTopUpHistory(
+  opts: { page?: number; limit?: number; userId?: string; status?: string; dateFrom?: string; dateTo?: string },
+  accessToken: string,
+): Promise<{ topups: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-topup-history", opts, accessToken);
+}
+
+export async function adminGetWheelHistory(
+  opts: { limit?: number; userId?: string; wheelId?: string },
+  accessToken: string,
+): Promise<{ spins: Record<string, any>[]; claims: Record<string, any>[] }> {
+  return dbFetch("admin-wheel-history", opts, accessToken);
+}
+
+export async function adminGetActivityLogs(
+  opts: { page?: number; limit?: number; userId?: string; action?: string },
+  accessToken: string,
+): Promise<{ logs: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-activity-logs", opts, accessToken);
+}
+
+export async function adminGetCustomerBalances(
+  opts: { page?: number; limit?: number; search?: string; minBalance?: number },
+  accessToken: string,
+): Promise<{ balances: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-customer-balances", opts, accessToken);
+}
+
+export async function adminGetKeys(
+  opts: { page?: number; limit?: number; productId?: string; durationId?: string; claimed?: boolean; search?: string },
+  accessToken: string,
+): Promise<{ keys: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-keys", opts, accessToken);
+}
+
+export async function adminGetArchivedKeys(
+  opts: { page?: number; limit?: number; productId?: string; search?: string },
+  accessToken: string,
+): Promise<{ keys: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-archived-keys", opts, accessToken);
+}
+
+export async function adminGetKeyImportLogs(
+  accessToken: string,
+  limit = 50,
+): Promise<{ logs: Record<string, any>[] }> {
+  return dbFetch("admin-key-import-logs", { limit }, accessToken);
+}
+
+export async function adminGetLinkPages(
+  accessToken: string,
+  limit = 100,
+): Promise<{ pages: Record<string, any>[] }> {
+  return dbFetch("admin-link-pages", { limit }, accessToken);
+}
+
+export async function adminGetLinkClicks(
+  opts: { pageId?: string; limit?: number },
+  accessToken: string,
+): Promise<{ clicks: Record<string, any>[] }> {
+  return dbFetch("admin-link-clicks", opts, accessToken);
+}
+
+export async function adminGetReconcile(
+  opts: { page?: number; limit?: number; userId?: string; type?: string; dateFrom?: string; dateTo?: string },
+  accessToken: string,
+): Promise<{ entries: Record<string, any>[]; total: number }> {
+  return dbFetch("admin-reconcile", opts, accessToken);
+}

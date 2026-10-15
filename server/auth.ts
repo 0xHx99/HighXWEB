@@ -67,6 +67,8 @@ function userPayload(u: Record<string, unknown>) {
     role: u.role,
     banned: !!u.banned,
     emailVerified: !!u.email_verified,
+    googleLinked: !!u.google_id,
+    hasPassword: !!u.password_hash,
   };
 }
 
@@ -336,6 +338,29 @@ export default async function handler(req: Request): Promise<Response> {
       // Prevent non-owners from assigning owner
       if (role === "owner" && caller.role !== "owner") throw new AuthError("only owner can assign owner role", 403);
       await patchDoc("users", String(uid), { role: String(role), updated_at: NOW_ISO() });
+      return json(req, { success: true });
+    }
+
+    // ── change-password (authenticated user changes own password) ────────────
+    if (action === "change-password") {
+      const { uid } = await verifyJwtRequest(req);
+      const { currentPassword, newPassword } = await req.json();
+      if (!newPassword || String(newPassword).length < 6) throw new AuthError("new password too short (min 6)", 400);
+      const user = await getDoc("users", uid);
+      if (!user) throw new AuthError("user not found", 404);
+      if (!user.password_hash) {
+        // Google-only account — they can set a password but don't need to verify one
+        if (currentPassword) throw new AuthError("Google account: leave currentPassword empty to set a new password", 400);
+      } else {
+        if (!currentPassword) throw new AuthError("currentPassword required", 400);
+        const ok = await verifyPassword(String(currentPassword), String(user.password_hash));
+        if (!ok) throw new AuthError("incorrect current password", 401);
+      }
+      const hash = await hashPassword(String(newPassword));
+      await patchDoc("users", uid, { password_hash: hash, updated_at: NOW_ISO() });
+      // Revoke all refresh tokens so other sessions are invalidated
+      const rts = await queryDocs("refresh_tokens", [["user_id", "=", uid], ["revoked", "=", 0]]);
+      for (const r of rts) await patchDoc("refresh_tokens", String(r.id), { revoked: 1 });
       return json(req, { success: true });
     }
 

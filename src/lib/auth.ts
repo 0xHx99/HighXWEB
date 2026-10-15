@@ -8,6 +8,8 @@ export interface AuthUser {
   emailVerified: boolean;
   banned?: boolean;
   bannedReason?: string;
+  googleLinked?: boolean;
+  hasPassword?: boolean;
 }
 
 async function authPost<T>(action: string, body?: unknown, token?: string): Promise<T> {
@@ -84,6 +86,14 @@ export async function updateUserProfile(
 ): Promise<AuthUser> {
   const res = await authPost<{ user: AuthUser }>("update-profile", { displayName }, accessToken);
   return res.user;
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+  accessToken: string,
+): Promise<void> {
+  await authPost("change-password", { currentPassword, newPassword }, accessToken);
 }
 
 export async function impersonateUser(
