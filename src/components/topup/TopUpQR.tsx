@@ -145,9 +145,7 @@ export default function TopUpQR({ userId, defaultAmount = 100, minAmount = 0, ma
           if (data.status === 'paid' && !creditedRef.current) {
             creditedRef.current = true;
             // The server verifies the payment and credits the wallet; onPaid only updates the UI.
-            const { getIdToken } = await import("@/lib/firebaseIdToken");
-            const idToken = await getIdToken();
-            const { data: credit } = await api.functions.invoke('topup-qr', { body: { action: 'mark_credited', reference: session.reference, idToken } });
+            const { data: credit } = await api.functions.invoke('topup-qr', { body: { action: 'mark_credited', reference: session.reference } });
             if (credit?.success && !credit.alreadyCredited) await onPaid({ amount: Number(credit.amount ?? data.amount), reference: session.reference });
           }
         }
@@ -178,10 +176,8 @@ export default function TopUpQR({ userId, defaultAmount = 100, minAmount = 0, ma
     warnedRef.current = false;
     expiredToastRef.current = false;
     try {
-      const { getIdToken } = await import("@/lib/firebaseIdToken");
-      const idToken = await getIdToken();
       const { data, error } = await api.functions.invoke('topup-qr', {
-        body: { action: 'create', provider, amount: amt, promptpayTarget, idToken },
+        body: { action: 'create', provider, amount: amt, promptpayTarget },
       });
       if (error) throw new Error(error.message);
       if (!data?.success) throw new Error(data?.error?.message || 'สร้าง QR ไม่สำเร็จ');

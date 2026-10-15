@@ -3,8 +3,7 @@ import { Send, Plus, Trash2, Clock, Save, FileDown, RotateCcw, CheckCircle, XCir
 import { toast } from "sonner";
 import { getWebhookLog, clearWebhookLog, type WebhookLogEntry } from "@/lib/webhookLogger";
 import { downloadCSV } from "@/lib/csvExport";
-import { db } from "@/lib/firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { getPrivateSettings, mergePrivateSettings } from "@/lib/db";
 import {
   topUpSuccessEmbed,
   topUpTrueWalletSuccessEmbed,
@@ -663,9 +662,7 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
     loadedRef.current = true;
     (async () => {
       try {
-        const ref = doc(db, "siteSettingsPrivate", "webhooks");
-        const snap = await getDoc(ref);
-        const privateData = snap.exists() ? snap.data() : {};
+        const privateData = await getPrivateSettings("webhooks");
 
         // Detect legacy URL fields living on the public settings doc
         const legacy = extractUrlFields(settings);
@@ -674,7 +671,7 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
         if (legacyKeys.length > 0) {
           // Merge legacy → private (legacy wins for non-empty values)
           const merged = { ...privateData, ...legacy };
-          await setDoc(ref, merged, { merge: true });
+          await mergePrivateSettings("webhooks", merged);
           // Clear legacy URL fields from the public settings doc
           await updateSettings(blankUrlFields());
           setForm((prev: any) => ({ ...prev, ...blankUrlFields(), ...merged }));
@@ -714,11 +711,8 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
         }
       }
       console.log("[AdminWebhooks] Saving to siteSettingsPrivate/webhooks:", fullUrlSet);
-      await setDoc(doc(db, "siteSettingsPrivate", "webhooks"), fullUrlSet, { merge: true });
-
-      // Verify the write by reading back and counting arrays
-      const verifySnap = await getDoc(doc(db, "siteSettingsPrivate", "webhooks"));
-      const verifyData = verifySnap.data() || {};
+      // Merge returns the stored document, so the count below verifies the write
+      const verifyData = await mergePrivateSettings("webhooks", fullUrlSet);
       const persistedExtras = URL_BASE_KEYS
         .filter(b => b !== "discordWebhookUrl")
         .reduce((s, b) => s + (Array.isArray(verifyData[b + "Urls"]) ? verifyData[b + "Urls"].length : 0), 0);
@@ -732,13 +726,12 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
       // Bust the edge-function URL cache so newly added URLs fan out on next event
       try {
         const { api } = await import("@/lib/api");
-        const { getIdToken } = await import("@/lib/firebaseIdToken");
-        await api.functions.invoke("send-webhook", { body: { type: "__bust__", embeds: [], bustCache: true, idToken: await getIdToken() } });
+        await api.functions.invoke("send-webhook", { body: { type: "__bust__", embeds: [], bustCache: true } });
       } catch { /* non-blocking */ }
 
       toast.success(`บันทึก Webhook สำเร็จ · URL หลัก + ${persistedExtras} URL เพิ่มเติม`);
       if (persistedExtras !== totalExtras) {
-        toast.error(`⚠️ คาดว่าจะบันทึก ${totalExtras} URL เพิ่มเติม แต่ Firestore เก็บได้ ${persistedExtras}`);
+        toast.error(`⚠️ คาดว่าจะบันทึก ${totalExtras} URL เพิ่มเติม แต่ระบบเก็บได้ ${persistedExtras}`);
       }
     } catch (e: any) {
       console.error("[AdminWebhooks] save failed:", e);

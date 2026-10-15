@@ -1,12 +1,11 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download, Upload, Database, Package, Users, Receipt, Settings, CheckCircle, AlertTriangle, FileJson, FileSpreadsheet, FileText, Loader2, Shield, Clock, RefreshCw, Timer, Key as KeyIcon, X } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, doc, setDoc, writeBatch, serverTimestamp, getDoc } from "firebase/firestore";
+import { ownerBackupExport, ownerBackupImport, getPrivateSettings, mergePrivateSettings } from "@/lib/db";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
 import * as XLSX from "xlsx";
-import type { User } from "firebase/auth";
+import type { AuthUser as User } from "@/lib/auth";
 import type { UserProfile } from "@/contexts/AuthContext";
 
 interface AdminBackupProps {
@@ -37,30 +36,6 @@ const AUTO_BACKUP_INTERVALS = [
   { value: 168, label: "ทุกสัปดาห์" },
 ];
 
-const serializeFirestoreData = (data: any): any => {
-  if (data === null || data === undefined) return data;
-  if (data?.toDate && typeof data.toDate === "function") return { __type: "timestamp", value: data.toDate().toISOString() };
-  if (Array.isArray(data)) return data.map(serializeFirestoreData);
-  if (typeof data === "object") {
-    const result: any = {};
-    for (const [k, v] of Object.entries(data)) result[k] = serializeFirestoreData(v);
-    return result;
-  }
-  return data;
-};
-
-const deserializeFirestoreData = (data: any): any => {
-  if (data === null || data === undefined) return data;
-  if (data?.__type === "timestamp" && data?.value) return new Date(data.value);
-  if (Array.isArray(data)) return data.map(deserializeFirestoreData);
-  if (typeof data === "object") {
-    const result: any = {};
-    for (const [k, v] of Object.entries(data)) result[k] = deserializeFirestoreData(v);
-    return result;
-  }
-  return data;
-};
-
 const AdminBackup = ({ user, profile }: AdminBackupProps) => {
   const [selectedCollections, setSelectedCollections] = useState<Set<CollectionKey>>(new Set());
   const [exporting, setExporting] = useState(false);
@@ -81,9 +56,8 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const snap = await getDoc(doc(db, "settings", "autoBackup"));
-        if (snap.exists()) {
-          const data = snap.data();
+        const data = await getPrivateSettings("autoBackup");
+        if (Object.keys(data).length) {
           setAutoBackupInterval(data.intervalHours || 0);
           setAutoBackupCollections(new Set((data.collections as CollectionKey[]) || COLLECTIONS.map(c => c.key)));
           setLastAutoBackup(data.lastBackupAt || null);
@@ -121,11 +95,11 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
   const saveAutoBackupSettings = async (interval: number, cols?: Set<CollectionKey>) => {
     const colsToSave = cols || autoBackupCollections;
     try {
-      await setDoc(doc(db, "settings", "autoBackup"), {
+      await mergePrivateSettings("autoBackup", {
         intervalHours: interval,
         collections: [...colsToSave],
         updatedAt: new Date().toISOString(),
-      }, { merge: true });
+      });
       setAutoBackupInterval(interval);
       if (cols) setAutoBackupCollections(cols);
       toast.success("บันทึกตั้งค่า Auto Backup สำเร็จ");
@@ -154,7 +128,7 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
 
       const now = new Date().toISOString();
       setLastAutoBackup(now);
-      await setDoc(doc(db, "settings", "autoBackup"), { lastBackupAt: now }, { merge: true });
+      await mergePrivateSettings("autoBackup", { lastBackupAt: now });
       toast.success("Auto Backup สำเร็จ!");
       await logActivity(user, profile, "auto_backup", `Auto Backup: ${[...autoBackupCollections].join(", ")}`);
     } catch (err: any) {
@@ -182,8 +156,9 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
   };
 
   const fetchCollectionData = async (colName: string) => {
-    const snap = await getDocs(collection(db, colName));
-    return snap.docs.map(d => ({ __docId: d.id, ...serializeFirestoreData(d.data()) }));
+    // Raw D1 rows (snake_case columns). __docId keeps older tooling working.
+    const rows = await ownerBackupExport(colName);
+    return rows.map(r => ({ __docId: r.id ?? r.uid ?? r.user_id, ...r }));
   };
 
   const exportJSON = async () => {
@@ -361,20 +336,9 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
     setImporting(true);
     try {
       let totalDocs = 0;
+      // Upsert by primary key; unknown (e.g. Firestore-era camelCase) fields are ignored.
       for (const [colName, docs] of Object.entries(importData)) {
-        const batchSize = 400;
-        for (let i = 0; i < docs.length; i += batchSize) {
-          const batch = writeBatch(db);
-          const chunk = docs.slice(i, i + batchSize);
-          for (const item of chunk) {
-            const docId = item.__docId || item.id || Math.random().toString(36).substring(2, 14);
-            const { __docId, ...rest } = item;
-            const deserialized = deserializeFirestoreData(rest);
-            batch.set(doc(db, colName, docId), deserialized, { merge: true });
-          }
-          await batch.commit();
-          totalDocs += chunk.length;
-        }
+        totalDocs += await ownerBackupImport(colName, docs as Record<string, any>[]);
       }
       toast.success(`Import สำเร็จ! (${totalDocs} รายการ)`);
       await logActivity(user, profile, "backup_import", `Import ${Object.keys(importData).join(", ")} (${totalDocs} docs)`);

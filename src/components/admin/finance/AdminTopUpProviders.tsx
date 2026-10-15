@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { auth, db } from "@/lib/firebase";
-import { doc, setDoc } from "firebase/firestore";
-import { api } from "@/lib/api";
+import { patchSettings } from "@/lib/db";
+import { api, getAccessToken } from "@/lib/api";
 import { toast } from "sonner";
 import {
   Save, Plug, Loader2, Eye, EyeOff, Zap, Wallet,
@@ -40,10 +39,11 @@ export default function AdminTopUpProviders() {
 
 
 
+  // api.ts attaches the session bearer token; this only checks we have one.
   const getIdToken = async (): Promise<string> => {
-    const u = auth.currentUser;
-    if (!u) throw new Error("ต้องเข้าสู่ระบบก่อน");
-    return await u.getIdToken();
+    const token = getAccessToken();
+    if (!token) throw new Error("ต้องเข้าสู่ระบบก่อน");
+    return token;
   };
 
   const saveConfig = async (next: ProviderCreds) => {
@@ -62,11 +62,11 @@ export default function AdminTopUpProviders() {
     if (error) throw new Error(error.message);
     if (!data?.success) throw new Error(data?.error?.message || "save failed");
     try {
-      await setDoc(doc(db, "settings", "site"), {
+      await patchSettings({
         slipProvider: "thunder",
         truewalletProvider: "thunder",
         topUp: { qrProvider: "plernpay" },
-      }, { merge: true });
+      });
     } catch (e) { console.warn("sync settings failed", e); }
     api.functions.invoke("verify-slip", { body: { action: "invalidate_cache", idToken } }).catch(() => {});
   };

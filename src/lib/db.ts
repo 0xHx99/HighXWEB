@@ -780,3 +780,51 @@ export async function getProductRatings(productIds: string[]): Promise<Record<st
   const res = await dbFetch<{ ratings: Record<string, { avg: number; count: number }> }>("product-ratings", { productIds });
   return res.ratings ?? {};
 }
+
+// ── Settings (partial) & private settings ─────────────────────────────────────
+
+/** Deep-merge a partial object into the public site settings (admin). */
+export async function patchSettings(patch: Row): Promise<void> {
+  await dbFetch("patch-settings", { patch });
+}
+
+export async function getPrivateSettings(id: "webhooks" | "autoBackup"): Promise<Row> {
+  const res = await dbFetch<{ data: Row }>("get-private-settings", { id });
+  return res.data ?? {};
+}
+
+export async function mergePrivateSettings(id: "webhooks" | "autoBackup", data: Row): Promise<Row> {
+  const res = await dbFetch<{ data: Row }>("merge-private-settings", { id, data });
+  return res.data ?? {};
+}
+
+// ── Owner maintenance ─────────────────────────────────────────────────────────
+
+export async function ownerFinanceCleanup(
+  table: "topup" | "wallet",
+  ids: string[],
+  reverseWallet: boolean,
+): Promise<{ deleted: number; reversed: number }> {
+  return dbFetch("owner-finance-cleanup", { table, ids, reverseWallet });
+}
+
+export async function ownerDataReset(category: string, range?: { from: string; to: string }): Promise<number> {
+  const res = await dbFetch<{ count: number }>("owner-data-reset", { category, ...(range || {}) });
+  return Number(res.count || 0);
+}
+
+/** Raw D1 rows for one backup collection (users exclude password hashes). */
+export async function ownerBackupExport(collection: string): Promise<Row[]> {
+  const res = await dbFetch<{ rows: Row[] }>("owner-backup-export", { collection });
+  return res.rows ?? [];
+}
+
+/** Upsert backup rows in chunks; returns rows written. */
+export async function ownerBackupImport(collection: string, rows: Row[]): Promise<number> {
+  let written = 0;
+  for (let i = 0; i < rows.length; i += 200) {
+    const res = await dbFetch<{ written: number }>("owner-backup-import", { collection, rows: rows.slice(i, i + 200) });
+    written += Number(res.written || 0);
+  }
+  return written;
+}

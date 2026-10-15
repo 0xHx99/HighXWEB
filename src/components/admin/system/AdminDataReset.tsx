@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, where, writeBatch, updateDoc } from "firebase/firestore";
+import { ownerDataReset } from "@/lib/db";
 import { toast } from "sonner";
 import { Trash2, Calendar, AlertTriangle, Loader2, CheckCircle } from "lucide-react";
 import { logActivity } from "@/lib/activityLogger";
-import type { User } from "firebase/auth";
+import type { AuthUser as User } from "@/lib/auth";
 
 import type { UserProfile } from "@/contexts/AuthContext";
 
@@ -86,104 +85,6 @@ export default function AdminDataReset({ user, profile }: Props) {
     setShowConfirm(true);
   };
 
-  const deleteCollectionDocs = async (
-    collectionName: string,
-    startDate?: Date,
-    endDate?: Date
-  ): Promise<number> => {
-    const snap = await getDocs(collection(db, collectionName));
-    let count = 0;
-
-    // Firestore batch max 500
-    const batchSize = 450;
-    let batch = writeBatch(db);
-    let batchCount = 0;
-
-    for (const docSnap of snap.docs) {
-      const data = docSnap.data();
-
-      // Date filter
-      if (startDate && endDate) {
-        const ts = data.createdAt?.toDate?.() || data.claimedAt?.toDate?.() || null;
-        if (!ts || ts < startDate || ts > endDate) continue;
-      }
-
-      batch.delete(doc(db, collectionName, docSnap.id));
-      count++;
-      batchCount++;
-
-      if (batchCount >= batchSize) {
-        await batch.commit();
-        batch = writeBatch(db);
-        batchCount = 0;
-      }
-    }
-
-    if (batchCount > 0) await batch.commit();
-    return count;
-  };
-
-  const resetWalletBalances = async (startDate?: Date, endDate?: Date): Promise<number> => {
-    // If date range, only delete matching transactions
-    if (startDate && endDate) {
-      return await deleteCollectionDocs("walletTransactions", startDate, endDate);
-    }
-
-    // Full reset: set all wallet balances to 0
-    const walletSnap = await getDocs(collection(db, "wallets"));
-    const batch = writeBatch(db);
-    let count = 0;
-
-    for (const docSnap of walletSnap.docs) {
-      batch.update(doc(db, "wallets", docSnap.id), { balance: 0 });
-      count++;
-    }
-    if (count > 0) await batch.commit();
-
-    // Also delete all wallet transactions
-    const txCount = await deleteCollectionDocs("walletTransactions");
-    return count + txCount;
-  };
-
-  const resetClaimedKeys = async (startDate?: Date, endDate?: Date): Promise<number> => {
-    const snap = await getDocs(query(collection(db, "keys"), where("claimed", "==", true)));
-    let count = 0;
-    const batchSize = 450;
-    let batch = writeBatch(db);
-    let batchCount = 0;
-
-    for (const docSnap of snap.docs) {
-      const data = docSnap.data();
-
-      if (startDate && endDate) {
-        const ts = data.claimedAt?.toDate?.() || null;
-        if (!ts || ts < startDate || ts > endDate) continue;
-      }
-
-      // Reset key to unclaimed state
-      batch.update(doc(db, "keys", docSnap.id), {
-        claimed: false,
-        claimedBy: null,
-        claimedByName: null,
-        claimedAt: null,
-        purchaseType: null,
-        price: null,
-        batchId: null,
-      });
-      count++;
-      batchCount++;
-
-      if (batchCount >= batchSize) {
-        await batch.commit();
-        batch = writeBatch(db);
-        batchCount = 0;
-      }
-    }
-
-    if (batchCount > 0) await batch.commit();
-    return count;
-  };
-
   const executeReset = async () => {
     if (confirmText !== "RESET") {
       toast.error("กรุณาพิมพ์ RESET เพื่อยืนยัน");
@@ -202,17 +103,11 @@ export default function AdminDataReset({ user, profile }: Props) {
         const cat = RESET_CATEGORIES.find((c) => c.id === catId);
         if (!cat) continue;
 
-        let count = 0;
-
-        if (catId === "wallet") {
-          count = await resetWalletBalances(startDate, endDate);
-        } else if (catId === "claims" || catId === "leaderboard") {
-          count = await resetClaimedKeys(startDate, endDate);
-        } else {
-          for (const col of cat.collections) {
-            count += await deleteCollectionDocs(col, startDate, endDate);
-          }
-        }
+        // Server resets the category (all, or only rows inside the date range)
+        const count = await ownerDataReset(
+          catId,
+          startDate && endDate ? { from: startDate.toISOString(), to: endDate.toISOString() } : undefined,
+        );
 
         newResults[catId] = count;
 

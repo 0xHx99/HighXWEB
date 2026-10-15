@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { db } from "@/lib/firebase";
-import {
-  collection, getDocs, deleteDoc, doc, query, orderBy, limit, runTransaction,
-} from "firebase/firestore";
+import { adminGetTopUpHistory, adminGetWalletTransactions, ownerFinanceCleanup, toTopUpDoc } from "@/lib/db";
 import { toast } from "sonner";
 import { Loader2, Trash2, RefreshCw, Filter, Wallet, Receipt, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { logActivity } from "@/lib/activityLogger";
-import type { User } from "firebase/auth";
+import type { AuthUser as User } from "@/lib/auth";
 import type { UserProfile } from "@/contexts/AuthContext";
 
 interface Props { user: User; profile: UserProfile | null; }
@@ -48,13 +45,12 @@ export default function AdminFinanceCleanup({ user, profile }: Props) {
     setLoading(true);
     setSelected(new Set());
     try {
-      const colName = tab === "topup" ? "topUpHistory" : "walletTransactions";
-      const q = query(collection(db, colName), orderBy("createdAt", "desc"), limit(rowLimit));
-      const snap = await getDocs(q);
-      const items: RowBase[] = snap.docs.map(d => {
-        const data: any = d.data();
+      const docs = tab === "topup"
+        ? (await adminGetTopUpHistory({ limit: rowLimit })).topups.map(toTopUpDoc)
+        : await adminGetWalletTransactions(rowLimit);
+      const items: RowBase[] = docs.map((data: any) => {
         return {
-          id: d.id,
+          id: data.id,
           createdAt: data.createdAt?.toDate?.() ?? null,
           userId: data.userId || data.uid || "",
           userEmail: data.userEmail || data.email || "",
@@ -102,45 +98,14 @@ export default function AdminFinanceCleanup({ user, profile }: Props) {
     else setSelected(new Set(filtered.map(r => r.id)));
   };
 
-  const adjustWallet = async (uid: string, delta: number) => {
-    if (!uid || !delta) return;
-    const ref = doc(db, "wallets", uid);
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const cur = snap.exists() ? Number((snap.data() as any).balance || 0) : 0;
-      tx.set(ref, { balance: Math.max(0, cur + delta) }, { merge: true });
-    });
-  };
-
   const deleteSelected = async () => {
     if (selected.size === 0) return;
     const ok = window.confirm(`ยืนยันลบ ${selected.size} รายการ? ${tab === "topup" && reverseWallet ? "\nจะหักคืนยอดเงินของ user จาก wallet ด้วย" : ""}`);
     if (!ok) return;
     setBusy(true);
-    let deleted = 0;
-    let reversed = 0;
     try {
-      const colName = tab === "topup" ? "topUpHistory" : "walletTransactions";
-      for (const id of selected) {
-        const row = rows.find(r => r.id === id);
-        if (!row) continue;
-        // Reverse wallet balance
-        if (row.userId && row.amount) {
-          try {
-            if (tab === "topup" && reverseWallet && (row.status || "").toLowerCase() === "success") {
-              await adjustWallet(row.userId, -Math.abs(row.amount));
-              reversed++;
-            } else if (tab === "wallet" && reverseWallet) {
-              const t = (row.type || "").toLowerCase();
-              const signed = t === "debit" ? Math.abs(row.amount) : -Math.abs(row.amount);
-              await adjustWallet(row.userId, signed);
-              reversed++;
-            }
-          } catch (err) { console.warn("reverse failed", id, err); }
-        }
-        await deleteDoc(doc(db, colName, id));
-        deleted++;
-      }
+      // Server deletes the rows and (optionally) reverses each one's wallet effect
+      const { deleted, reversed } = await ownerFinanceCleanup(tab, [...selected], reverseWallet);
       await logActivity(
         user, profile, "finance_cleanup",
         `ล้างข้อมูล ${tab === "topup" ? "topUpHistory" : "walletTransactions"} ${deleted} รายการ (หักคืน wallet: ${reversed})`

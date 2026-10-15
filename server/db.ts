@@ -58,6 +58,26 @@ function clientTopUp(input: Record<string, any>, caller: { uid: string; role: st
   return { id: newId(), ...row, source: "client", created_at: NOW() };
 }
 
+// site_settings_private rows editable through the generic private-settings actions.
+const PRIVATE_SETTING_IDS = ["webhooks", "autoBackup"];
+
+// Backup collection name (Firestore-era key used by the UI) → D1 table.
+const BACKUP_TABLES: Record<string, string> = {
+  settings: "site_settings", announcements: "announcements", linkPages: "link_pages",
+  users: "users", wallets: "wallets", keys: "keys", archivedKeys: "archived_keys",
+  topUpHistory: "top_up_history", walletTransactions: "wallet_transactions",
+};
+
+function deepMerge(base: Record<string, any>, patch: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    out[k] = v && typeof v === "object" && !Array.isArray(v) && base[k] && typeof base[k] === "object" && !Array.isArray(base[k])
+      ? deepMerge(base[k], v)
+      : v;
+  }
+  return out;
+}
+
 // Attempt logs written by the client (claim/wheel/top-up diagnostics).
 const ATTEMPT_KINDS = ["claimAttempts", "wheelAttempts", "topUpAttempts"];
 
@@ -1240,6 +1260,138 @@ export default async function handler(req: Request): Promise<Response> {
         const ratings: Record<string, { avg: number; count: number }> = {};
         for (const r of rows.results ?? []) ratings[r.product_id] = { avg: Number(r.avg) || 0, count: Number(r.n) || 0 };
         return json({ success: true, ratings });
+      }
+
+      // ── Settings (partial writes) ────────────────────────────────────────────
+      case "patch-settings": {
+        // Deep-merge a partial object into the public site settings.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
+        const merged = deepMerge(await siteSettings(), patch);
+        await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(merged), updated_at: NOW(), updated_by: caller.uid });
+        return json({ success: true });
+      }
+
+      case "get-private-settings":
+      case "merge-private-settings": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const id = String(body.id || "");
+        if (!PRIVATE_SETTING_IDS.includes(id)) return json({ success: false, error: "unknown settings id" });
+        const current = parseSettingsData(await getDoc("site_settings_private", id));
+        if (action === "get-private-settings") return json({ success: true, data: current });
+        const next = { ...current, ...(body.data && typeof body.data === "object" ? body.data : {}) };
+        await setDoc("site_settings_private", id, { id, data: JSON.stringify(next), updated_at: NOW() });
+        return json({ success: true, data: next });
+      }
+
+      // ── Owner maintenance ────────────────────────────────────────────────────
+      case "owner-finance-cleanup": {
+        // Delete selected history rows, optionally reversing their wallet effect.
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        const table = body.table === "wallet" ? "wallet_transactions" : body.table === "topup" ? "top_up_history" : "";
+        if (!table) return json({ success: false, error: "table must be topup or wallet" });
+        const ids: string[] = Array.isArray(body.ids) ? body.ids.map(String).slice(0, 1000) : [];
+        const d = rawDb();
+        let deleted = 0, reversed = 0;
+        for (const id of ids) {
+          const row = await getDoc(table, id);
+          if (!row) continue;
+          const amount = Math.abs(Number(row.amount) || 0);
+          if (body.reverseWallet && row.user_id && amount) {
+            let delta = 0;
+            if (table === "top_up_history" && String(row.status || "").toLowerCase() === "success") delta = -amount;
+            else if (table === "wallet_transactions") delta = String(row.type || "").toLowerCase() === "debit" ? amount : -amount;
+            if (delta) {
+              await d.prepare("UPDATE wallets SET balance = MAX(0, balance + ?), updated_at = ? WHERE user_id = ?").bind(delta, NOW(), String(row.user_id)).run();
+              await insertDoc("wallet_ledger", {
+                id: newId(), user_id: String(row.user_id), type: "adjust", amount: delta, description: `finance cleanup: reversed ${table}/${id}`,
+                ref_id: `cleanup_${id}`, method: "admin", actor_id: caller.uid, actor_name: caller.email, source: "server", created_at: NOW(),
+              });
+              reversed++;
+            }
+          }
+          await deleteDoc(table, id);
+          deleted++;
+        }
+        return json({ success: true, deleted, reversed });
+      }
+
+      case "owner-data-reset": {
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        const from = body.from ? String(body.from) : null;
+        const to = body.to ? String(body.to) : null;
+        const ranged = !!(from && to);
+        const d = rawDb();
+        const changes = (r: unknown) => Number((r as any)?.meta?.changes ?? 0);
+        let count = 0;
+        switch (String(body.category || "")) {
+          case "topup":
+            count = changes(ranged
+              ? await d.prepare("DELETE FROM top_up_history WHERE created_at >= ? AND created_at <= ?").bind(from, to).run()
+              : await d.prepare("DELETE FROM top_up_history").bind().run());
+            break;
+          case "claims":
+          case "leaderboard": {
+            // Claim history lives in claim_history; keys also carry a claimed flag.
+            const keyWhere = ranged ? "claimed = 1 AND claimed_at >= ? AND claimed_at <= ?" : "claimed = 1";
+            count = changes(await d.prepare(
+              `UPDATE keys SET claimed = 0, claimed_by = NULL, claimed_by_email = NULL, claimed_by_name = NULL, claimed_at = NULL,
+               purchase_type = NULL, price = NULL, claim_message = NULL, claim_note = NULL WHERE ${keyWhere}`,
+            ).bind(...(ranged ? [from, to] : [])).run());
+            count += changes(ranged
+              ? await d.prepare("DELETE FROM claim_history WHERE COALESCE(claimed_at, created_at) >= ? AND COALESCE(claimed_at, created_at) <= ?").bind(from, to).run()
+              : await d.prepare("DELETE FROM claim_history").bind().run());
+            if (!ranged) await d.prepare("DELETE FROM stats WHERE id LIKE 'leaderboard_%'").bind().run();
+            break;
+          }
+          case "wallet":
+            if (!ranged) count += changes(await d.prepare("UPDATE wallets SET balance = 0, updated_at = ?").bind(NOW()).run());
+            count += changes(ranged
+              ? await d.prepare("DELETE FROM wallet_transactions WHERE created_at >= ? AND created_at <= ?").bind(from, to).run()
+              : await d.prepare("DELETE FROM wallet_transactions").bind().run());
+            break;
+          default:
+            return json({ success: false, error: "unknown category" });
+        }
+        return json({ success: true, count });
+      }
+
+      case "owner-backup-export": {
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        const table = BACKUP_TABLES[String(body.collection || "")];
+        if (!table) return json({ success: false, error: "unknown collection" });
+        const cols = table === "users" ? USER_COLS : "*";
+        const rows = await rawDb().prepare(`SELECT ${cols} FROM ${table}`).bind().all<Record<string, unknown>>();
+        return json({ success: true, table, rows: rows.results ?? [] });
+      }
+
+      case "owner-backup-import": {
+        // Upserts rows; only columns that exist on the table are written, so
+        // omitted columns (e.g. password hashes) keep their current values.
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        const table = BACKUP_TABLES[String(body.collection || "")];
+        if (!table) return json({ success: false, error: "unknown collection" });
+        const rows: Record<string, unknown>[] = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+        const d = rawDb();
+        const info = await d.prepare(`PRAGMA table_info(${table})`).bind().all<{ name: string; pk: number }>();
+        const known = new Set((info.results ?? []).map((c) => c.name));
+        const pk = (info.results ?? []).find((c) => c.pk === 1)?.name || "id";
+        known.delete("password_hash");
+        let written = 0, skipped = 0;
+        for (const raw of rows) {
+          const row: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(raw || {})) if (known.has(k)) row[k] = v !== null && typeof v === "object" ? JSON.stringify(v) : v;
+          if (row[pk] == null && (raw as any)?.__docId) row[pk] = String((raw as any).__docId);
+          if (row[pk] == null) { skipped++; continue; }
+          const cols = Object.keys(row);
+          const updates = cols.filter((c) => c !== pk).map((c) => `${c} = excluded.${c}`).join(", ");
+          await d.prepare(
+            `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})` +
+            (updates ? ` ON CONFLICT (${pk}) DO UPDATE SET ${updates}` : ` ON CONFLICT (${pk}) DO NOTHING`),
+          ).bind(...cols.map((c) => row[c])).run();
+          written++;
+        }
+        return json({ success: true, written, skipped });
       }
 
       default:

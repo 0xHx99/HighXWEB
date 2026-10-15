@@ -156,14 +156,15 @@ export const sendWebhook = async (
   dedupeMap.set(fp, Date.now());
 
   try {
-    const { getIdToken } = await import("@/lib/firebaseIdToken");
-    const idToken = await getIdToken();
+    const { getAccessToken } = await import("@/lib/api");
+    const token = getAccessToken();
     const res = await fetch(ENDPOINT, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ type, embeds, dedupeKey, attachments: opts.attachments || [], idToken }),
+      body: JSON.stringify({ type, embeds, dedupeKey, attachments: opts.attachments || [] }),
     });
     const data = await res.json().catch(() => ({}));
     if (data?.status === "delivered") {
