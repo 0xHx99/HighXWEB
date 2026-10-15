@@ -6,8 +6,7 @@ import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { Trophy, Users, Crown, Medal, Award } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs } from "firebase/firestore";
+import { getReferralLeaderboard } from "@/lib/db";
 
 interface LeaderEntry {
   uid: string;
@@ -40,27 +39,7 @@ const ReferralLeaderboardPage = () => {
     const load = async () => {
       setLoading(true);
       try {
-        const snap = await getDocs(collection(db, "users"));
-        const countMap: Record<string, { displayName: string; count: number }> = {};
-        snap.docs.forEach(d => {
-          const data = d.data();
-          const refBy = data.referredBy;
-          if (refBy) {
-            if (!countMap[refBy]) countMap[refBy] = { displayName: "", count: 0 };
-            countMap[refBy].count++;
-          }
-          // Store display names
-          countMap[d.id] = countMap[d.id] || { displayName: "", count: 0 };
-          countMap[d.id].displayName = data.displayName || data.email || "ไม่ระบุ";
-        });
-
-        const sorted = Object.entries(countMap)
-          .filter(([, v]) => v.count > 0)
-          .map(([uid, v]) => ({ uid, displayName: v.displayName || uid.slice(0, 8), count: v.count }))
-          .sort((a, b) => b.count - a.count)
-          .slice(0, 50);
-
-        setEntries(sorted);
+        setEntries(await getReferralLeaderboard());
       } catch (err) {
         console.error("Failed to load referral leaderboard:", err);
       }

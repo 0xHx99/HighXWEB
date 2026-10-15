@@ -58,6 +58,9 @@ export interface UserProfile {
   banned?: boolean;
   bannedReason?: string;
   bannedAt?: string;
+  acceptedTermsVersion?: number;
+  acceptedPrivacyVersion?: number;
+  referredBy?: string | null;
 }
 
 const normalizeUserRole = (role: unknown): UserRole => {
@@ -72,6 +75,9 @@ const authUserToProfile = (u: AuthUser): UserProfile => ({
   role: normalizeUserRole(u.role),
   banned: u.banned,
   bannedReason: u.bannedReason,
+  acceptedTermsVersion: u.acceptedTermsVersion,
+  acceptedPrivacyVersion: u.acceptedPrivacyVersion,
+  referredBy: u.referredBy,
 });
 
 interface AuthContextType {
@@ -89,6 +95,7 @@ interface AuthContextType {
   resendVerification: () => Promise<void>;
   sendEmailLink: (email: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  updateDisplayName: (displayName: string) => Promise<void>;
   hasPermission: (requiredRole: UserRole) => boolean;
   isEmailVerified: boolean;
 }
@@ -108,6 +115,7 @@ const AuthContext = createContext<AuthContextType>({
   resendVerification: async () => {},
   sendEmailLink: async () => {},
   signInWithGoogle: async () => {},
+  updateDisplayName: async () => {},
   hasPermission: () => false,
   isEmailVerified: false,
 });
@@ -338,6 +346,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.google.accounts.id.prompt();
   };
 
+  const updateDisplayName = async (displayName: string) => {
+    const token = accessTokenRef.current;
+    if (!token) throw new Error("not authenticated");
+    const { updateUserProfile } = await import("@/lib/auth");
+    setUser(await updateUserProfile(token, displayName));
+  };
+
   const startImpersonation = async (uid: string) => {
     if (normalizeUserRole(user?.role) !== "owner") throw new Error("owner only");
     if (!uid || uid === user?.uid) return;
@@ -384,6 +399,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resendVerification,
       sendEmailLink,
       signInWithGoogle,
+      updateDisplayName,
       hasPermission,
       isEmailVerified,
     }}>

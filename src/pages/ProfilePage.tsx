@@ -6,14 +6,14 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate, Link } from "react-router-dom";
 import { User, Save, KeyRound, Shield, Mail, Crown, Copy, Gift, LogIn, ArrowRight, Trophy } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { auth, db } from "@/lib/firebase";
-import { updateProfile, updatePassword, EmailAuthProvider, reauthenticateWithCredential, GoogleAuthProvider, reauthenticateWithPopup } from "firebase/auth";
-import { doc, updateDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { getMyStats } from "@/lib/db";
+import { changePassword } from "@/lib/auth";
+import { getAccessToken } from "@/lib/api";
 import { toast } from "sonner";
 
 
 const ProfilePage = () => {
-  const { user, profile, loading: authLoading, isEmailVerified } = useAuth();
+  const { user, profile, loading: authLoading, isEmailVerified, updateDisplayName } = useAuth();
   const { settings } = useSiteSettings();
   const [displayName, setDisplayName] = useState(profile?.displayName || "");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -26,25 +26,10 @@ const ProfilePage = () => {
 
   useEffect(() => {
     if (!user) return;
-    // Load total spending for VIP tier
-    const loadSpend = async () => {
-      try {
-        const q = query(collection(db, "walletTransactions"), where("userId", "==", user.uid), where("type", "==", "purchase"));
-        const snap = await getDocs(q);
-        const total = snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0);
-        setTotalSpend(total);
-      } catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("ProfilePage.loadSpend", err, "warn"); }
-    };
-    // Load referral count
-    const loadReferrals = async () => {
-      try {
-        const q = query(collection(db, "users"), where("referredBy", "==", user.uid));
-        const snap = await getDocs(q);
-        setReferralCount(snap.size);
-      } catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("ProfilePage.loadReferrals", err, "warn"); }
-    };
-    loadSpend();
-    if (settings.referral?.enabled) loadReferrals();
+    // Total spend (VIP tier) + referral count in one call
+    getMyStats()
+      .then((s) => { setTotalSpend(s.totalSpend); setReferralCount(s.referralCount); })
+      .catch(async (err) => { const { logError } = await import("@/lib/errorLogger"); logError("ProfilePage.loadStats", err, "warn"); });
   }, [user, settings.referral?.enabled]);
 
   if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground text-sm">กำลังโหลด...</p></div>;
@@ -55,15 +40,14 @@ const ProfilePage = () => {
     if (displayName.trim().length > 50) { toast.error("ชื่อต้องไม่เกิน 50 ตัวอักษร"); return; }
     setSaving(true);
     try {
-      await updateProfile(auth.currentUser!, { displayName: displayName.trim() });
-      await updateDoc(doc(db, "users", user.uid), { displayName: displayName.trim() });
+      await updateDisplayName(displayName.trim());
       toast.success("บันทึกโปรไฟล์สำเร็จ!");
     } catch { toast.error("ไม่สามารถบันทึกได้"); }
     setSaving(false);
   };
 
-  const hasPasswordProvider = user?.providerData?.some(p => p.providerId === "password") ?? false;
-  const isGoogleOnly = user?.providerData?.some(p => p.providerId === "google.com") && !hasPasswordProvider;
+  const hasPasswordProvider = !!user?.hasPassword;
+  const isGoogleOnly = !!user?.googleLinked && !hasPasswordProvider;
 
   const handleChangePassword = async () => {
     if (newPassword.length < 6) { toast.error("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร"); return; }
@@ -71,24 +55,19 @@ const ProfilePage = () => {
     setChangingPassword(true);
     try {
       if (isGoogleOnly) {
-        // Google-only user: reauthenticate via Google popup, then set password
-        const googleProvider = new GoogleAuthProvider();
-        await reauthenticateWithPopup(auth.currentUser!, googleProvider);
-        await updatePassword(auth.currentUser!, newPassword);
+        // Google-only user: server lets an authenticated session set a first password
+        await changePassword("", newPassword, getAccessToken() ?? undefined);
         toast.success("ตั้งรหัสผ่านสำเร็จ! ตอนนี้คุณสามารถเข้าสู่ระบบด้วยอีเมลและรหัสผ่านได้แล้ว");
       } else {
         if (!currentPassword) { toast.error("กรุณากรอกรหัสผ่านปัจจุบัน"); setChangingPassword(false); return; }
-        const cred = EmailAuthProvider.credential(user.email!, currentPassword);
-        await reauthenticateWithCredential(auth.currentUser!, cred);
-        await updatePassword(auth.currentUser!, newPassword);
+        await changePassword(currentPassword, newPassword, getAccessToken() ?? undefined);
         toast.success("เปลี่ยนรหัสผ่านสำเร็จ!");
       }
       setCurrentPassword(""); setNewPassword(""); setConfirmPassword("");
     } catch (err: any) {
-      if (err.code === "auth/wrong-password" || err.code === "auth/invalid-credential") toast.error("รหัสผ่านปัจจุบันไม่ถูกต้อง");
-      else if (err.code === "auth/weak-password") toast.error("รหัสผ่านใหม่ไม่ปลอดภัยเพียงพอ");
-      else if (err.code === "auth/popup-closed-by-user") toast.error("การยืนยันตัวตนถูกยกเลิก");
-      else if (err.code === "auth/requires-recent-login") toast.error("กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง");
+      const msg = String(err?.message || "");
+      if (/incorrect current password/i.test(msg)) toast.error("รหัสผ่านปัจจุบันไม่ถูกต้อง");
+      else if (/too short/i.test(msg)) toast.error("รหัสผ่านใหม่ไม่ปลอดภัยเพียงพอ");
       else toast.error("เกิดข้อผิดพลาด กรุณาลองใหม่");
     }
     setChangingPassword(false);
@@ -139,13 +118,13 @@ const ProfilePage = () => {
               {/* Login method badges */}
               <div className="flex items-center gap-1.5 mt-1">
                 <LogIn size={9} className="text-muted-foreground/50" />
-                {user.providerData?.some(p => p.providerId === "google.com") && (
+                {user.googleLinked && (
                   <span className="text-[9px] font-medium px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20">Google</span>
                 )}
-                {user.providerData?.some(p => p.providerId === "password") && (
+                {user.hasPassword && (
                   <span className="text-[9px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Email/Password</span>
                 )}
-                {(!user.providerData || user.providerData.length === 0) && (
+                {!user.googleLinked && !user.hasPassword && (
                   <span className="text-[9px] font-medium px-2 py-0.5 rounded-md bg-muted/20 text-muted-foreground border border-border/20">Magic Link</span>
                 )}
               </div>
@@ -161,7 +140,7 @@ const ProfilePage = () => {
                   <Copy size={14} />
                 </button>
               </div>
-              {user.providerData?.some(p => p.providerId === "google.com") && !user.providerData?.some(p => p.providerId === "password") && (
+              {isGoogleOnly && (
                 <p className="text-[9px] text-amber-400 mt-1">💡 คุณเข้าสู่ระบบผ่าน Google — สามารถใช้ UID นี้เป็นรหัสผ่านเริ่มต้นได้ (แนะนำให้เปลี่ยนรหัสผ่านด้านล่าง)</p>
               )}
             </div>

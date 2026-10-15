@@ -13,7 +13,7 @@ import { collection, query, where, getDocs, doc, updateDoc, serverTimestamp, lim
 import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
-import { invalidateCache } from "@/lib/firestoreCache";
+import { invalidateCache } from "@/lib/queryCache";
 import { useNotifications } from "@/components/NotificationPanel";
 import { applyLedger, safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
 import { logError } from "@/lib/errorLogger";

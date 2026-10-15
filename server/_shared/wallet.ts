@@ -92,9 +92,29 @@ export async function creditWallet(input: CreditInput): Promise<CreditResult> {
   }
 }
 
-export async function recordTopUpAttempt(row: Record<string, unknown>) {
+// Caller key → top_up_history column. Anything else is kept in `meta`.
+const TOPUP_COLS: Record<string, string> = {
+  userId: "user_id", user_id: "user_id",
+  userEmail: "user_email", user_email: "user_email",
+  userName: "user_name", user_name: "user_name",
+  status: "status", method: "method", type: "type", amount: "amount",
+  creditAmount: "credit_amount", credit_amount: "credit_amount",
+  transRef: "ref_id", refId: "ref_id", ref_id: "ref_id",
+  ledgerId: "ledger_id", ledger_id: "ledger_id",
+  error: "error", attemptId: "attempt_id",
+};
+
+export async function recordTopUpAttempt(input: Record<string, unknown>) {
+  const row: Record<string, unknown> = {};
+  const meta: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (v === undefined) continue;
+    const col = TOPUP_COLS[k];
+    if (col) row[col] = v; else meta[k] = v;
+  }
+  if (!row.type && row.method) row.type = row.method;
   try {
-    await insertDoc("top_up_history", { id: newId(), source: "server", created_at: NOW(), ...row });
+    await insertDoc("top_up_history", { id: newId(), source: "server", created_at: NOW(), ...row, meta: JSON.stringify(meta) });
   } catch (e) {
     console.warn("recordTopUpAttempt failed", e);
   }

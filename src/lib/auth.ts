@@ -10,6 +10,9 @@ export interface AuthUser {
   bannedReason?: string;
   googleLinked?: boolean;
   hasPassword?: boolean;
+  acceptedTermsVersion?: number;
+  acceptedPrivacyVersion?: number;
+  referredBy?: string | null;
 }
 
 async function authPost<T>(action: string, body?: unknown, token?: string): Promise<T> {

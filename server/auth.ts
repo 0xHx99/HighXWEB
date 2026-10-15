@@ -69,6 +69,9 @@ function userPayload(u: Record<string, unknown>) {
     emailVerified: !!u.email_verified,
     googleLinked: !!u.google_id,
     hasPassword: !!u.password_hash,
+    acceptedTermsVersion: Number(u.accepted_terms_version ?? 0),
+    acceptedPrivacyVersion: Number(u.accepted_privacy_version ?? 0),
+    referredBy: u.referred_by ?? null,
   };
 }
 
@@ -335,8 +338,13 @@ export default async function handler(req: Request): Promise<Response> {
       const { uid, role } = await req.json();
       if (!uid || !role) throw new AuthError("uid and role required", 400);
       if (!VALID_ROLES.includes(role as UserRole)) throw new AuthError("invalid role", 400);
-      // Prevent non-owners from assigning owner
-      if (role === "owner" && caller.role !== "owner") throw new AuthError("only owner can assign owner role", 403);
+      // Only owners may grant owner/admin or change an existing owner/admin.
+      const target = await getDoc("users", String(uid));
+      if (!target) throw new AuthError("user not found", 404);
+      const privileged = ["owner", "admin"];
+      if (caller.role !== "owner" && (privileged.includes(String(role)) || privileged.includes(String(target.role)))) {
+        throw new AuthError("only owner can assign or change owner/admin roles", 403);
+      }
       await patchDoc("users", String(uid), { role: String(role), updated_at: NOW_ISO() });
       return json(req, { success: true });
     }

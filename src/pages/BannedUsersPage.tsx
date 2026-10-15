@@ -5,8 +5,7 @@ import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { Ban, CheckCircle, Search, Shield, RefreshCw, AlertTriangle } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, doc, updateDoc, query, where, orderBy, limit } from "firebase/firestore";
+import { getAllUsers, unbanUser } from "@/lib/db";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
 
@@ -30,16 +29,15 @@ const BannedUsersPage = () => {
   const loadBannedUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "users"), where("banned", "==", true));
-      const snap = await getDocs(q);
-      const users = snap.docs.map(d => ({
-        id: d.id,
-        email: d.data().email || "",
-        displayName: d.data().displayName || d.data().email || "",
-        role: d.data().role || "user",
+      const all = await getAllUsers(true);
+      const users = all.filter(u => u.banned).map(u => ({
+        id: u.uid,
+        email: u.email,
+        displayName: u.displayName || u.email,
+        role: u.role,
         banned: true,
-        bannedReason: d.data().bannedReason || "ไม่ระบุเหตุผล",
-        bannedAt: d.data().bannedAt || "",
+        bannedReason: u.bannedReason || "ไม่ระบุเหตุผล",
+        bannedAt: u.bannedAt || "",
       }));
       setBannedUsers(users);
     } catch (err) {
@@ -58,13 +56,7 @@ const BannedUsersPage = () => {
     if (!confirm(`ยืนยันปลดแบน "${userName}" ?`)) return;
     setUnbanning(userId);
     try {
-      await updateDoc(doc(db, "users", userId), {
-        banned: false,
-        bannedReason: "",
-        bannedAt: "",
-        unbannedAt: new Date().toISOString(),
-        unbannedBy: user?.email || "",
-      });
+      await unbanUser(userId);
       await logActivity(user!, profile, "unban", `ปลดแบน: ${userName} (${userId})`);
       toast.success(`ปลดแบน ${userName} สำเร็จ`);
       setBannedUsers(prev => prev.filter(u => u.id !== userId));

@@ -37,6 +37,17 @@ function pick(body: Record<string, any>, map: Record<string, string>): Record<st
   return out;
 }
 
+// Columns safe to send to staff — never password_hash / google_id.
+const USER_COLS = "uid, email, display_name, role, banned, banned_reason, banned_at, email_verified, referred_by, created_at, updated_at";
+
+async function publicUser(uid: string): Promise<Record<string, unknown> | null> {
+  return rawDb().prepare(`SELECT ${USER_COLS} FROM users WHERE uid = ?`).bind(uid).first<Record<string, unknown>>();
+}
+
+async function siteSettings(): Promise<Record<string, any>> {
+  return parseSettingsData(await getDoc("site_settings", "site"));
+}
+
 // Attempt logs written by the client (claim/wheel/top-up diagnostics).
 const ATTEMPT_KINDS = ["claimAttempts", "wheelAttempts", "topUpAttempts"];
 
@@ -96,8 +107,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const { uid } = body;
         if (!uid) return json({ success: false, error: "uid required" });
-        const user = await getDoc("users", uid);
-        return json({ success: true, user: user ?? null });
+        return json({ success: true, user: await publicUser(String(uid)) });
       }
 
       case "list-users": {
@@ -113,17 +123,17 @@ export default async function handler(req: Request): Promise<Response> {
           const [countRow, rows] = await Promise.all([
             d.prepare("SELECT COUNT(*) as n FROM users WHERE LOWER(email) LIKE ? OR LOWER(display_name) LIKE ?")
               .bind(term, term).first<{ n: number }>(),
-            d.prepare("SELECT * FROM users WHERE LOWER(email) LIKE ? OR LOWER(display_name) LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?")
+            d.prepare(`SELECT ${USER_COLS} FROM users WHERE LOWER(email) LIKE ? OR LOWER(display_name) LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?`)
               .bind(term, term, limit, offset).all<Record<string, unknown>>(),
           ]);
           return json({ success: true, users: rows.results ?? [], total: Number(countRow?.n ?? 0) });
         }
 
-        const [users, total] = await Promise.all([
-          queryDocs("users", [], { limit, offset, orderBy: "created_at", orderDir: "DESC" }),
+        const [rows, total] = await Promise.all([
+          rawDb().prepare(`SELECT ${USER_COLS} FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(limit, offset).all<Record<string, unknown>>(),
           countDocs("users", []),
         ]);
-        return json({ success: true, users, total });
+        return json({ success: true, users: rows.results ?? [], total });
       }
 
       case "ban-user": {
@@ -138,7 +148,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const { uid } = body;
         if (!uid) return json({ success: false, error: "uid required" });
-        await patchDoc("users", uid, { banned: 0, banned_reason: null, updated_at: NOW() });
+        await patchDoc("users", uid, { banned: 0, banned_reason: null, banned_at: null, updated_at: NOW() });
         return json({ success: true });
       }
 
@@ -213,10 +223,9 @@ export default async function handler(req: Request): Promise<Response> {
       case "mark-notification-read": {
         if (!caller) return json({ success: false, error: "unauthorized" });
         if (body.all) {
-          const unread = await queryDocs("notifications", [["user_id", "=", caller.uid], ["read", "=", 0]]);
-          await Promise.all(unread.map((n) => patchDoc("notifications", String(n.id), { read: 1 })));
+          await rawDb().prepare("UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0").bind(caller.uid).run();
         } else if (body.id) {
-          await patchDoc("notifications", String(body.id), { read: 1 });
+          await rawDb().prepare("UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?").bind(String(body.id), caller.uid).run();
         }
         return json({ success: true });
       }
@@ -608,6 +617,217 @@ export default async function handler(req: Request): Promise<Response> {
           db2.prepare(`SELECT COUNT(*) as n FROM wallet_ledger wl ${w}`).bind(...params).first<{ n: number }>(),
         ]);
         return json({ success: true, entries: rows.results, total: countRow?.n ?? 0 });
+      }
+
+      // ── Users (extended) ─────────────────────────────────────────────────────
+      case "admin-all-users": {
+        // Lightweight full list for admin pickers/search (shops are small).
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const rows = await rawDb().prepare(`SELECT ${USER_COLS} FROM users ORDER BY created_at DESC LIMIT 10000`).bind().all<Record<string, unknown>>();
+        return json({ success: true, users: rows.results ?? [] });
+      }
+
+      case "find-user": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const email = String(body.email || "").trim().toLowerCase();
+        const row = email
+          ? await rawDb().prepare(`SELECT ${USER_COLS} FROM users WHERE email = ?`).bind(email).first<Record<string, unknown>>()
+          : body.uid ? await publicUser(String(body.uid)) : null;
+        return json({ success: true, user: row ?? null });
+      }
+
+      case "accept-terms": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        await patchDoc("users", caller.uid, {
+          accepted_terms_version: Math.max(0, Number(body.termsVersion) || 0),
+          accepted_privacy_version: Math.max(0, Number(body.privacyVersion) || 0),
+          accepted_at: NOW(),
+          updated_at: NOW(),
+        });
+        return json({ success: true });
+      }
+
+      case "my-stats": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const d = rawDb();
+        const [spend, refs, earned] = await Promise.all([
+          d.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type = 'purchase'").bind(caller.uid).first<{ n: number }>(),
+          d.prepare("SELECT COUNT(*) AS n FROM users WHERE referred_by = ?").bind(caller.uid).first<{ n: number }>(),
+          d.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type = 'referral_reward'").bind(caller.uid).first<{ n: number }>(),
+        ]);
+        return json({ success: true, totalSpend: Number(spend?.n ?? 0), referralCount: Number(refs?.n ?? 0), referralEarned: Number(earned?.n ?? 0) });
+      }
+
+      // ── Referrals ────────────────────────────────────────────────────────────
+      case "my-referrals": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const d = rawDb();
+        const [rows, earned] = await Promise.all([
+          d.prepare("SELECT uid, display_name, email, created_at FROM users WHERE referred_by = ? ORDER BY created_at DESC LIMIT 500").bind(caller.uid).all<Record<string, unknown>>(),
+          d.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type = 'referral_reward'").bind(caller.uid).first<{ n: number }>(),
+        ]);
+        return json({ success: true, referrals: rows.results ?? [], totalEarned: Number(earned?.n ?? 0) });
+      }
+
+      case "referral-leaderboard": {
+        const rows = await rawDb().prepare(
+          `SELECT r.referred_by AS uid, COUNT(*) AS count, u.display_name, u.email
+           FROM users r LEFT JOIN users u ON u.uid = r.referred_by
+           WHERE r.referred_by IS NOT NULL AND r.referred_by != ''
+           GROUP BY r.referred_by ORDER BY count DESC LIMIT 50`,
+        ).bind().all<Record<string, unknown>>();
+        // Public endpoint: expose a display name only, never the email.
+        const entries = (rows.results ?? []).map((r) => ({
+          uid: r.uid,
+          count: Number(r.count),
+          display_name: r.display_name || String(r.email || "").split("@")[0] || String(r.uid).slice(0, 8),
+        }));
+        return json({ success: true, entries });
+      }
+
+      case "apply-referral": {
+        // Server-side replacement for the old client-side wallet writes.
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const code = String(body.code || "").trim();
+        const referral = (await siteSettings()).referral || {};
+        if (!referral.enabled) return json({ success: false, error: "referral disabled" });
+        if (!code || code === caller.uid) return json({ success: false, error: "invalid referral code" });
+        const me = await getDoc("users", caller.uid);
+        if (!me) return json({ success: false, error: "user not found" });
+        if (me.referred_by) return json({ success: false, error: "already referred" });
+        const referrer = await publicUser(code);
+        if (!referrer) return json({ success: false, error: "invalid referral code" });
+        const count = await countDocs("users", [["referred_by", "=", code]]);
+        if (count >= (Number(referral.maxReferrals) || 50)) return json({ success: false, error: "referrer limit reached" });
+
+        // Claim the referral slot first; the `referred_by IS NULL` guard makes retries idempotent.
+        const claim = await rawDb().prepare("UPDATE users SET referred_by = ?, updated_at = ? WHERE uid = ? AND referred_by IS NULL")
+          .bind(code, NOW(), caller.uid).run() as { meta?: { changes?: number } };
+        if (!claim?.meta?.changes) return json({ success: false, error: "already referred" });
+
+        await insertDoc("referral_rewards", {
+          id: newId(), referrer_id: code, referee_id: caller.uid,
+          amount: Number(referral.referrerReward) || 0, type: String(referral.rewardType || "credit"), created_at: NOW(),
+        });
+        if (referral.rewardType === "credit") {
+          const grants: Array<[string, number, string, string]> = [
+            [code, Number(referral.referrerReward) || 0, "referral_reward", `รางวัลแนะนำเพื่อน: ${me.display_name || ""}`],
+            [caller.uid, Number(referral.refereeReward) || 0, "referral_bonus", "รางวัลสมัครจากการแนะนำ"],
+          ];
+          for (const [uid, amount, txType, description] of grants) {
+            if (amount <= 0) continue;
+            const r = await creditWallet({
+              uid, amount, type: "referral", method: "referral",
+              refId: `${txType}_${caller.uid}`, description, meta: { referee: caller.uid, referrer: code },
+            });
+            if (r.ok) {
+              await insertDoc("wallet_transactions", {
+                id: newId(), user_id: uid, type: txType, amount, description, ref_id: `${txType}_${caller.uid}`, source: "server", created_at: NOW(),
+              });
+            }
+          }
+        }
+        return json({ success: true });
+      }
+
+      // ── Notifications (write) ────────────────────────────────────────────────
+      case "add-notification": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const id = newId();
+        await insertDoc("notifications", {
+          id, user_id: caller.uid,
+          type: String(body.type || "info").slice(0, 32),
+          title: String(body.title || "").slice(0, 200),
+          message: String(body.message || "").slice(0, 2000),
+          link: body.link ? String(body.link).slice(0, 500) : null,
+          read: 0, created_at: NOW(),
+        });
+        return json({ success: true, id });
+      }
+
+      case "clear-notifications": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        if (body.id) await rawDb().prepare("DELETE FROM notifications WHERE id = ? AND user_id = ?").bind(String(body.id), caller.uid).run();
+        else await rawDb().prepare("DELETE FROM notifications WHERE user_id = ?").bind(caller.uid).run();
+        return json({ success: true });
+      }
+
+      // ── Admin user tools ─────────────────────────────────────────────────────
+      case "admin-adjust-credit": {
+        // Signed admin credit adjustment. Deductions never overdraw.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const userId = String(body.userId || "");
+        const amount = Number(body.amount);
+        if (!userId || !Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 1_000_000) return json({ success: false, error: "invalid amount" });
+        const target = await publicUser(userId);
+        if (!target) return json({ success: false, error: "user not found" });
+        const d = rawDb();
+        const now = NOW();
+        const deduct = amount < 0;
+        const res = (deduct
+          ? await d.prepare("UPDATE wallets SET balance = balance + ?, updated_at = ? WHERE user_id = ? AND balance >= ?").bind(amount, now, userId, -amount).run()
+          : await d.prepare(
+              `INSERT INTO wallets (user_id, balance, total_top_up, last_top_up, created_at, updated_at) VALUES (?, ?, 0, NULL, ?, ?)
+               ON CONFLICT (user_id) DO UPDATE SET balance = wallets.balance + excluded.balance, updated_at = excluded.updated_at`,
+            ).bind(userId, amount, now, now).run()) as { meta?: { changes?: number } };
+        if (!res?.meta?.changes) return json({ success: false, error: "insufficient balance" });
+        const w = await d.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(userId).first<{ balance: number }>();
+        const after = Number(w?.balance ?? 0);
+        const ledgerId = newId();
+        const type = deduct ? "topup_admin_deduct" : "topup_admin_add";
+        const refId = `ADMIN_${deduct ? "DEDUCT" : "ADD"}_${Date.now()}`;
+        const note = String(body.note || "");
+        const actorName = String(body.actorName || caller.email);
+        await insertDoc("wallet_ledger", {
+          id: ledgerId, user_id: userId, type, amount, balance_before: after - amount, balance_after: after,
+          description: note || `${deduct ? "หัก" : "เพิ่ม"}เครดิตโดย ${actorName}`,
+          user_email: target.email, user_name: target.display_name || target.email, ref_id: refId, method: "admin",
+          meta: JSON.stringify({ attemptId: body.attemptId || null, note }), actor_id: caller.uid, actor_name: actorName,
+          source: "server", created_at: now,
+        });
+        await insertDoc("top_up_history", {
+          id: newId(), user_id: userId, user_email: target.email, user_name: target.display_name || target.email,
+          status: "success", type: "admin", method: "admin", amount, credit_amount: amount, ref_id: refId, ledger_id: ledgerId,
+          admin_note: note || `${deduct ? "ลบเครดิต" : "แอดเครดิต"}โดย ${actorName}`, admin_by: caller.uid,
+          attempt_id: body.attemptId ? String(body.attemptId) : null, meta: "{}", source: "server", created_at: now,
+        });
+        return json({ success: true, balanceBefore: after - amount, balanceAfter: after, ledgerId });
+      }
+
+      case "admin-legacy-spend": {
+        // Record historical spend from a previous system (counts toward VIP tiers; no wallet credit).
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const userId = String(body.userId || "");
+        const amount = Math.abs(Number(body.amount));
+        if (!userId || !amount || !Number.isFinite(amount)) return json({ success: false, error: "invalid amount" });
+        const target = await publicUser(userId);
+        if (!target) return json({ success: false, error: "user not found" });
+        const reason = String(body.note || "ย้ายข้อมูลจากระบบเดิม");
+        const now = NOW();
+        const actorName = String(body.actorName || caller.email);
+        await insertDoc("wallet_transactions", {
+          id: newId(), user_id: userId, user_email: target.email, user_name: target.display_name || target.email,
+          type: "purchase", amount, description: `[ย้ายระบบ] ${reason}`, method: "legacy_migration",
+          actor_id: caller.uid, actor_name: actorName, source: "server", created_at: now,
+        });
+        await insertDoc("top_up_history", {
+          id: newId(), user_id: userId, user_email: target.email, user_name: target.display_name || target.email,
+          status: "success", type: "legacy_migration", method: "legacy_migration", amount, credit_amount: 0,
+          ref_id: `LEGACY_${Date.now()}`, admin_note: `[ย้ายระบบ] ${reason}`, admin_by: caller.uid,
+          meta: JSON.stringify({ legacy: true }), source: "server", created_at: now,
+        });
+        return json({ success: true });
+      }
+
+      case "admin-reset-cooldown": {
+        // Cooldowns are derived from claim_history, so resetting deletes those rows.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const userId = String(body.userId || "");
+        if (!userId) return json({ success: false, error: "userId required" });
+        const res = body.productId
+          ? await rawDb().prepare("DELETE FROM claim_history WHERE user_id = ? AND product_id = ?").bind(userId, String(body.productId)).run()
+          : await rawDb().prepare("DELETE FROM claim_history WHERE user_id = ?").bind(userId).run();
+        return json({ success: true, deleted: Number((res as any)?.meta?.changes ?? 0) });
       }
 
       default:

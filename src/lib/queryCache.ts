@@ -1,4 +1,4 @@
-// Simple in-memory cache for Firestore queries to reduce reads.
+// Simple in-memory cache for API queries to reduce D1 reads.
 // Cross-tab invalidation via BroadcastChannel: when admin saves config in tab A,
 // tabs B/C immediately drop their cached copies.
 interface CacheEntry<T> {
@@ -9,7 +9,7 @@ interface CacheEntry<T> {
 const cache = new Map<string, CacheEntry<any>>();
 
 const DEFAULT_TTL = 5 * 60 * 1000; // 5 minutes
-const BC_NAME = "lov-firestore-cache";
+const BC_NAME = "lov-query-cache";
 
 let bc: BroadcastChannel | null = null;
 try {

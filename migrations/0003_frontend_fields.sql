@@ -17,3 +17,63 @@ CREATE TABLE IF NOT EXISTS attempt_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_attempt_logs_kind ON attempt_logs (kind, created_at);
 CREATE INDEX IF NOT EXISTS idx_attempt_logs_attempt ON attempt_logs (attempt_id);
+
+-- Users: referral + consent tracking (previously ad-hoc Firestore fields)
+ALTER TABLE users ADD COLUMN referred_by TEXT;
+ALTER TABLE users ADD COLUMN accepted_terms_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN accepted_privacy_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN accepted_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users (referred_by);
+
+-- Notifications: optional deep link
+ALTER TABLE notifications ADD COLUMN link TEXT;
+
+-- Columns already written by server/claim-keys.ts but missing from 0001
+ALTER TABLE claim_history ADD COLUMN user_email TEXT;
+ALTER TABLE claim_history ADD COLUMN user_name TEXT;
+ALTER TABLE claim_history ADD COLUMN purchase_type TEXT;
+ALTER TABLE claim_history ADD COLUMN batch_id TEXT;
+ALTER TABLE claim_history ADD COLUMN status TEXT;
+ALTER TABLE claim_history ADD COLUMN claim_message TEXT;
+ALTER TABLE claim_history ADD COLUMN claim_note TEXT;
+ALTER TABLE claim_history ADD COLUMN source TEXT;
+ALTER TABLE claim_history ADD COLUMN claimed_at TEXT;
+
+ALTER TABLE wallet_transactions ADD COLUMN user_email TEXT;
+ALTER TABLE wallet_transactions ADD COLUMN user_name TEXT;
+ALTER TABLE wallet_transactions ADD COLUMN batch_id TEXT;
+ALTER TABLE wallet_transactions ADD COLUMN source TEXT;
+ALTER TABLE wallet_transactions ADD COLUMN method TEXT;
+ALTER TABLE wallet_transactions ADD COLUMN actor_id TEXT;
+ALTER TABLE wallet_transactions ADD COLUMN actor_name TEXT;
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_user_type ON wallet_transactions (user_id, type);
+
+-- Columns already written by server/spin-wheel.ts but missing from 0001
+ALTER TABLE wheels ADD COLUMN prize_stocks TEXT;
+ALTER TABLE wheel_claims ADD COLUMN wheel_name TEXT;
+ALTER TABLE wheel_claims ADD COLUMN prize_id TEXT;
+ALTER TABLE wheel_claims ADD COLUMN product_name TEXT;
+ALTER TABLE wheel_claims ADD COLUMN duration_id TEXT;
+ALTER TABLE wheel_claims ADD COLUMN duration_label TEXT;
+ALTER TABLE wheel_claims ADD COLUMN key_value TEXT;
+ALTER TABLE wheel_claims ADD COLUMN user_email TEXT;
+ALTER TABLE wheel_claims ADD COLUMN user_name TEXT;
+ALTER TABLE wheel_claims ADD COLUMN cost_credit REAL;
+ALTER TABLE wheel_claims ADD COLUMN claimed_at TEXT;
+ALTER TABLE wheel_spins ADD COLUMN wheel_name TEXT;
+ALTER TABLE wheel_spins ADD COLUMN user_email TEXT;
+ALTER TABLE wheel_spins ADD COLUMN user_name TEXT;
+ALTER TABLE wheel_spins ADD COLUMN product_name TEXT;
+ALTER TABLE wheel_spins ADD COLUMN product_days INTEGER;
+ALTER TABLE wheel_spins ADD COLUMN product_key TEXT;
+ALTER TABLE wheel_spins ADD COLUMN custom_note TEXT;
+ALTER TABLE wheel_spins ADD COLUMN at TEXT;
+
+-- Top-up history: method/user/error columns (recordTopUpAttempt + admin credit)
+ALTER TABLE top_up_history ADD COLUMN method TEXT;
+ALTER TABLE top_up_history ADD COLUMN user_email TEXT;
+ALTER TABLE top_up_history ADD COLUMN user_name TEXT;
+ALTER TABLE top_up_history ADD COLUMN error TEXT;
+ALTER TABLE top_up_history ADD COLUMN attempt_id TEXT;
+ALTER TABLE top_up_history ADD COLUMN admin_note TEXT;
+ALTER TABLE top_up_history ADD COLUMN admin_by TEXT;

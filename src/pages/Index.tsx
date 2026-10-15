@@ -7,7 +7,7 @@ import { X, ExternalLink, ArrowRight, ChevronRight, Volume2, LogIn, Megaphone, S
 import logo from "@/assets/logo.png";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getAnnouncements, toDate } from "@/lib/db";
-import { cachedQuery, invalidateCache } from "@/lib/firestoreCache";
+import { cachedQuery, invalidateCache } from "@/lib/queryCache";
 import TypingText from "@/components/TypingText";
 import Reveal, { RevealGroup } from "@/components/Reveal";
 import { useMouseParallax } from "@/hooks/useMouseParallax";

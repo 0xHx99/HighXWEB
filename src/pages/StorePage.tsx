@@ -15,7 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { db } from "@/lib/firebase";
 import { collection, query, where, getDocs, orderBy, limit as fbLimit } from "firebase/firestore";
 import { toast } from "sonner";
-import { cachedQuery, invalidateCache } from "@/lib/firestoreCache";
+import { cachedQuery, invalidateCache } from "@/lib/queryCache";
 
 const StorePage = () => {
   const { user, profile, hasPermission } = useAuth();

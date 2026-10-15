@@ -4,8 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Search, Package, User as UserIcon, Compass, X } from "lucide-react";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, limit } from "firebase/firestore";
+import { getAllUsers } from "@/lib/db";
 
 type Item = {
   id: string;
@@ -62,11 +61,8 @@ const CommandPalette = () => {
     if (!open || !isAdmin || users.length) return;
     (async () => {
       try {
-        const snap = await getDocs(query(collection(db, "users"), limit(200)));
-        setUsers(snap.docs.map((d) => {
-          const x = d.data() as any;
-          return { uid: x.uid || d.id, email: x.email || "", displayName: x.displayName };
-        }));
+        const all = await getAllUsers();
+        setUsers(all.slice(0, 200).map((u) => ({ uid: u.uid, email: u.email, displayName: u.displayName })));
       } catch { /* ignore */ }
     })();
   }, [open, isAdmin, users.length]);

@@ -8,7 +8,7 @@ import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, getCountFromServer, query, where, orderBy, limit as firestoreLimit, doc, getDoc, setDoc } from "firebase/firestore";
-import { invalidateCache } from "@/lib/firestoreCache";
+import { invalidateCache } from "@/lib/queryCache";
 import { liveDocs } from "@/lib/liveCollection";
 import { api } from "@/lib/api";
 import { toThaiDateKey, thaiNow } from "@/lib/utils";

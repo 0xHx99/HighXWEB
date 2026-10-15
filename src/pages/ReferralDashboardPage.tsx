@@ -6,8 +6,7 @@ import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { Users, Gift, Copy, TrendingUp, Trophy, Award, Clock, ArrowRight } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, orderBy, limit as firestoreLimit } from "firebase/firestore";
+import { getMyReferrals } from "@/lib/db";
 import { toast } from "sonner";
 import { Progress } from "@/components/ui/progress";
 
@@ -32,28 +31,14 @@ const ReferralDashboardPage = () => {
     const load = async () => {
       setLoading(true);
       try {
-        const q = query(collection(db, "users"), where("referredBy", "==", user.uid));
-        const snap = await getDocs(q);
-        const records: ReferralRecord[] = snap.docs.map(d => {
-          const data = d.data();
-          return {
-            id: d.id,
-            displayName: data.displayName || "ไม่ระบุชื่อ",
-            email: data.email || "",
-            joinedAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt || "",
-          };
-        });
-        records.sort((a, b) => (b.joinedAt || "").localeCompare(a.joinedAt || ""));
+        const { referrals: rows, totalEarned: earned } = await getMyReferrals();
+        const records: ReferralRecord[] = rows.map(r => ({
+          id: r.uid,
+          displayName: r.displayName || "ไม่ระบุชื่อ",
+          email: r.email || "",
+          joinedAt: r.createdAt || "",
+        }));
         setReferrals(records);
-
-        // Calculate total earned from wallet transactions
-        const txQ = query(
-          collection(db, "walletTransactions"),
-          where("userId", "==", user.uid),
-          where("type", "==", "referral_reward")
-        );
-        const txSnap = await getDocs(txQ);
-        const earned = txSnap.docs.reduce((s, d) => s + (d.data().amount || 0), 0);
         setTotalEarned(earned);
       } catch (err) {
         console.error("Failed to load referrals:", err);

@@ -2,8 +2,7 @@ import { useState, useEffect, useCallback, createContext, useContext } from "rea
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, X, CheckCircle, AlertTriangle, Info, ShoppingCart, CreditCard, Shield, Megaphone, Trash2 } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, addDoc, query, orderBy, limit, onSnapshot, doc, updateDoc, writeBatch, where, Timestamp, deleteDoc } from "firebase/firestore";
+import { getNotifications, markNotificationRead, clearNotifications, addNotification as addNotification_, toDate } from "@/lib/db";
 import { logError } from "@/lib/errorLogger";
 
 export interface AppNotification {
@@ -38,6 +37,8 @@ const NotificationContext = createContext<NotificationContextType>({
   setUserId: () => {},
 });
 
+const POLL_MS = 30_000;
+
 export const useNotifications = () => useContext(NotificationContext);
 
 /* ─────────── Provider ─────────── */
@@ -46,47 +47,41 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
 
-  // Realtime listener on user's notifications sub-collection
+  // Poll the user's notifications (D1 has no realtime listeners).
+  const refresh = useCallback(async (uid: string | null) => {
+    if (!uid) return;
+    try {
+      const rows = await getNotifications();
+      setNotifications(rows.map((r: Record<string, any>) => ({
+        id: r.id,
+        type: r.type ?? "info",
+        title: r.title ?? "",
+        message: r.message ?? "",
+        timestamp: toDate(r.created_at) ?? new Date(),
+        read: !!r.read,
+        link: r.link ?? undefined,
+      })));
+    } catch (err) {
+      logError("NotificationPanel.refresh", err, "warn");
+    }
+  }, []);
+
   useEffect(() => {
     if (!userId) {
       setNotifications([]);
       return;
     }
-    const colRef = collection(db, "users", userId, "notifications");
-    const q = query(colRef, orderBy("timestamp", "desc"), limit(50));
-    const unsub = onSnapshot(q, (snap) => {
-      const items: AppNotification[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          type: data.type ?? "info",
-          title: data.title ?? "",
-          message: data.message ?? "",
-          timestamp: data.timestamp?.toDate?.() ?? new Date(),
-          read: data.read ?? false,
-          link: data.link,
-        };
-      });
-      setNotifications(items);
-    }, (err) => {
-      logError("NotificationPanel.onSnapshot", err, "warn");
-    });
-    return () => unsub();
-  }, [userId]);
+    refresh(userId);
+    const timer = setInterval(() => refresh(userId), POLL_MS);
+    return () => clearInterval(timer);
+  }, [userId, refresh]);
 
   const addNotification = useCallback(
     async (type: AppNotification["type"], title: string, message: string, link?: string) => {
       if (!userId) return;
       try {
-        const colRef = collection(db, "users", userId, "notifications");
-        await addDoc(colRef, {
-          type,
-          title,
-          message,
-          link: link || null,
-          read: false,
-          timestamp: Timestamp.now(),
-        });
+        const id = await addNotification_({ type, title, message, link });
+        setNotifications((prev) => [{ id, type, title, message, link, read: false, timestamp: new Date() }, ...prev].slice(0, 50));
       } catch (err) {
         logError("NotificationPanel.addNotification", err, "warn");
       }
@@ -97,9 +92,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const markAsRead = useCallback(
     async (id: string) => {
       if (!userId) return;
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
       try {
-        const docRef = doc(db, "users", userId, "notifications", id);
-        await updateDoc(docRef, { read: true });
+        await markNotificationRead(id);
       } catch (err) {
         logError("NotificationPanel.markAsRead", err, "warn");
       }
@@ -109,29 +104,23 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const markAllAsRead = useCallback(async () => {
     if (!userId) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     try {
-      const batch = writeBatch(db);
-      notifications.filter((n) => !n.read).forEach((n) => {
-        batch.update(doc(db, "users", userId, "notifications", n.id), { read: true });
-      });
-      await batch.commit();
+      await markNotificationRead({ all: true });
     } catch (err) {
       logError("NotificationPanel.markAllAsRead", err, "warn");
     }
-  }, [userId, notifications]);
+  }, [userId]);
 
   const clearAll = useCallback(async () => {
     if (!userId) return;
+    setNotifications([]);
     try {
-      const batch = writeBatch(db);
-      notifications.forEach((n) => {
-        batch.delete(doc(db, "users", userId, "notifications", n.id));
-      });
-      await batch.commit();
+      await clearNotifications();
     } catch (err) {
       logError("NotificationPanel.clearAll", err, "warn");
     }
-  }, [userId, notifications]);
+  }, [userId]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 

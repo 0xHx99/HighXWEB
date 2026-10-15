@@ -21,7 +21,7 @@ import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
 import { api } from "@/lib/api";
 import { parseUserAgent, sendWebhook } from "@/lib/webhookSender";
-import { invalidateCache } from "@/lib/firestoreCache";
+import { invalidateCache } from "@/lib/queryCache";
 import { logError, getErrorMessage } from "@/lib/errorLogger";
 import { useNotifications } from "@/components/NotificationPanel";
 import {

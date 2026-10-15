@@ -72,33 +72,33 @@ export async function getSettings(accessToken?: string): Promise<Record<string, 
 
 export async function saveSettings(
   patch: Record<string, any>,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("save-settings", { settings: patch }, accessToken);
 }
 
-export async function getUser(uid: string, accessToken: string): Promise<Record<string, any> | null> {
+export async function getUser(uid: string, accessToken?: string): Promise<Record<string, any> | null> {
   const res = await dbFetch<{ user: Record<string, any> | null }>("get-user", { uid }, accessToken);
   return res.user ?? null;
 }
 
 export async function listUsers(
   opts: { page?: number; limit?: number; search?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ users: Record<string, any>[]; total: number }> {
   return dbFetch("list-users", opts, accessToken);
 }
 
-export async function banUser(uid: string, reason: string, accessToken: string): Promise<void> {
+export async function banUser(uid: string, reason: string, accessToken?: string): Promise<void> {
   await dbFetch("ban-user", { uid, reason }, accessToken);
 }
 
-export async function unbanUser(uid: string, accessToken: string): Promise<void> {
+export async function unbanUser(uid: string, accessToken?: string): Promise<void> {
   await dbFetch("unban-user", { uid }, accessToken);
 }
 
 export async function getWallet(
-  accessToken: string,
+  accessToken?: string,
   uid?: string,
 ): Promise<{ balance: number; lastTopUp?: string } | null> {
   const res = await dbFetch<{ wallet: { balance: number; lastTopUp?: string } | null }>(
@@ -110,7 +110,7 @@ export async function getWallet(
 }
 
 export async function getWalletLedger(
-  accessToken: string,
+  accessToken?: string,
   opts?: { uid?: string; limit?: number; page?: number },
 ): Promise<{ entries: Record<string, any>[]; total: number }> {
   return dbFetch("get-wallet-ledger", opts ?? {}, accessToken);
@@ -132,7 +132,7 @@ export async function deleteAnnouncement(id: string): Promise<void> {
 }
 
 export async function getNotifications(
-  accessToken: string,
+  accessToken?: string,
 ): Promise<Record<string, any>[]> {
   const res = await dbFetch<{ notifications: Record<string, any>[] }>(
     "get-notifications",
@@ -144,7 +144,7 @@ export async function getNotifications(
 
 export async function markNotificationRead(
   id: string | { all: true },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   const body = typeof id === "string" ? { id } : id;
   await dbFetch("mark-notification-read", body, accessToken);
@@ -153,14 +153,14 @@ export async function markNotificationRead(
 export async function logActivityApi(
   action: string,
   details: string,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("log-activity", { action, details }, accessToken).catch(() => {});
 }
 
 export async function logConsentApi(
   consentType: string,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("log-consent", { consentType }, accessToken).catch(() => {});
 }
@@ -172,7 +172,7 @@ export async function getStats(accessToken?: string): Promise<Record<string, any
 
 export async function getUserBanStatus(
   uid: string,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ banned: boolean; bannedReason?: string }> {
   const res = await dbFetch<{ banned: boolean; bannedReason?: string }>(
     "get-user-ban-status",
@@ -225,14 +225,14 @@ export interface LedgerResult {
 
 export async function applyLedger(
   entry: LedgerEntry,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<LedgerResult> {
   return dbFetch<LedgerResult>("apply-ledger", entry, accessToken);
 }
 
 export async function recordLedgerOnly(
   entry: LedgerEntry & { balanceBefore?: number; balanceAfter?: number },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("record-ledger-only", entry, accessToken).catch(() => {});
 }
@@ -240,27 +240,27 @@ export async function recordLedgerOnly(
 export async function safeAddHistory(
   collectionName: string,
   payload: Record<string, any>,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("safe-add-history", { collectionName, payload }, accessToken).catch(() => {});
 }
 
 export async function addTopUpHistory(
   payload: Record<string, any>,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("add-topup-history", payload, accessToken);
 }
 
 export async function flushTopUpHistoryBatch(
   items: Record<string, any>[],
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   await dbFetch("flush-topup-history", { items }, accessToken);
 }
 
 export async function getClaimHistory(
-  accessToken: string,
+  accessToken?: string,
   opts?: { page?: number; limit?: number; productId?: string; dateFrom?: string; dateTo?: string },
 ): Promise<{ claims: Record<string, any>[]; total: number }> {
   return dbFetch("get-claim-history", opts ?? {}, accessToken);
@@ -268,62 +268,62 @@ export async function getClaimHistory(
 
 export async function adminGetClaimHistory(
   opts: { page?: number; limit?: number; userId?: string; productId?: string; dateFrom?: string; dateTo?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ claims: Record<string, any>[]; total: number }> {
   return dbFetch("admin-claim-history", opts, accessToken);
 }
 
 export async function adminGetTopUpHistory(
   opts: { page?: number; limit?: number; userId?: string; status?: string; dateFrom?: string; dateTo?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ topups: Record<string, any>[]; total: number }> {
   return dbFetch("admin-topup-history", opts, accessToken);
 }
 
 export async function adminGetWheelHistory(
   opts: { limit?: number; userId?: string; wheelId?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ spins: Record<string, any>[]; claims: Record<string, any>[] }> {
   return dbFetch("admin-wheel-history", opts, accessToken);
 }
 
 export async function adminGetActivityLogs(
   opts: { page?: number; limit?: number; userId?: string; action?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ logs: Record<string, any>[]; total: number }> {
   return dbFetch("admin-activity-logs", opts, accessToken);
 }
 
 export async function adminGetCustomerBalances(
   opts: { page?: number; limit?: number; search?: string; minBalance?: number },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ balances: Record<string, any>[]; total: number }> {
   return dbFetch("admin-customer-balances", opts, accessToken);
 }
 
 export async function adminGetKeys(
   opts: { page?: number; limit?: number; productId?: string; durationId?: string; claimed?: boolean; search?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ keys: Record<string, any>[]; total: number }> {
   return dbFetch("admin-keys", opts, accessToken);
 }
 
 export async function adminGetArchivedKeys(
   opts: { page?: number; limit?: number; productId?: string; search?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ keys: Record<string, any>[]; total: number }> {
   return dbFetch("admin-archived-keys", opts, accessToken);
 }
 
 export async function adminGetKeyImportLogs(
-  accessToken: string,
+  accessToken?: string,
   limit = 50,
 ): Promise<{ logs: Record<string, any>[] }> {
   return dbFetch("admin-key-import-logs", { limit }, accessToken);
 }
 
 export async function adminGetLinkPages(
-  accessToken: string,
+  accessToken?: string,
   limit = 100,
 ): Promise<{ pages: Record<string, any>[] }> {
   return dbFetch("admin-link-pages", { limit }, accessToken);
@@ -331,14 +331,98 @@ export async function adminGetLinkPages(
 
 export async function adminGetLinkClicks(
   opts: { pageId?: string; limit?: number },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ clicks: Record<string, any>[] }> {
   return dbFetch("admin-link-clicks", opts, accessToken);
 }
 
 export async function adminGetReconcile(
   opts: { page?: number; limit?: number; userId?: string; type?: string; dateFrom?: string; dateTo?: string },
-  accessToken: string,
+  accessToken?: string,
 ): Promise<{ entries: Record<string, any>[]; total: number }> {
   return dbFetch("admin-reconcile", opts, accessToken);
+}
+
+// ── Users ─────────────────────────────────────────────────────────────────────
+
+export interface UserRow {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: string;
+  banned: boolean;
+  bannedReason?: string | null;
+  bannedAt?: string | null;
+  referredBy?: string | null;
+  createdAt?: string;
+}
+
+const toUserRow = (r: Row): UserRow => {
+  const u = camelRow<Row>(r);
+  return { ...u, uid: u.uid, email: u.email || "", displayName: u.displayName || "", role: u.role || "user", banned: !!u.banned } as UserRow;
+};
+
+/** Every user (staff only). Cached briefly and shared across admin views. */
+export async function getAllUsers(force = false): Promise<UserRow[]> {
+  const { cachedQuery, invalidateCache } = await import("@/lib/queryCache");
+  if (force) invalidateCache("users:all");
+  return cachedQuery("users:all", async () => {
+    const res = await dbFetch<{ users: Row[] }>("admin-all-users");
+    return (res.users ?? []).map(toUserRow);
+  }, 60_000);
+}
+
+export async function findUser(by: { email?: string; uid?: string }): Promise<UserRow | null> {
+  const res = await dbFetch<{ user: Row | null }>("find-user", by);
+  return res.user ? toUserRow(res.user) : null;
+}
+
+export async function acceptTerms(termsVersion: number, privacyVersion: number): Promise<void> {
+  await dbFetch("accept-terms", { termsVersion, privacyVersion });
+}
+
+export async function getMyStats(): Promise<{ totalSpend: number; referralCount: number; referralEarned: number }> {
+  return dbFetch("my-stats");
+}
+
+export async function getMyReferrals(): Promise<{ referrals: Row[]; totalEarned: number }> {
+  const res = await dbFetch<{ referrals: Row[]; totalEarned: number }>("my-referrals");
+  return { referrals: camelRows(res.referrals), totalEarned: Number(res.totalEarned || 0) };
+}
+
+export async function getReferralLeaderboard(): Promise<{ uid: string; displayName: string; count: number }[]> {
+  const res = await dbFetch<{ entries: Row[] }>("referral-leaderboard");
+  return camelRows(res.entries) as { uid: string; displayName: string; count: number }[];
+}
+
+export async function applyReferral(code: string): Promise<void> {
+  await dbFetch("apply-referral", { code });
+}
+
+// ── Notifications (write) ─────────────────────────────────────────────────────
+
+export async function addNotification(n: { type: string; title: string; message: string; link?: string }): Promise<string> {
+  const res = await dbFetch<{ id: string }>("add-notification", n);
+  return res.id;
+}
+
+export async function clearNotifications(id?: string): Promise<void> {
+  await dbFetch("clear-notifications", id ? { id } : {});
+}
+
+// ── Admin user tools ──────────────────────────────────────────────────────────
+
+export async function adminAdjustCredit(opts: {
+  userId: string; amount: number; note?: string; attemptId?: string; actorName?: string;
+}): Promise<LedgerResult> {
+  return dbFetch<LedgerResult>("admin-adjust-credit", opts);
+}
+
+export async function adminLegacySpend(opts: { userId: string; amount: number; note?: string; actorName?: string }): Promise<void> {
+  await dbFetch("admin-legacy-spend", opts);
+}
+
+export async function adminResetCooldown(userId: string, productId?: string): Promise<number> {
+  const res = await dbFetch<{ deleted: number }>("admin-reset-cooldown", { userId, productId });
+  return Number(res.deleted || 0);
 }
