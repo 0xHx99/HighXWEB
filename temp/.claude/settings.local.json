@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(git *)",
+      "Bash(db\\\\.ts)",
+      "Bash(firebase\\\\.ts\")",
+      "Bash(dir *)",
+      "Bash(Copy-Item \".\\\\.claude\\\\worktrees\\\\agent-a8abd074cc4c8b335\\\\server\\\\db.ts\" \".\\\\server\\\\db.ts\")",
+      "Bash(xargs grep -l \"firebase\")"
+    ]
+  }
+}
