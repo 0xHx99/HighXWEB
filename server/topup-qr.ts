@@ -240,7 +240,7 @@ export default async function handler(req: Request): Promise<Response> {
       // Never trust the webhook body (anyone can POST here). Treat it only as
       // a hint and ask the provider for the real status.
       if (session.status !== 'pending' || session.provider !== 'plernpay' || !session.provider_ref) return ok({ ok: true });
-      const live = await statusPlernPay(session.provider_ref);
+      const live = await statusPlernPay(String(session.provider_ref));
       if (live !== 'pending') {
         await patchDoc('qr_top_up_sessions', reference, { status: live, paid_at: live === 'paid' ? new Date().toISOString() : null });
       }
@@ -292,13 +292,13 @@ export default async function handler(req: Request): Promise<Response> {
       if (!session) return err('session not found', 'NOT_FOUND');
 
       // Local expiry check FIRST — avoid calling PlernPay for already-expired QR
-      if (session.status === 'pending' && session.expires_at && new Date(session.expires_at).getTime() < Date.now()) {
+      if (session.status === 'pending' && session.expires_at && new Date(String(session.expires_at)).getTime() < Date.now()) {
         await patchDoc('qr_top_up_sessions', reference, { status: 'expired' });
         session.status = 'expired';
       }
       // If still pending and provider supports polling, refresh from upstream
       if (session.status === 'pending' && session.provider === 'plernpay' && session.provider_ref) {
-        const live = await statusPlernPay(session.provider_ref);
+        const live = await statusPlernPay(String(session.provider_ref));
         if (live !== 'pending') {
           await patchDoc('qr_top_up_sessions', reference, { status: live, paid_at: live === 'paid' ? new Date().toISOString() : null });
           session.status = live;
@@ -328,7 +328,7 @@ export default async function handler(req: Request): Promise<Response> {
       if (session.status !== 'paid') return err('session ยังไม่ paid', 'NOT_PAID');
       // Re-confirm with the provider before money moves (the status may have
       // been set by the old unauthenticated webhook).
-      if (session.provider !== 'plernpay' || (await statusPlernPay(session.provider_ref)) !== 'paid') {
+      if (session.provider !== 'plernpay' || (await statusPlernPay(String(session.provider_ref))) !== 'paid') {
         return err('ยืนยันการชำระเงินกับผู้ให้บริการไม่ได้', 'NOT_VERIFIED');
       }
       const amount = Number(session.amount) || 0;

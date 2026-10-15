@@ -18,13 +18,17 @@ import { getBindings } from "./_shared/runtime.ts";
 import { quoteCheckout, FREE_CLAIM_ROLES, type CartItemInput } from "./_shared/pricing.ts";
 import { incrementStockSold, incrementLeaderboard, bangkokMonth } from "./_shared/stats.ts";
 
-type BoundStmt = ReturnType<ReturnType<D1DB["prepare"]>["bind"]>;
-type D1DB = ReturnType<typeof rawDb>;
-function rawDb() {
-  return (getBindings() as any).DB as {
-    prepare(sql: string): { bind(...v: unknown[]): BoundStmt };
-    batch(stmts: BoundStmt[]): Promise<Array<{ meta: { changes: number } }>>;
-  };
+interface BoundStmt {
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta: { changes: number } }>;
+}
+interface D1DB {
+  prepare(sql: string): { bind(...v: unknown[]): BoundStmt };
+  batch(stmts: BoundStmt[]): Promise<Array<{ meta: { changes: number } }>>;
+}
+function rawDb(): D1DB {
+  return (getBindings() as any).DB as D1DB;
 }
 
 const ok = (body: unknown) =>

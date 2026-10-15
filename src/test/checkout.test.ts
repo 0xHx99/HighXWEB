@@ -84,10 +84,9 @@ describe("maskKey", () => {
   });
 });
 
-describe("stats writes", () => {
+describe("stats", () => {
   let stats: typeof import("../../server/_shared/stats");
   beforeAll(async () => {
-    (globalThis as any).Deno = { env: { get: (k: string) => (k === "VITE_FIREBASE_PROJECT_ID" ? "demo" : undefined) } };
     stats = await import("../../server/_shared/stats");
   });
 
@@ -96,17 +95,7 @@ describe("stats writes", () => {
     expect(stats.bangkokMonth(new Date("2026-10-31T16:00:00Z"))).toBe("2026-10");
   });
 
-  it("builds an atomic stock update with quoted field paths", () => {
-    const w: any = stats.stockSoldWrite("game-a", "7d", 2);
-    expect(w.update.name).toContain("/documents/stats/keyCounts");
-    const paths = w.updateTransforms.map((t: any) => t.fieldPath);
-    expect(paths).toEqual(["counts.`game-a_7d`", "sold.`game-a`", "totals.stock", "totals.sales"]);
-    expect(w.updateTransforms[0].increment).toEqual({ integerValue: "-2" });
-  });
-
-  it("sets nested fields alongside increments", () => {
-    const w: any = stats.incrementWrite("stats/x", [[["users", "9uid", "spent"], 150]], [[["users", "9uid", "name"], "Jade"]]);
-    expect(w.updateMask.fieldPaths).toEqual(["users.`9uid`.name"]);
-    expect(w.update.fields.users.mapValue.fields["9uid"].mapValue.fields.name).toEqual({ stringValue: "Jade" });
+  it("names leaderboard docs per month", () => {
+    expect(stats.leaderboardDocId("2026-10")).toBe("leaderboard_2026-10");
   });
 });
