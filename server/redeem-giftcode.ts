@@ -1,19 +1,14 @@
 // Edge Function: redeem-giftcode
-// Validates a gift code, bumps its usedCount, writes the per-user guard AND
-// credits the wallet — all in one Firestore transaction. The browser no
-// longer touches the wallet.
-//
-// Gift codes live in siteSettingsPrivate/commerce (admin-only). Older
-// deployments kept them in the public settings/site doc; that is still read
-// as a fallback until the owner's admin page migrates them.
+// Validates a gift code and credits the user's wallet via D1.
+// Gift codes live in site_settings_private/commerce (admin-only); fallback to site_settings/site.
 //
 // Body: { code: string }
-// Auth: Authorization: Bearer <Firebase ID token>
+// Auth: Authorization: Bearer <JWT access token>
 // Returns: { success, amount?, code?, id?, balanceAfter?, message }
 
-import { verifyFirebaseRequest, corsHeaders, authErrorResponse } from "./_shared/firebaseAuth.ts";
-import { firestore, patchDoc } from "./_shared/firestoreRest.ts";
-import { buildCreditWrites } from "./_shared/wallet.ts";
+import { verifyJwtRequest, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
+import { creditWallet } from "./_shared/wallet.ts";
+import { getDoc, patchDoc } from "./_shared/d1.ts";
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -33,7 +28,7 @@ export default async function handler(req: Request): Promise<Response> {
 
   let uid = "", email = "";
   try {
-    const auth = await verifyFirebaseRequest(req);
+    const auth = await verifyJwtRequest(req);
     uid = auth.uid; email = auth.email || "";
   } catch (e) {
     return authErrorResponse(e);
@@ -46,53 +41,72 @@ export default async function handler(req: Request): Promise<Response> {
   if (!rawCode) return json({ success: false, message: "กรุณาระบุ Gift Code" });
 
   try {
-    const fs = await firestore();
-    const [userDoc] = await fs.batchGet([`users/${uid}`]);
-    if (userDoc.data.banned) return json({ success: false, message: "บัญชีถูกระงับ" });
-    const userName = String(userDoc.data.displayName || email || "");
-    const guardPath = `processedSlips/gift_${rawCode.replace(/[\/#?\[\]*`.]/g, "_")}_${uid}`;
+    // Check user ban status
+    const userRow = await getDoc("users", uid);
+    if (userRow?.banned) return json({ success: false, message: "บัญชีถูกระงับ" });
+    const userName = String(userRow?.display_name || email || "");
 
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const txn = await fs.begin();
-      try {
-        const [priv, pub, guard, wallet] = await fs.batchGet(
-          ["siteSettingsPrivate/commerce", "settings/site", guardPath, `wallets/${uid}`], txn);
-        if (pub.data.topUp?.giftCodeEnabled === false) { await fs.rollback(txn); return json({ success: false, message: "ระบบ Gift Code ปิดอยู่" }); }
-        if (guard.exists) { await fs.rollback(txn); return json({ success: false, message: "คุณเคยใช้ Gift Code นี้แล้ว" }); }
+    // Read settings from D1
+    const [pubRow, privRow] = await Promise.all([
+      getDoc("site_settings", "site"),
+      getDoc("site_settings_private", "commerce"),
+    ]);
 
-        const source = Array.isArray(priv.data.giftCodes) ? priv : pub;
-        const giftCodes: any[] = Array.isArray(source.data.giftCodes) ? source.data.giftCodes : [];
-        const idx = giftCodes.findIndex((c: any) => c && c.code === rawCode && c.enabled);
-        if (idx < 0) { await fs.rollback(txn); return json({ success: false, message: "Gift Code ไม่ถูกต้องหรือถูกปิดใช้งาน" }); }
-        const gc = giftCodes[idx];
-        const usedCount = Number(gc.usedCount || 0);
-        const maxUses = Number(gc.maxUses || 0);
-        if (maxUses > 0 && usedCount >= maxUses) { await fs.rollback(txn); return json({ success: false, message: "Gift Code นี้ถูกใช้ครบจำนวนแล้ว" }); }
-        if (gc.expiresAt && new Date(gc.expiresAt) < new Date()) { await fs.rollback(txn); return json({ success: false, message: "Gift Code หมดอายุแล้ว" }); }
-        const amount = Number(gc.amount || 0);
-        if (!amount || amount <= 0) { await fs.rollback(txn); return json({ success: false, message: "จำนวนเงินของ Gift Code ไม่ถูกต้อง" }); }
+    const pubData = pubRow?.data as any || {};
+    const privData = privRow?.data as any || {};
 
-        const updatedCodes = giftCodes.map((c, i) => i === idx ? { ...c, usedCount: usedCount + 1 } : c);
-        const { writes, after } = buildCreditWrites(wallet, guardPath, {
-          uid, email, userName, amount,
-          type: "topup_giftcode", method: "giftcode",
-          refId: `gift_${rawCode}_${uid}`,
-          description: `เติมเงินด้วย Gift Code (${rawCode})`,
-          meta: { giftCodeId: String(gc.id || ""), code: rawCode },
-          history: { giftCodeId: String(gc.id || ""), code: rawCode },
-          extraWrites: [patchDoc(source.path, { giftCodes: updatedCodes })],
-        });
-        await fs.commit(writes, txn);
-        return json({ success: true, amount, code: rawCode, id: gc.id || "", balanceAfter: after, message: "OK" });
-      } catch (e: any) {
-        await fs.rollback(txn);
-        const msg = String(e?.status) + String(e?.message);
-        if (/ALREADY_EXISTS/.test(msg)) return json({ success: false, message: "คุณเคยใช้ Gift Code นี้แล้ว" });
-        if (attempt < 3 && /ABORTED|409/.test(msg)) continue;
-        throw e;
-      }
+    // Check if gift codes feature is enabled
+    if (pubData.topUp?.giftCodeEnabled === false) {
+      return json({ success: false, message: "ระบบ Gift Code ปิดอยู่" });
     }
-    return json({ success: false, message: "ระบบไม่ว่าง กรุณาลองใหม่" });
+
+    // Find gift codes: prefer private doc, fall back to public
+    const usePriv = Array.isArray(privData.giftCodes);
+    const giftCodes: any[] = usePriv ? privData.giftCodes : (Array.isArray(pubData.giftCodes) ? pubData.giftCodes : []);
+    const idx = giftCodes.findIndex((c: any) => c && c.code === rawCode && c.enabled);
+    if (idx < 0) return json({ success: false, message: "Gift Code ไม่ถูกต้องหรือถูกปิดใช้งาน" });
+
+    const gc = giftCodes[idx];
+    const usedCount = Number(gc.usedCount || 0);
+    const maxUses = Number(gc.maxUses || 0);
+    if (maxUses > 0 && usedCount >= maxUses) return json({ success: false, message: "Gift Code นี้ถูกใช้ครบจำนวนแล้ว" });
+    if (gc.expiresAt && new Date(gc.expiresAt) < new Date()) return json({ success: false, message: "Gift Code หมดอายุแล้ว" });
+
+    const amount = Number(gc.amount || 0);
+    if (!amount || amount <= 0) return json({ success: false, message: "จำนวนเงินของ Gift Code ไม่ถูกต้อง" });
+
+    // Credit wallet — the refId includes uid so each user can only use a code once.
+    // creditWallet handles duplicate detection via processed_slips atomically.
+    const refId = `gift_${rawCode}_${uid}`;
+    const result = await creditWallet({
+      uid, email, userName, amount,
+      type: "topup_giftcode",
+      method: "giftcode",
+      refId,
+      description: `เติมเงินด้วย Gift Code (${rawCode})`,
+      meta: { giftCodeId: String(gc.id || ""), code: rawCode },
+      history: { giftCodeId: String(gc.id || ""), code: rawCode },
+    });
+
+    if (!result.ok) {
+      if (result.code === "DUPLICATE_REF") return json({ success: false, message: "คุณเคยใช้ Gift Code นี้แล้ว" });
+      return json({ success: false, message: "บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่" });
+    }
+
+    // Bump usedCount in the settings doc (best-effort, non-atomic with credit)
+    const updatedCodes = giftCodes.map((c: any, i: number) =>
+      i === idx ? { ...c, usedCount: usedCount + 1 } : c
+    );
+    const updatedData = usePriv
+      ? { ...privData, giftCodes: updatedCodes }
+      : { ...pubData, giftCodes: updatedCodes };
+    const table = usePriv ? "site_settings_private" : "site_settings";
+    const docId = usePriv ? "commerce" : "site";
+    await patchDoc(table, docId, { data: JSON.stringify(updatedData) }).catch((e: any) => {
+      console.warn("redeem-giftcode: failed to bump usedCount:", e?.message);
+    });
+
+    return json({ success: true, amount, code: rawCode, id: gc.id || "", balanceAfter: result.balanceAfter, message: "OK" });
   } catch (e) {
     console.error("redeem-giftcode", e);
     return json({ success: false, message: "บันทึกข้อมูลไม่สำเร็จ" });
