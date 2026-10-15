@@ -118,3 +118,9 @@ ALTER TABLE top_up_history ADD COLUMN reviewed_by_name TEXT;
 ALTER TABLE top_up_history ADD COLUMN reviewed_at TEXT;
 ALTER TABLE top_up_history ADD COLUMN reject_reason TEXT;
 CREATE INDEX IF NOT EXISTS idx_topup_status ON top_up_history (status, created_at);
+
+-- Activity logs: who/where (written by log-activity)
+ALTER TABLE activity_logs ADD COLUMN user_email TEXT;
+ALTER TABLE activity_logs ADD COLUMN user_name TEXT;
+ALTER TABLE activity_logs ADD COLUMN user_agent TEXT;
+CREATE INDEX IF NOT EXISTS idx_activity_logs_created ON activity_logs (created_at);

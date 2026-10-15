@@ -5,8 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, where, limit as flimit } from "firebase/firestore";
+import { lookupAttempt } from "@/lib/db";
 import { Search, CheckCircle2, AlertTriangle, XCircle, Loader2, Wallet, CircleDot, ReceiptText, Clock, Copy } from "lucide-react";
 import { toast } from "sonner";
 
@@ -67,25 +66,17 @@ const AttemptStatusPage = () => {
     setResults([]);
     const found: FoundRecord[] = [];
 
-    const runQ = async (source: FoundRecord["source"], col: string, field: string, value: string) => {
-      try {
-        const constraints: any[] = [where(field, "==", value)];
-        if (!isAdmin) constraints.push(where("userId", "==", user.uid));
-        constraints.push(flimit(20));
-        const snap = await getDocs(query(collection(db, col), ...constraints));
-        snap.forEach((d) => found.push({ source, id: d.id, data: d.data() }));
-      } catch (e) {
-        console.warn(`[attempt-status] ${col}.${field} query failed`, e);
-      }
-    };
-
-    await Promise.all([
-      runQ("topUpHistory", "topUpHistory", "attemptId", id),
-      runQ("topUpHistory", "topUpHistory", "transRef", id),
-      runQ("wheelClaims", "wheelClaims", "attemptId", id),
-      runQ("walletLedger", "walletLedger", "meta.attemptId", id),
-      runQ("walletLedger", "walletLedger", "refId", id),
-    ]);
+    // Server scopes results to the caller unless they're an admin.
+    try {
+      const { topups, ledger, attempts } = await lookupAttempt(id);
+      topups.forEach((d) => found.push({ source: "topUpHistory", id: d.id, data: d }));
+      ledger.forEach((d) => found.push({ source: "walletLedger", id: d.id, data: d }));
+      attempts
+        .filter((d) => d.kind === "wheelAttempts")
+        .forEach((d) => found.push({ source: "wheelClaims", id: d.id, data: d }));
+    } catch (e) {
+      console.warn("[attempt-status] lookup failed", e);
+    }
 
     const seen = new Set<string>();
     const dedup = found.filter((r) => {

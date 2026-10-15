@@ -1,8 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { FileDown, Filter } from "lucide-react";
 import { AdminTabProps } from "../shared/AdminTabProps";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as firestoreLimit } from "firebase/firestore";
+import { adminGetActivityLogRows } from "@/lib/db";
 import { toast } from "sonner";
 import { downloadCSV } from "@/lib/csvExport";
 
@@ -17,8 +16,8 @@ const AdminAuditLogTab = ({ form }: AdminTabProps) => {
 
   useEffect(() => {
     setAuditLoading(true);
-    getDocs(query(collection(db, "activityLogs"), orderBy("timestamp", "desc"), firestoreLimit(limitCount)))
-      .then(snap => setAuditLogs(snap.docs.map(d => ({ id: d.id, ...d.data() }))))
+    adminGetActivityLogRows(limitCount)
+      .then(rows => setAuditLogs(rows))
       .catch(console.error)
       .finally(() => setAuditLoading(false));
   }, [limitCount]);

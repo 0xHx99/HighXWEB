@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, limit as fLimit } from "firebase/firestore";
+import { adminGetWheelClaims } from "@/lib/db";
 import { Loader2, RefreshCw, Download, Search } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toThaiDateKey } from "@/lib/utils";
@@ -75,8 +74,7 @@ export default function AdminWheelClaimsTab() {
     setLoading(true);
     setError(null);
     try {
-      const snap = await getDocs(query(collection(db, "wheelClaims"), fLimit(5000)));
-      const docs: WheelClaim[] = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
+      const docs = (await adminGetWheelClaims(5000)) as WheelClaim[];
       setAllClaims(docs);
     } catch (e: any) {
       setError(e?.message || "โหลดข้อมูลไม่สำเร็จ");

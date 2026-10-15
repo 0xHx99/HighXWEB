@@ -6,8 +6,7 @@ import { Trophy, ArrowLeft, Coins, Gift, ShoppingBag, Sparkles, CircleDot, Loade
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { db } from "@/lib/firebase";
-import { collectionGroup, query, where, orderBy, limit, getDocs } from "firebase/firestore";
+import { getMyWheelSpins } from "@/lib/db";
 
 interface SpinRecord {
   id: string;
@@ -49,23 +48,10 @@ const WheelHistoryPage = () => {
     (async () => {
       setLoading(true);
       try {
-        const q = query(
-          collectionGroup(db, "spins"),
-          where("userId", "==", user.uid),
-          orderBy("at", "desc"),
-          limit(200),
-        );
-        const snap = await getDocs(q);
-        setSpins(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
+        setSpins(await getMyWheelSpins(200) as typeof spins);
       } catch (e: any) {
         console.error(e);
-        if (e?.code === "permission-denied") {
-          setError("Firestore ปฏิเสธสิทธิ์ — กรุณารัน deploy-firestore.bat เพื่อ deploy rules ใหม่");
-        } else if (e?.code === "failed-precondition") {
-          setError("ต้องสร้าง Firestore index ก่อน — รัน deploy-firestore.bat หรือคลิกลิงก์ใน console เพื่อสร้าง");
-        } else {
-          setError(`โหลดประวัติไม่สำเร็จ: ${e?.message || e?.code || "unknown"}`);
-        }
+        setError(`โหลดประวัติไม่สำเร็จ: ${e?.message || "unknown"}`);
       } finally {
         setLoading(false);
       }

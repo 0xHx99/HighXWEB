@@ -5,8 +5,7 @@ import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { CircleDot, Search, Filter, ArrowLeft, RefreshCw, Download, Copy, Key, Trophy, Coins } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as fLimit } from "firebase/firestore";
+import { adminGetWheelClaims } from "@/lib/db";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 
@@ -59,8 +58,7 @@ const AllWheelHistoryPage = () => {
   const load = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(query(collection(db, "wheelClaims"), orderBy("claimedAt", "desc"), fLimit(2000)));
-      setRows(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
+      setRows(await adminGetWheelClaims(2000) as typeof rows);
     } catch (e) {
       console.error("Failed to load wheelClaims:", e);
       toast.error("โหลดไม่สำเร็จ");

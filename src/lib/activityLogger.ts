@@ -1,4 +1,3 @@
-import { api } from "@/lib/api";
 import type { UserProfile } from "@/contexts/AuthContext";
 
 let maskCache: { value: boolean; at: number } | null = null;
@@ -63,18 +62,16 @@ export const logActivity = async (
     const emailOut = maskEnabled ? maskEmail(user.email || "") : (user.email || "");
     const ipOut = maskEnabled ? maskIp(ip) : ip;
 
-    await api.functions.invoke("db", {
-      body: {
-        action: "log-activity",
-        userId: user.uid,
-        userEmail: emailOut,
-        userName: profile?.displayName || emailOut || "",
-        details,
-        ip: ipOut,
-        userAgent,
-        piiMasked: maskEnabled,
-        activityAction: action,
-      },
+    // /api/db routes on the ?action= query param, which db.call sets.
+    const { db } = await import("@/lib/db");
+    await db.call("log-activity", {
+      userEmail: emailOut,
+      userName: profile?.displayName || emailOut || "",
+      details,
+      ip: ipOut,
+      userAgent,
+      piiMasked: maskEnabled,
+      activityAction: action,
     });
   } catch (err) {
     console.error("Failed to log activity:", err);

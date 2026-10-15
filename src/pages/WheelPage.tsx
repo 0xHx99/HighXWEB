@@ -6,8 +6,7 @@ import { useSiteSettings, type WheelConfig, type WheelPrize } from "@/contexts/S
 import { useAuth } from "@/contexts/AuthContext";
 import { safeAddHistory, generateAttemptId, recordLedgerOnly } from "@/lib/walletLedger";
 import { useWallet } from "@/hooks/useWallet";
-import { db } from "@/lib/firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { getWheelState, toMillis } from "@/lib/db";
 import { toast } from "sonner";
 import { sendWebhook } from "@/lib/webhookSender";
 import { wheelSpinEmbed, keyStockActivityEmbed } from "@/lib/webhookTemplates";
@@ -59,31 +58,17 @@ const WheelPage = () => {
       const init: Record<string, number> = {};
       wheel.prizes.forEach(p => { init[p.id] = p.stock; });
       try {
-        const ref = doc(db, "wheels", wheel.id);
-        const snap = await getDoc(ref);
+        // Prize stocks are public; spin count / last spin come back when signed in.
+        const state = await getWheelState(wheel.id);
         if (cancelled) return;
-        if (snap.exists()) {
-          const d = snap.data() as any;
-          setStocks({ ...init, ...(d.prizeStocks || {}) });
-        } else {
-          setStocks(init);
+        setStocks({ ...init, ...(state.prizeStocks || {}) });
+        if (user && state.spinCount != null) {
+          setLastSpinAt(toMillis(state.lastSpinAt));
+          setUserSpins(state.spinCount || 0);
         }
       } catch (e) {
-        console.warn("[wheel] failed to load wheel doc", e);
+        console.warn("[wheel] failed to load wheel state", e);
         if (!cancelled) setStocks(init);
-      }
-      if (user) {
-        try {
-          const userRef = doc(db, "wheels", wheel.id, "users", user.uid);
-          const us = await getDoc(userRef);
-          if (!cancelled && us.exists()) {
-            const d = us.data() as any;
-            setLastSpinAt(d.lastSpinAt?.toMillis?.() || 0);
-            setUserSpins(d.spinCount || 0);
-          }
-        } catch (e) {
-          console.warn("[wheel] failed to load user wheel state", e);
-        }
       }
       if (!cancelled) setStateLoaded(true);
     })();
@@ -134,12 +119,9 @@ const WheelPage = () => {
     setKeyStatus("idle");
 
     try {
-      // 1. Get fresh Firebase ID token
-      const idToken = await user.getIdToken();
-
-      // 2. Call server-side spin edge function — server picks prize + claims key atomically
+      // Server picks the prize + claims the key atomically (bearer token added by api.ts)
       const { api } = await import("@/lib/api");
-      const { data: spinData } = await api.functions.invoke("spin-wheel", { body: { wheelId: wheel.id, idToken } });
+      const { data: spinData } = await api.functions.invoke("spin-wheel", { body: { wheelId: wheel.id } });
       const data: any = spinData || {};
       if (!data?.ok) {
         const errMap: Record<string, string> = {

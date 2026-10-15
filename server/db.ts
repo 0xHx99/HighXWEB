@@ -246,8 +246,12 @@ export default async function handler(req: Request): Promise<Response> {
         await insertDoc("activity_logs", {
           id: newId(),
           user_id: caller.uid,
-          action: String(body.action || ""),
-          details: String(body.details || ""),
+          action: String(body.activityAction || body.action || "").slice(0, 100),
+          details: String(body.details || "").slice(0, 4000),
+          ip: body.ip ? String(body.ip).slice(0, 100) : null,
+          user_email: body.userEmail ? String(body.userEmail).slice(0, 200) : null,
+          user_name: body.userName ? String(body.userName).slice(0, 200) : null,
+          user_agent: body.userAgent ? String(body.userAgent).slice(0, 500) : null,
           created_at: NOW(),
         });
         return json({ success: true });
@@ -469,7 +473,7 @@ export default async function handler(req: Request): Promise<Response> {
       // ── Wheel history (admin) ─────────────────────────────────────────────────
       case "admin-wheel-history": {
         if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
+        const lim = Math.min(5000, Math.max(1, Number(body.limit) || 200));
         const db2 = rawDb();
         const wheres: string[] = [];
         const params: unknown[] = [];
@@ -499,7 +503,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (body.action) { wheres.push("al.action = ?"); params.push(body.action); }
         const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
         const [rows, countRow] = await Promise.all([
-          db2.prepare(`SELECT al.*, u.email as user_email FROM activity_logs al LEFT JOIN users u ON al.user_id=u.uid ${w} ORDER BY al.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT al.*, COALESCE(al.user_email, u.email) as user_email, COALESCE(al.user_name, u.display_name) as user_name FROM activity_logs al LEFT JOIN users u ON al.user_id=u.uid ${w} ORDER BY al.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
           db2.prepare(`SELECT COUNT(*) as n FROM activity_logs al ${w}`).bind(...params).first<{ n: number }>(),
         ]);
         return json({ success: true, logs: rows.results, total: countRow?.n ?? 0 });
@@ -1044,6 +1048,57 @@ export default async function handler(req: Request): Promise<Response> {
         const reason = `ระบบแบนอัตโนมัติ: สลิปบัญชีผิด ${wrong} ครั้ง, สลิปซ้ำ ${dup} ครั้ง ใน ${windowHours} ชม. (รวม ${wrong + dup} ครั้ง)`;
         await patchDoc("users", caller.uid, { banned: 1, banned_reason: reason, banned_at: NOW(), updated_at: NOW() });
         return json({ success: true, banned: true, reason });
+      }
+
+      // ── Activity logs (write/maintenance) ────────────────────────────────────
+      case "admin-trim-activity-logs": {
+        // keep = 0 deletes everything; otherwise keeps the newest `keep` rows.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const keep = Math.max(0, Number(body.keep) || 0);
+        const res = (keep
+          ? await rawDb().prepare("DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY created_at DESC LIMIT ?)").bind(keep).run()
+          : await rawDb().prepare("DELETE FROM activity_logs").bind().run()) as { meta?: { changes?: number } };
+        return json({ success: true, deleted: Number(res?.meta?.changes ?? 0) });
+      }
+
+      // ── Wheel (reads) ────────────────────────────────────────────────────────
+      case "wheel-state": {
+        // Prize stocks are public; spin count / last spin only for the caller.
+        const wheelId = String(body.wheelId || "");
+        if (!wheelId) return json({ success: false, error: "wheelId required" });
+        const row = await getDoc("wheels", wheelId);
+        const prizeStocks = row?.prize_stocks && typeof row.prize_stocks === "object" ? row.prize_stocks : null;
+        if (!caller) return json({ success: true, prizeStocks });
+        const d = rawDb();
+        const [cnt, last] = await Promise.all([
+          d.prepare("SELECT COUNT(*) AS n FROM wheel_spins WHERE wheel_id = ? AND user_id = ?").bind(wheelId, caller.uid).first<{ n: number }>(),
+          d.prepare("SELECT COALESCE(at, created_at) AS t FROM wheel_spins WHERE wheel_id = ? AND user_id = ? ORDER BY COALESCE(at, created_at) DESC LIMIT 1").bind(wheelId, caller.uid).first<{ t: string }>(),
+        ]);
+        return json({ success: true, prizeStocks, spinCount: Number(cnt?.n ?? 0), lastSpinAt: last?.t ?? null });
+      }
+
+      case "my-wheel-spins": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
+        const rows = await rawDb().prepare("SELECT * FROM wheel_spins WHERE user_id = ? ORDER BY COALESCE(at, created_at) DESC LIMIT ?").bind(caller.uid, lim).all<Record<string, unknown>>();
+        return json({ success: true, spins: rows.results ?? [] });
+      }
+
+      // ── Attempt lookup (by attemptId or transaction ref) ─────────────────────
+      case "attempt-lookup": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const id = String(body.id || "").trim();
+        if (!id) return json({ success: true, topups: [], ledger: [], attempts: [] });
+        const admin = ADMIN_ROLES.includes(caller.role);
+        const own = admin ? "" : " AND user_id = ?";
+        const ownArgs = admin ? [] : [caller.uid];
+        const d = rawDb();
+        const [topups, ledger, attempts] = await Promise.all([
+          d.prepare(`SELECT * FROM top_up_history WHERE (attempt_id = ? OR ref_id = ?)${own} LIMIT 20`).bind(id, id, ...ownArgs).all<Record<string, unknown>>(),
+          d.prepare(`SELECT * FROM wallet_ledger WHERE (ref_id = ? OR json_extract(meta, '$.attemptId') = ?)${own} LIMIT 20`).bind(id, id, ...ownArgs).all<Record<string, unknown>>(),
+          d.prepare(`SELECT * FROM attempt_logs WHERE attempt_id = ?${own} LIMIT 20`).bind(id, ...ownArgs).all<Record<string, unknown>>(),
+        ]);
+        return json({ success: true, topups: topups.results ?? [], ledger: ledger.results ?? [], attempts: attempts.results ?? [] });
       }
 
       default:

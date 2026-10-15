@@ -6,8 +6,7 @@ import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { ScrollText, RefreshCw, Search, Trash2, Key, PlusCircle, Trash, Crown, Settings, UserPlus, LogIn, Megaphone, ClipboardList, Globe, ExternalLink } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, limit as fbLimit, writeBatch, doc } from "firebase/firestore";
+import { adminGetActivityLogRows, adminTrimActivityLogs } from "@/lib/db";
 import { useCollapsible } from "@/hooks/useCollapsible";
 import CollapsibleSection from "@/components/CollapsibleSection";
 import { lookupIpGeo, getCachedIpGeo, formatGeoLabel, type IpGeo } from "@/lib/ipGeo";
@@ -110,9 +109,7 @@ const ActivityLogPage = () => {
   const loadLogs = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "activityLogs"), orderBy("timestamp", "desc"), fbLimit(500));
-      const snapshot = await getDocs(q);
-      setLogs(snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as ActivityLog)));
+      setLogs((await adminGetActivityLogRows(500)) as ActivityLog[]);
     } catch (err) {
       console.error("Failed to load activity logs:", err);
     }
@@ -122,13 +119,8 @@ const ActivityLogPage = () => {
   const trimLogs = async () => {
     if (!confirm("ลบบันทึกเก่า เหลือแค่ 10 รายการล่าสุด?")) return;
     try {
-      const q = query(collection(db, "activityLogs"), orderBy("timestamp", "desc"));
-      const snapshot = await getDocs(q);
-      const docsToDelete = snapshot.docs.slice(10);
-      if (docsToDelete.length === 0) { return; }
-      const batch = writeBatch(db);
-      docsToDelete.forEach((d) => batch.delete(doc(db, "activityLogs", d.id)));
-      await batch.commit();
+      const deleted = await adminTrimActivityLogs(10);
+      if (deleted === 0) { return; }
       await loadLogs();
     } catch (err) { console.error("Failed to trim logs:", err); }
   };
@@ -136,11 +128,7 @@ const ActivityLogPage = () => {
   const deleteAllLogs = async () => {
     if (!confirm("ลบบันทึกกิจกรรมทั้งหมด?")) return;
     try {
-      const snapshot = await getDocs(collection(db, "activityLogs"));
-      if (snapshot.empty) return;
-      const batch = writeBatch(db);
-      snapshot.docs.forEach((d) => batch.delete(doc(db, "activityLogs", d.id)));
-      await batch.commit();
+      await adminTrimActivityLogs(0);
       setLogs([]);
     } catch (err) { console.error("Failed to delete all logs:", err); }
   };

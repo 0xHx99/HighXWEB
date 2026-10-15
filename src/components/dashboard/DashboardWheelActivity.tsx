@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, limit as fLimit } from "firebase/firestore";
+import { adminGetWheelClaims } from "@/lib/db";
 import { Loader2, RefreshCw, Trophy, Coins, Users as UsersIcon, Download } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toThaiDateKey } from "@/lib/utils";
@@ -68,8 +67,7 @@ export default function DashboardWheelActivity() {
       // orderBy() would silently drop docs that lack the indexed field.
       let docs: WheelClaim[] = [];
       try {
-        const snap = await getDocs(query(collection(db, "wheelClaims"), fLimit(2000)));
-        docs = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
+        docs = (await adminGetWheelClaims(2000)) as WheelClaim[];
       } catch (e) {
         console.error("[DashboardWheelActivity] read failed", e);
         throw e;

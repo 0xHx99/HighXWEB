@@ -647,3 +647,55 @@ export async function logSlipVerificationApi(entry: Row): Promise<void> {
 export async function selfCheckAutoBan(): Promise<{ banned: boolean; reason?: string }> {
   return dbFetch("self-check-auto-ban");
 }
+
+// ── Wheel ─────────────────────────────────────────────────────────────────────
+
+/** wheel_claims / wheel_spins row → Firestore-era shape (key, claimedAt/at as timestamps). */
+export function toWheelDoc(r: Row): Row {
+  const row = camelRow<Row>(r);
+  return {
+    ...row,
+    key: row.keyValue ?? row.productKey ?? row.key,
+    claimedAt: toTimestamp(row.claimedAt || row.createdAt),
+    at: toTimestamp(row.at || row.createdAt),
+    createdAt: toTimestamp(row.createdAt),
+  };
+}
+
+export async function getWheelState(wheelId: string): Promise<{ prizeStocks: Record<string, number> | null; spinCount?: number; lastSpinAt?: string | null }> {
+  return dbFetch("wheel-state", { wheelId });
+}
+
+export async function getMyWheelSpins(limit = 200): Promise<Row[]> {
+  const res = await dbFetch<{ spins: Row[] }>("my-wheel-spins", { limit });
+  return (res.spins ?? []).map(toWheelDoc);
+}
+
+/** All wheel claims (staff), newest first. */
+export async function adminGetWheelClaims(limit = 2000): Promise<Row[]> {
+  const { claims } = await adminGetWheelHistory({ limit });
+  return claims.map(toWheelDoc);
+}
+
+// ── Attempts & activity ───────────────────────────────────────────────────────
+
+export async function lookupAttempt(id: string): Promise<{ topups: Row[]; ledger: Row[]; attempts: Row[] }> {
+  const res = await dbFetch<{ topups: Row[]; ledger: Row[]; attempts: Row[] }>("attempt-lookup", { id });
+  return {
+    topups: (res.topups ?? []).map(toTopUpDoc),
+    ledger: (res.ledger ?? []).map((r) => { const row = camelRow<Row>(r); return { ...row, meta: parseMeta(row.meta), createdAt: toTimestamp(row.createdAt) }; }),
+    attempts: (res.attempts ?? []).map((r) => { const row = camelRow<Row>(r); return { ...parseMeta(row.data), ...row, createdAt: toTimestamp(row.createdAt) }; }),
+  };
+}
+
+/** Activity log rows with a Firestore-style `timestamp`. */
+export async function adminGetActivityLogRows(limit = 500): Promise<Row[]> {
+  const { logs } = await adminGetActivityLogs({ limit });
+  return logs.map((l) => ({ ...l, timestamp: toTimestamp(l.createdAt) }));
+}
+
+/** keep = 0 deletes every activity log; otherwise keeps the newest `keep`. */
+export async function adminTrimActivityLogs(keep: number): Promise<number> {
+  const res = await dbFetch<{ deleted: number }>("admin-trim-activity-logs", { keep });
+  return Number(res.deleted || 0);
+}
