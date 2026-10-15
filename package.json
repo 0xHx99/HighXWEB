@@ -13,7 +13,6 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:rules": "vitest run --config vitest.rules.config.ts",
     "typecheck:server": "tsc -p tsconfig.server.json",
     "setup": "node scripts/setup.mjs",
     "deploy": "node scripts/setup.mjs --deploy-only",
@@ -78,7 +77,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
-    "@firebase/rules-unit-testing": "^5.0.1",
     "@tailwindcss/typography": "^0.5.16",
     "@testing-library/jest-dom": "^6.6.0",
     "@testing-library/react": "^16.0.0",

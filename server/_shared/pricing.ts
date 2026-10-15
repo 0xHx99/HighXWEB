@@ -1,6 +1,6 @@
 // Server-side cart pricing. Mirrors GlobalCartPanel's display math so the
 // price the customer sees is the price the server charges — but here the
-// inputs (settings, role, spend) come from Firestore, never from the browser.
+// inputs (settings, role, spend) come from D1, never from the browser.
 // Pure function: no I/O, runs on any runtime.
 
 export const FREE_CLAIM_ROLES = ["hightxcrew", "moderator", "admin", "owner"];

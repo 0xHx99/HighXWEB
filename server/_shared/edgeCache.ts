@@ -3,7 +3,7 @@
 // Layer 1: this isolate's memory. Layer 2: Cloudflare's Cache API, which is
 // shared by every isolate in the same data centre (where available; it is a
 // no-op on some hostnames, so layer 1 still helps there). Both are free and
-// keep repeated page views from turning into Firestore reads.
+// keep repeated page views from turning into D1 reads.
 
 const mem = new Map<string, { exp: number; body: string }>();
 const cacheKey = (key: string) => new Request(`https://edge-cache.internal/${encodeURIComponent(key)}`);

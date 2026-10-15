@@ -95,7 +95,7 @@ const CartCleaner = () => {
   return null;
 };
 
-/** Syncs Firebase auth user ID → NotificationContext */
+/** Syncs the signed-in user ID → NotificationContext */
 const NotificationAuthBridge = () => {
   const { user } = useAuth();
   const { setUserId } = useNotifications();

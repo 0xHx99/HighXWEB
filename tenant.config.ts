@@ -11,7 +11,7 @@
  *   2. URLS          — โดเมน/ลิงก์ทางการ
  *   3. IMAGES        — favicon / og
  *   4. THEME         — สีหลัก/รอง (HSL)
- *   5. FIREBASE      — Firebase Web SDK config (บังคับ)
+ *   5. (ว่าง — เดิมเป็น Firebase config, ย้ายไป Cloudflare D1 แล้ว)
  *   6. HERO          — Banner หน้าแรก
  *   7. CATEGORIES    — หมวดหมู่เริ่มต้น
  *   8. BANK          — ข้อมูลบัญชีรับเงิน (default)
@@ -19,9 +19,7 @@
  *  10. SOCIALS       — ลิงก์โซเชียล (default)
  *
  * หมายเหตุ: ค่าใน 8-10 เป็นค่าเริ่มต้น ปรับเปลี่ยนภายหลังได้จากหน้า Admin
- * ค่าใน 1-7 คือค่าที่ใช้ตอน bootstrap ก่อน Firestore settings/main โหลด
- *
- * Environment override: ถ้าตั้ง VITE_FIREBASE_* ใน .env จะทับค่าใน section 5
+ * ค่าใน 1-7 คือค่าที่ใช้ตอน bootstrap ก่อน site settings (D1) โหลด
  */
 
 // ========== 1. BRAND ==========
@@ -54,17 +52,6 @@ export const TENANT_THEME = {
   primaryHsl: "234 85% 65%",
   secondaryHsl: "270 60% 55%",
   accentHsl: "300 70% 70%",
-};
-
-// ========== 5. FIREBASE (บังคับ) ==========
-export const TENANT_FIREBASE = {
-  apiKey: "AIzaSyCmv1I1cstH04Aj-lLzR1NQzaKfMsKneV4",
-  authDomain: "dev-hightx.firebaseapp.com",
-  projectId: "dev-hightx",
-  storageBucket: "dev-hightx.firebasestorage.app",
-  messagingSenderId: "639566342180",
-  appId: "1:639566342180:web:c31c4a1b89aa21bc6050b1",
-  measurementId: "G-75FMW90FWZ",
 };
 
 // ========== 6. HERO ==========

@@ -124,7 +124,7 @@ const LinkClickAnalyticsPage = () => {
               ))}
             </select>
           </div>
-          <p className="text-[10px] text-muted-foreground/60 flex items-center gap-1"><BarChart3 size={10} /> ข้อมูลจาก counter (ประหยัด Firebase quota)</p>
+          <p className="text-[10px] text-muted-foreground/60 flex items-center gap-1"><BarChart3 size={10} /> ข้อมูลจาก counter (ประหยัดการอ่านฐานข้อมูล)</p>
         </div>
 
         {loading ? (
@@ -233,7 +233,7 @@ const LinkClickAnalyticsPage = () => {
 
             {/* Info */}
             <div className="glass-card !p-4 text-center">
-              <p className="text-xs text-muted-foreground">💡 ข้อมูลคลิกเก็บแบบ counter บน linkPages เพื่อประหยัด Firebase quota (ไม่เก็บรายละเอียดแต่ละคลิก)</p>
+              <p className="text-xs text-muted-foreground">💡 ข้อมูลคลิกเก็บแบบ counter บน linkPages เพื่อประหยัดการอ่านฐานข้อมูล (ไม่เก็บรายละเอียดแต่ละคลิก)</p>
             </div>
           </>
         )}

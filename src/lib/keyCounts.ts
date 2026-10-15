@@ -1,5 +1,5 @@
 // Fetch unclaimed-key counts (and sold counts per product) via edge function.
-// Uses service account because Firestore rules restrict /keys list-reads to staff only.
+// Customers can't list /keys, so counts come from the server.
 import { api } from "@/lib/api";
 
 export type SiteTotals = { users: number; stock: number; sales: number };

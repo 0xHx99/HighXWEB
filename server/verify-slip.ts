@@ -23,7 +23,7 @@ type Creds = {
 let cachedCreds: { value: Creds; exp: number } | null = null;
 async function getCreds(): Promise<Creds> {
   if (cachedCreds && Date.now() < cachedCreds.exp) return cachedCreds.value;
-  // Provider credentials: Firestore secureConfig/topupProviders, env as fallback.
+  // Provider credentials: D1 secure_config/topupProviders, env as fallback.
   const fromDb: Creds = await loadStoredProviderConfig();
   const merged: Creds = {
     thunder: { apiKey: fromDb.thunder?.apiKey || Deno.env.get('THUNDER_API_KEY') || '' },
@@ -207,7 +207,7 @@ export async function callPlernPay(_input: VerifyInput, _id: string, _secret: st
   return { success: false, error: { code: 'NOT_SUPPORTED', message: 'PlernPay เป็น Payment Gateway (PromptPay อัตโนมัติ) ไม่ใช่ระบบตรวจสลิป — ใช้ Thunder/Slip2Go/RDCW แทน' } };
 }
 
-// ── Test connection (ping) — uses Firestore creds ──
+// ── Test connection (ping) — uses stored provider creds ──
 export async function pingProvider(provider: string, fetcher: typeof fetch = fetch): Promise<{ ok: boolean; provider: string; message: string; details?: any }> {
   const p = provider.toLowerCase();
   const cfg = await getCreds();
@@ -370,7 +370,7 @@ export default async function handler(req: Request): Promise<Response> {
   try {
     const body = await req.json();
 
-    // Every call costs Thunder credits, so a valid Firebase login is required
+    // Every call costs Thunder credits, so a valid login is required
     // (previously best-effort, which let anyone burn the quota).
     // Accept the bearer header too; handleTopUp reads body.idToken.
     body.idToken = requestToken(req, body);

@@ -9,31 +9,13 @@ import { componentTagger } from "lovable-tagger";
 // Solves the Supabase edge-function content-type/CSP limitation that prevents
 // dynamic OG from working when product links are pasted into Facebook/Discord/LINE.
 //
-// For each product in Firestore (public `settings/site` doc), we emit
+// For each product in the public site settings (read from the deployed
+// `/api/db?action=get-settings`; set VITE_SETTINGS_API to override), we emit
 // `dist/product/<id>.html` and `dist/product/<id>/index.html` cloned from
 // `dist/index.html` with the OG/Twitter meta tags rewritten.
 // ----------------------------------------------------------------------------
 function prerenderProductOg(): Plugin {
-  const FIREBASE_PROJECT_ID = process.env.VITE_FIREBASE_PROJECT_ID || "hightxclient";
   const SITE_ORIGIN = (process.env.VITE_SITE_ORIGIN || "https://hightxclient.com").replace(/\/$/, "");
-
-  function fsValue(v: any): any {
-    if (v == null) return null;
-    if ("stringValue" in v) return v.stringValue;
-    if ("integerValue" in v) return Number(v.integerValue);
-    if ("doubleValue" in v) return Number(v.doubleValue);
-    if ("booleanValue" in v) return v.booleanValue;
-    if ("nullValue" in v) return null;
-    if ("arrayValue" in v) return (v.arrayValue.values || []).map(fsValue);
-    if ("mapValue" in v) {
-      const out: any = {};
-      const fields = v.mapValue.fields || {};
-      for (const k of Object.keys(fields)) out[k] = fsValue(fields[k]);
-      return out;
-    }
-    if ("timestampValue" in v) return v.timestampValue;
-    return null;
-  }
 
   function escapeHtml(s: string): string {
     return String(s)
@@ -89,18 +71,18 @@ function prerenderProductOg(): Plugin {
         }
         const template = fs.readFileSync(indexFile, "utf8");
 
-        const fsUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/site`;
-        const res = await fetch(fsUrl);
-        if (!res.ok) {
-          console.warn(`[prerender-product-og] firestore fetch failed: ${res.status}`);
+        const settingsUrl = process.env.VITE_SETTINGS_API || `${SITE_ORIGIN}/api/db?action=get-settings`;
+        const res = await fetch(settingsUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => null);
+        if (!res?.ok) {
+          console.warn(`[prerender-product-og] settings fetch failed: ${res?.status ?? "network error"}`);
           return;
         }
-        const doc = (await res.json()) as { fields?: Record<string, unknown> };
-        const data = fsValue({ mapValue: { fields: doc.fields || {} } }) || {};
+        const body = (await res.json().catch(() => ({}))) as { settings?: Record<string, any> };
+        const data: Record<string, any> = body.settings || {};
         const products: any[] = Array.isArray(data.products) ? data.products : [];
         const brand = data.brandName || "HightXClient";
         const fallbackImage = data.ogImage || "";
-        // ใช้ ogSiteUrl ที่แอดมินตั้งค่าไว้ใน Firestore เป็นอันดับแรก, ไม่งั้น fallback ไป env
+        // ใช้ ogSiteUrl ที่แอดมินตั้งค่าไว้ใน site settings เป็นอันดับแรก, ไม่งั้น fallback ไป env
         const siteOrigin = (typeof data.ogSiteUrl === "string" && data.ogSiteUrl.trim()
           ? data.ogSiteUrl.trim()
           : SITE_ORIGIN
@@ -175,7 +157,6 @@ export default defineConfig(({ mode }) => ({
         // and they stay cached across deploys of our own code.
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
-          if (id.includes("firebase") || id.includes("@firebase")) return "vendor-firebase";
           if (id.includes("xlsx")) return "vendor-xlsx";
           if (id.includes("recharts") || id.includes("d3-")) return "vendor-charts";
           if (id.includes("framer-motion")) return "vendor-motion";

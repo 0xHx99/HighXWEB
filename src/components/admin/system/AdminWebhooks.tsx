@@ -768,7 +768,7 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
           <label className="flex items-center justify-between gap-2 rounded-lg border border-border/30 bg-muted/10 px-3 py-2 cursor-pointer hover:bg-muted/20 transition-colors">
             <div>
               <div className="text-xs font-semibold text-foreground">Mask PII ใน Activity Logs</div>
-              <div className="text-[10px] text-muted-foreground">ซ่อน email + IP ใน Firestore <code>activityLogs</code></div>
+              <div className="text-[10px] text-muted-foreground">ซ่อน email + IP ใน <code>activity_logs</code></div>
             </div>
             <div
               className={`toggle-slider shrink-0 ${form.logMaskPii ? "toggle-active" : ""}`}

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Shield, Database, Zap, Wifi } from "lucide-react";
+import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Database, Zap, Wifi } from "lucide-react";
 import { api } from "@/lib/api";
 import { logError } from "@/lib/errorLogger";
 
@@ -35,10 +35,9 @@ const statusLabels = {
 };
 
 const serviceIcons: Record<string, typeof Activity> = {
-  "Firebase Auth": Shield,
-  "Firestore": Database,
+  "D1 Database": Database,
   "Thunder API": Zap,
-  "Edge Functions": Wifi,
+  "API (Cloudflare)": Wifi,
 };
 
 const AdminStatusWidget = () => {

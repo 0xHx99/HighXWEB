@@ -115,7 +115,7 @@ const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
           linkClicks collection: <span className="font-bold text-foreground">{linkClickCount !== null ? `${linkClickCount.toLocaleString()} รายการ` : "กำลังนับ..."}</span>
         </p>
         <p className="text-[10px] text-muted-foreground/60">
-          ระบบใช้ counter แทนแล้ว สามารถลบ linkClicks เก่าเพื่อเคลียร์พื้นที่ Firebase ได้อย่างปลอดภัย
+          ระบบใช้ counter แทนแล้ว สามารถลบ linkClicks เก่าเพื่อเคลียร์พื้นที่ฐานข้อมูลได้อย่างปลอดภัย
         </p>
         <button
           onClick={async () => {

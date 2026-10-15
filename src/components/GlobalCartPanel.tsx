@@ -306,7 +306,7 @@ const GlobalCartPanel = () => {
 
     try {
       // Checkout runs entirely on the server (claim-keys): it re-prices the
-      // cart from Firestore, debits the wallet, allocates keys and writes
+      // cart from D1, debits the wallet, allocates keys and writes
       // claim/ledger history in one transaction. We only send what we want.
       const { api } = await import("@/lib/api");
 

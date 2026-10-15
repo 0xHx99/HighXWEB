@@ -880,7 +880,7 @@ const loadGoogleFont = (fontName: string) => {
 };
 
 // SECURITY: never persist these to localStorage (webhooks, API keys, bank info, etc.)
-// Source of truth = Firestore; UI re-hydrates on load.
+// Source of truth = D1 site_settings; UI re-hydrates on load.
 const SENSITIVE_KEYS = new Set<string>([
   "discordWebhookUrl", "thunderApiKey",
   "bankAccountInfo", "bankAccounts",

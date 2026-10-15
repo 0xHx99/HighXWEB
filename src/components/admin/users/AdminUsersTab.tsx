@@ -9,7 +9,7 @@ import { adminSetRole, type AuthUser } from "@/lib/auth";
 import { useWalletBalance } from "@/hooks/useWalletBalance";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
-import type { AdminTabWithUsersProps, FirestoreUser } from "../shared/AdminTabProps";
+import type { AdminTabWithUsersProps, AdminUser } from "../shared/AdminTabProps";
 
 const ROLE_COLORS: Record<string, string> = {
   owner: "from-yellow-500 to-amber-400", admin: "from-red-500 to-rose-400",
@@ -24,7 +24,7 @@ const CreditDisplay = ({ userId }: { userId: string }) => {
   return <span className="font-bold text-foreground">฿{bal.toLocaleString()}</span>;
 };
 
-const ResetCooldownSection = ({ user, profile, users }: { user: AuthUser; profile: UserProfile; users: FirestoreUser[] }) => {
+const ResetCooldownSection = ({ user, profile, users }: { user: AuthUser; profile: UserProfile; users: AdminUser[] }) => {
   const { settings } = useSiteSettings();
   const [search, setSearch] = useState("");
   const [userId, setUserId] = useState("");
@@ -96,7 +96,7 @@ const ResetCooldownSection = ({ user, profile, users }: { user: AuthUser; profil
   );
 };
 
-const LegacySpendSection = ({ user, profile, users }: { user: AuthUser; profile: UserProfile; users: FirestoreUser[] }) => {
+const LegacySpendSection = ({ user, profile, users }: { user: AuthUser; profile: UserProfile; users: AdminUser[] }) => {
   const [search, setSearch] = useState("");
   const [userId, setUserId] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);

@@ -17,5 +17,6 @@ database_id = "placeholder-run-wrangler-d1-create-hightxclient-db"
 [vars]
 # Public base URL of the R2 bucket (r2.dev subdomain or a custom domain).
 MEDIA_PUBLIC_URL = "https://pub-db084d0d8c2b41feb028cf82bd2d4487.r2.dev"
-# Replace with: openssl rand -hex 32
-JWT_SECRET = "REPLACE_WITH_32_CHAR_RANDOM_SECRET"
+# JWT_SECRET is a secret, not a var: `npm run setup` sets it with
+# `wrangler pages secret put JWT_SECRET`. For `wrangler pages dev`, put
+# JWT_SECRET=<openssl rand -hex 32> in .dev.vars (git-ignored).

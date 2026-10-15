@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Wifi, Database, Shield, Zap } from "lucide-react";
+import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Wifi, Database, Zap } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { api } from "@/lib/api";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
@@ -27,10 +27,9 @@ const statusConfig = {
 };
 
 const serviceIcons: Record<string, typeof Activity> = {
-  "Firebase Auth": Shield,
-  "Firestore": Database,
+  "D1 Database": Database,
   "Thunder API": Zap,
-  "Edge Functions": Wifi,
+  "API (Cloudflare)": Wifi,
 };
 
 const StatusPage = () => {

@@ -20,6 +20,3 @@ export const appConfig = {
   isProd: env("VITE_APP_ENV", "development") === "production",
 };
 
-// Legacy stub — kept for any remaining import compatibility.
-// Firebase has been replaced by Cloudflare D1 + custom JWT auth.
-export const firebaseConfig = {};

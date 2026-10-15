@@ -30,13 +30,13 @@ export interface AdminTabWithAuthProps extends AdminTabProps {
  * Props for tabs that need user list
  */
 export interface AdminTabWithUsersProps extends AdminTabWithAuthProps {
-  users: FirestoreUser[];
+  users: AdminUser[];
   loadUsers: () => Promise<void>;
   isOwner: boolean;
   isAdmin: boolean;
 }
 
-export interface FirestoreUser {
+export interface AdminUser {
   uid: string;
   email: string;
   displayName?: string;

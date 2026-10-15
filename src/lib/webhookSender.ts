@@ -120,7 +120,7 @@ const ENDPOINT = apiUrl("send-webhook");
 
 /**
  * Send webhook via the `send-webhook` edge function.
- * URLs are stored privately in Firestore and resolved server-side.
+ * URLs are stored privately in D1 (site_settings_private) and resolved server-side.
  */
 export const sendWebhook = async (
   settings: any,

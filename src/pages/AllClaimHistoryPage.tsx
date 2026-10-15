@@ -72,7 +72,7 @@ const AllClaimHistoryPage = () => {
     return p?.durations.find((d) => d.id === did)?.label || did;
   };
 
-  // Robust converter that handles Firestore Timestamp / Date / ISO string / number / locale string
+  // Robust converter that handles Timestamp-like objects / Date / ISO string / number / locale string
   const toDateSafe = (v: any): Date | null => {
     if (!v) return null;
     try {

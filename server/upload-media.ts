@@ -3,7 +3,7 @@
 // POST multipart/form-data: file, bucket ("product-images" | "music" | "site"), name?
 //   → { success, url, key }
 // POST JSON { action: "delete", key } → { success }
-// Auth: Authorization: Bearer <Firebase ID token>. Staff roles only; files
+// Auth: Authorization: Bearer <JWT access token>. Staff roles only; files
 // are stored under <bucket>/<uid>/..., and only the uploader or an admin may
 // delete them. Public URL = MEDIA_PUBLIC_URL + "/" + key.
 

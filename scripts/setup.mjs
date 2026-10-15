@@ -5,12 +5,12 @@
 //   npm run deploy           just build + deploy the site/API
 //
 // What it does:
-//   Firebase  : deploy firestore.rules + indexes, read the web-app config
-//   Cloudflare: R2 bucket (+ public URL), Pages project, secrets,
+//   Cloudflare: D1 database + migrations, R2 bucket (+ public URL),
+//               Pages project, secrets (JWT_SECRET, CRON_SECRET),
 //               build + deploy site & API, deploy the cron Worker
 //
 // Answers are saved to setup.config.json (git-ignored) so re-runs don't ask
-// again. Secrets (service account, API keys) are never written to disk by
+// again. Secrets (JWT secret, API keys) are never written to disk by
 // this script — they go straight to Cloudflare.
 
 import { spawnSync } from "node:child_process";
@@ -71,7 +71,6 @@ function setTomlVar(file, key, value) {
   fs.writeFileSync(file, t);
 }
 
-const FIREBASE = "npx -y firebase-tools@latest";
 const WRANGLER = "npx wrangler";
 
 async function main() {
@@ -81,50 +80,38 @@ async function main() {
   console.log(c.b("\n🚀 HightXClient Auto Setup") + (DEPLOY_ONLY ? " (deploy only)" : ""));
 
   // ── 1. Logins ──
-  step(1, "ตรวจการล็อกอิน Cloudflare / Firebase");
+  step(1, "ตรวจการล็อกอิน Cloudflare");
   if (run(`${WRANGLER} whoami`, { quiet: true, allowFail: true }).out.includes("You are not authenticated")) {
     warn("ยังไม่ได้ล็อกอิน Cloudflare — จะเปิดเบราว์เซอร์ให้ล็อกอิน");
     runInteractive(`${WRANGLER} login`);
   }
   ok("Cloudflare พร้อม");
   if (!DEPLOY_ONLY) {
-    if (/No authorized accounts/i.test(run(`${FIREBASE} login:list`, { quiet: true, allowFail: true }).out)) {
-      warn("ยังไม่ได้ล็อกอิน Firebase — จะเปิดเบราว์เซอร์ให้ล็อกอิน");
-      runInteractive(`${FIREBASE} login`);
-    }
-    ok("Firebase พร้อม");
   }
 
   // ── 2. Answers ──
   step(2, "ข้อมูลโปรเจกต์ (ถามครั้งเดียว เก็บไว้ใน setup.config.json)");
-  const fbProject = await ask(cfg, "firebaseProjectId", "Firebase Project ID", { def: "hightxclient" });
   const pagesProject = await ask(cfg, "pagesProject", "ชื่อโปรเจกต์ Cloudflare Pages", { def: "hightxclient" });
   const bucket = await ask(cfg, "r2Bucket", "ชื่อ R2 bucket สำหรับรูป/เพลง", { def: `${pagesProject}-media` });
   const siteUrl = await ask(cfg, "siteUrl", "URL เว็บจริง (เช่น https://hightxclient.space หรือเว้นว่างใช้ pages.dev)", { def: `https://${pagesProject}.pages.dev` });
   save();
 
   if (!DEPLOY_ONLY) {
-    // ── 3. Firebase ──
-    step(3, `Firebase: deploy กฎความปลอดภัย + index ไปที่ ${fbProject}`);
-    run(`${FIREBASE} deploy --only firestore:rules,firestore:indexes --project ${fbProject} --non-interactive`);
-    ok("ขึ้นกฎ Firestore แล้ว");
-
-    const sdk = run(`${FIREBASE} apps:sdkconfig WEB --project ${fbProject} --json`, { quiet: true, allowFail: true });
-    let web = null;
-    try {
-      const s = sdk.stdout; // stderr carries spinner text, so parse stdout only
-      web = JSON.parse(s.slice(s.indexOf("{"), s.lastIndexOf("}") + 1)).result?.sdkConfig;
-    } catch { /* ignore */ }
-    if (web?.apiKey) {
-      upsertEnvFile(path.join(ROOT, ".env"), {
-        VITE_FIREBASE_API_KEY: web.apiKey, VITE_FIREBASE_AUTH_DOMAIN: web.authDomain, VITE_FIREBASE_PROJECT_ID: web.projectId,
-        VITE_FIREBASE_STORAGE_BUCKET: web.storageBucket || "", VITE_FIREBASE_MESSAGING_SENDER_ID: web.messagingSenderId || "",
-        VITE_FIREBASE_APP_ID: web.appId, VITE_FIREBASE_MEASUREMENT_ID: web.measurementId || "", VITE_SITE_URL: siteUrl,
-      });
-      ok("เขียน config Firebase ลง .env แล้ว");
-    } else {
-      warn("อ่าน Web App config ไม่ได้ (ยังไม่มี Web App?) — สร้างใน Firebase Console → Project settings → Your apps แล้วรันใหม่");
+    // ── 3. Cloudflare D1 ──
+    const dbName = "hightxclient-db";
+    step(3, `Cloudflare D1: ฐานข้อมูล ${dbName} + migrations`);
+    const tomlPath = path.join(ROOT, "wrangler.toml");
+    if (/database_id\s*=\s*"placeholder/.test(fs.readFileSync(tomlPath, "utf8"))) {
+      const created = run(`${WRANGLER} d1 create ${dbName}`, { quiet: true, allowFail: true });
+      const id = created.out.match(/database_id\s*=\s*"([0-9a-f-]{36})"/i)?.[1]
+        || run(`${WRANGLER} d1 info ${dbName} --json`, { quiet: true, allowFail: true }).out.match(/"uuid"\s*:\s*"([0-9a-f-]{36})"/i)?.[1];
+      if (!id) fail(`สร้าง/อ่าน D1 ${dbName} ไม่ได้ — ลอง npx wrangler d1 create ${dbName} เอง`);
+      setTomlVar(tomlPath, "database_id", id);
+      ok(`D1 database_id = ${id}`);
     }
+    run(`${WRANGLER} d1 migrations apply ${dbName} --remote`, { input: "y\n" });
+    ok("migrations ขึ้นครบแล้ว");
+    upsertEnvFile(path.join(ROOT, ".env"), { VITE_SITE_URL: siteUrl });
 
     // ── 4. Cloudflare R2 ──
     step(4, `Cloudflare R2: bucket ${bucket}`);
@@ -154,51 +141,12 @@ async function main() {
       cfg._cronSecretForWorker = cronSecret;
       cfg.cronSecretSet = true; save();
     }
-    run(`${WRANGLER} pages secret put VITE_FIREBASE_PROJECT_ID --project-name ${pagesProject}`, { input: fbProject, quiet: true });
 
-    if (!cfg.serviceAccountSet) {
-      console.log("\n  ต้องใช้ไฟล์ Service Account ของ Firebase (JSON)");
-      console.log("  Firebase Console → Project settings → Service accounts → Generate new private key");
-      let sa = null;
-      // Look for the key in Downloads / project folder so nobody has to type a path.
-      const home = process.env.USERPROFILE || process.env.HOME || "";
-      const found = [path.join(home, "Downloads"), ROOT, path.dirname(ROOT)]
-        .filter((d) => fs.existsSync(d))
-        .flatMap((d) => fs.readdirSync(d).filter((f) => /firebase-adminsdk.*\.json$/i.test(f) && f.startsWith(fbProject)).map((f) => path.join(d, f)))
-        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-      if (found.length) {
-        const use = (await rl.question(`  พบไฟล์ ${path.basename(found[0])} ใช้ไฟล์นี้ไหม? [Y/n]: `)).trim().toLowerCase();
-        if (use === "" || use === "y") {
-          try {
-            const parsed = JSON.parse(fs.readFileSync(found[0], "utf8"));
-            if (parsed.private_key && parsed.project_id === fbProject) sa = parsed;
-            else warn("ไฟล์นี้ใช้ไม่ได้ (ไม่ใช่ Service Account ของโปรเจกต์นี้)");
-          } catch (e) { warn(`อ่านไฟล์ไม่ได้: ${e.message}`); }
-        }
-      } else {
-        warn(`ไม่พบไฟล์ ${fbProject}-firebase-adminsdk-*.json ในโฟลเดอร์ Downloads`);
-      }
-      while (!sa) {
-        // Dragging a file into a terminal may add quotes or a leading "& " (PowerShell).
-        const raw = (await rl.question("  ลากไฟล์ .json มาวาง แล้วกด Enter (พิมพ์ skip เพื่อข้ามไปก่อน): ")).trim();
-        if (raw.toLowerCase() === "skip") break;
-        const saPath = raw.replace(/^&\s*/, "").replace(/^["']|["']$/g, "").trim();
-        if (!saPath) { warn("ยังไม่ได้ใส่ไฟล์"); continue; }
-        try {
-          const parsed = JSON.parse(fs.readFileSync(saPath, "utf8"));
-          if (!parsed.private_key || !parsed.client_email) { warn("ไฟล์นี้ไม่ใช่ Service Account (ไม่มี private_key)"); continue; }
-          if (parsed.project_id !== fbProject) { warn(`ไฟล์นี้เป็นของโปรเจกต์ ${parsed.project_id} ไม่ใช่ ${fbProject}`); continue; }
-          sa = parsed;
-        } catch (e) {
-          warn(`เปิดไฟล์ไม่ได้: ${saPath} (${e.code || e.message})`);
-        }
-      }
-      if (!sa) { warn("ข้าม Service Account ไว้ก่อน — API จะยังใช้งานไม่ได้จนกว่าจะรัน npm run setup อีกครั้ง"); }
-      else {
-      run(`${WRANGLER} pages secret put FIREBASE_SERVICE_ACCOUNT --project-name ${pagesProject}`, { input: JSON.stringify(sa), quiet: true });
-      cfg.serviceAccountSet = true; save();
-      ok("ตั้ง FIREBASE_SERVICE_ACCOUNT แล้ว (แนะนำให้ลบไฟล์ .json ออกจากเครื่องหลังจากนี้)");
-      }
+    if (!cfg.jwtSecretSet) {
+      // Signs every login token. Rotating it signs everyone out.
+      run(`${WRANGLER} pages secret put JWT_SECRET --project-name ${pagesProject}`, { input: crypto.randomBytes(32).toString("hex"), quiet: true });
+      cfg.jwtSecretSet = true; save();
+      ok("ตั้ง JWT_SECRET แล้ว");
     }
     for (const [key, label] of [["THUNDER_API_KEY", "Thunder API key"]]) {
       if (cfg[`${key}_asked`]) continue;
@@ -234,8 +182,6 @@ async function main() {
   if (!DEPLOY_ONLY) {
     console.log(`\nสิ่งที่ต้องทำเองใน Console (ครั้งเดียว):`);
     console.log(`  • Cloudflare Pages → ${pagesProject} → Custom domains → เพิ่มโดเมนของคุณ`);
-    console.log(`  • Firebase → Authentication → Settings → Authorized domains → เพิ่มโดเมนเว็บ`);
-    console.log(`  • Firebase → Authentication → Settings → เปิด Email enumeration protection`);
     console.log(`  • (แนะนำ) App Check: ใส่ VITE_RECAPTCHA_V3_SITE_KEY ใน .env แล้ว npm run deploy`);
   }
 }

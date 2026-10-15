@@ -48,7 +48,7 @@ import { toast } from "sonner";
 import { sendDailySummary, useDailySummaryScheduler } from "@/hooks/useDailySummaryScheduler";
 import { useSwipeNavigation } from "@/hooks/useSwipeNavigation";
 
-interface FirestoreUser {
+interface AdminUser {
   uid: string;
   email: string;
   displayName?: string;
@@ -98,7 +98,7 @@ const AdminPage = () => {
 
   const [activeTab, setActiveTab] = useState(getDefaultTab());
   const [form, setForm] = useState(settings);
-  const [users, setUsers] = useState<FirestoreUser[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
   const [saved, setSaved] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

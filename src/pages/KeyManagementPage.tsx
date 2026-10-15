@@ -128,7 +128,7 @@ const KeyManagementPage = () => {
     }
   }
 
-  const addKeysToFirestore = async (keysToAdd: string[], productId: string, durationId: string) => {
+  const addKeys = async (keysToAdd: string[], productId: string, durationId: string) => {
     const existingKeySet = new Set(keys.map((k) => k.key));
     const duplicates = keysToAdd.filter((k) => existingKeySet.has(k));
     const newKeys = keysToAdd.filter((k) => !existingKeySet.has(k));
@@ -175,7 +175,7 @@ const KeyManagementPage = () => {
     } catch (err: any) {
       console.error("Failed to add keys:", err);
       if (err?.code === "permission-denied") {
-        toast.error("ไม่มีสิทธิ์เพิ่มคีย์ใน Firestore Rules");
+        toast.error("ไม่มีสิทธิ์เพิ่มคีย์");
       } else {
         toast.error("เกิดข้อผิดพลาดในการเพิ่มคีย์: " + (err?.message || "Unknown error"));
       }
@@ -235,7 +235,7 @@ const KeyManagementPage = () => {
       description: `เพิ่ม ${keysToAdd.length} คีย์ ไปยัง "${productName} - ${durationLabel}"?`,
       onConfirm: async () => {
         setImportSource(addMode === "single" ? "manual" : "bulk");
-        await addKeysToFirestore(keysToAdd, addProduct, addDuration);
+        await addKeys(keysToAdd, addProduct, addDuration);
       },
     });
   };
@@ -350,11 +350,11 @@ const KeyManagementPage = () => {
           setAdding(true);
           for (const [gk, gKeys] of Object.entries(groups)) {
             const [pid, did] = gk.split("__");
-            await addKeysToFirestore(gKeys, pid, did);
+            await addKeys(gKeys, pid, did);
           }
           if (noGroup.length > 0) {
             if (addProduct && addDuration) {
-              await addKeysToFirestore(noGroup, addProduct, addDuration);
+              await addKeys(noGroup, addProduct, addDuration);
             } else {
               toast.warning(`${noGroup.length} คีย์ไม่พบสินค้าที่ตรงกัน กรุณาเลือกสินค้าแล้ว Import ใหม่`);
             }
@@ -368,7 +368,7 @@ const KeyManagementPage = () => {
           return;
         }
         const keyStrings = parsedKeys.map((k) => k.key);
-        addKeysToFirestore(keyStrings, addProduct, addDuration);
+        addKeys(keyStrings, addProduct, addDuration);
       }
     };
     reader.readAsText(file);
@@ -570,11 +570,11 @@ const KeyManagementPage = () => {
           setAdding(true);
           for (const [gk, gKeys] of Object.entries(groups)) {
             const [pid, did] = gk.split("__");
-            await addKeysToFirestore(gKeys, pid, did);
+            await addKeys(gKeys, pid, did);
           }
           if (noGroup.length > 0) {
             if (addProduct && addDuration) {
-              await addKeysToFirestore(noGroup, addProduct, addDuration);
+              await addKeys(noGroup, addProduct, addDuration);
             } else {
               toast.warning(`${noGroup.length} คีย์ไม่พบสินค้าที่ตรงกัน กรุณาเลือกสินค้าแล้ว Import ใหม่`);
             }
@@ -585,7 +585,7 @@ const KeyManagementPage = () => {
             toast.error("Excel ไม่มีข้อมูลสินค้า กรุณาเลือกสินค้าและระยะเวลาก่อน Import");
             return;
           }
-          await addKeysToFirestore(parsedKeys.map(k => k.key), addProduct, addDuration);
+          await addKeys(parsedKeys.map(k => k.key), addProduct, addDuration);
         }
       } catch (err) {
         console.error("Excel import error:", err);

@@ -52,7 +52,7 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
   const [nextAutoBackup, setNextAutoBackup] = useState<string | null>(null);
   const [autoBackupRunning, setAutoBackupRunning] = useState(false);
 
-  // Load auto backup settings from Firestore
+  // Load auto backup settings (site_settings_private/autoBackup)
   useEffect(() => {
     const loadSettings = async () => {
       try {

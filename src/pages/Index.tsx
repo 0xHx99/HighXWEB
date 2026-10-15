@@ -46,7 +46,7 @@ const Index = () => {
       }
 
       // Use edge function (service account) so numbers are identical for every role.
-      // Firestore rules block /keys and /users list-reads for non-staff, which is why
+      // Customers cannot list /keys or /users, which is why
       // members previously saw zeros.
       const totals = await cachedQuery("index-stats-totals", async () => {
         const { fetchSiteTotals } = await import("@/lib/keyCounts");

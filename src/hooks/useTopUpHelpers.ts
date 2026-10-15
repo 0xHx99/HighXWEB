@@ -44,7 +44,7 @@ export const useTopUpHelpers = (
       });
 
       // NOTE: Webhook แจ้งเตือนถูกส่งจาก call site (topUp channel) เพียงครั้งเดียว
-      // เพื่อไม่ให้ Discord ได้รับ 2 ข้อความต่อ 1 event. ที่นี่บันทึกเฉพาะ Firestore log.
+      // เพื่อไม่ให้ Discord ได้รับ 2 ข้อความต่อ 1 event. ที่นี่บันทึกเฉพาะ log ในฐานข้อมูล.
     } catch (err) {
       logError("logSlipVerification", err);
     }

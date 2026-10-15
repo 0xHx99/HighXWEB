@@ -1,5 +1,5 @@
 // Unit tests for the money/stock logic that runs on the server.
-/* eslint-disable @typescript-eslint/no-explicit-any -- inspecting raw Firestore REST payloads */
+/* eslint-disable @typescript-eslint/no-explicit-any -- loosely typed fixtures */
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- server code expects the Deno global type
 /// <reference path="../../server/deno-env.d.ts" />
 import { describe, it, expect, beforeAll } from "vitest";

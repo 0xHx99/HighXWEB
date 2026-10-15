@@ -69,7 +69,7 @@ const StorePage = () => {
 
   const loadAvailableCounts = useCallback(async () => {
     try {
-      // Use edge function (service account) — Firestore rules block /keys list-reads for non-staff.
+      // Counts come from the get-key-counts endpoint (customers can't list keys).
       const { fetchKeyCounts, fetchSoldCounts } = await import("@/lib/keyCounts");
       const [counts, sold] = await Promise.all([fetchKeyCounts(), fetchSoldCounts()]);
       setAvailableCounts(counts);

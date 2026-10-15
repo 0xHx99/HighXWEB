@@ -1,10 +1,14 @@
 // Custom JWT auth — replaces firebaseAuth.ts
 // Verifies HMAC-SHA256 JWTs signed with JWT_SECRET env var.
-// Exported names match firebaseAuth.ts so handlers need minimal changes.
 
 import { getDoc } from "./d1.ts";
 
-const JWT_SECRET = () => Deno.env.get("JWT_SECRET") || "";
+// Treat the committed placeholder / short values as unset so a misconfigured
+// deploy fails closed instead of signing tokens with a public secret.
+const JWT_SECRET = () => {
+  const s = Deno.env.get("JWT_SECRET") || "";
+  return s.length >= 32 && !s.startsWith("REPLACE_WITH") ? s : "";
+};
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -106,8 +110,6 @@ export function requestToken(req: Request, body?: { idToken?: unknown } | null):
   return auth.replace(/^Bearer\s+/i, "").trim();
 }
 
-/** Backward-compat alias — existing handlers import this name. */
-export const verifyFirebaseRequest = verifyJwtRequest;
 
 // ─── Role helpers ─────────────────────────────────────────────────────────────
 
