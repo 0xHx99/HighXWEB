@@ -7,10 +7,7 @@ import {
   BarChart3, MousePointerClick, Globe, Filter
 } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import {
-  collection, query, where, getDocs
-} from "firebase/firestore";
+import { getLinkPages } from "@/lib/db";
 import {
   ResponsiveContainer, PieChart, Pie, Cell
 } from "recharts";
@@ -45,18 +42,8 @@ const LinkClickAnalyticsPage = () => {
     const loadData = async () => {
       setLoading(true);
       try {
-        // Load pages (avoid composite index by sorting client-side)
-        let pagesQuery;
-        if (isOwner) {
-          pagesQuery = query(collection(db, "linkPages"));
-        } else {
-          pagesQuery = query(collection(db, "linkPages"), where("ownerId", "==", user.uid));
-        }
-        const pagesSnap = await getDocs(pagesQuery);
-        const pagesData: LinkPage[] = pagesSnap.docs.map(d => {
-          const data = d.data() as Omit<LinkPage, "id">;
-          return { ...data, id: d.id };
-        });
+        // Owners see every page; others only their own
+        const pagesData = (await getLinkPages(isOwner)) as LinkPage[];
         // Sort client-side
         pagesData.sort((a, b) => {
           const ta = (a as any).createdAt?.toMillis?.() || (a as any).createdAt?.seconds * 1000 || 0;

@@ -1101,6 +1101,147 @@ export default async function handler(req: Request): Promise<Response> {
         return json({ success: true, topups: topups.results ?? [], ledger: ledger.results ?? [], attempts: attempts.results ?? [] });
       }
 
+      // ── Link pages ───────────────────────────────────────────────────────────
+      case "link-pages-list": {
+        // Own pages; owners may pass all=true to list everyone's.
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const all = body.all && caller.role === "owner";
+        const rows = all
+          ? await rawDb().prepare("SELECT * FROM link_pages ORDER BY created_at DESC LIMIT 1000").bind().all<Record<string, unknown>>()
+          : await rawDb().prepare("SELECT * FROM link_pages WHERE owner_id = ? ORDER BY created_at DESC LIMIT 200").bind(caller.uid).all<Record<string, unknown>>();
+        return json({ success: true, pages: rows.results ?? [] });
+      }
+
+      case "link-page-by-slug": {
+        const slug = String(body.slug || "");
+        if (!slug) return json({ success: true, page: null });
+        const row = await rawDb().prepare("SELECT * FROM link_pages WHERE slug = ? AND published = 1").bind(slug).first<Record<string, unknown>>();
+        return json({ success: true, page: row ?? null });
+      }
+
+      case "link-page-save": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const page = (body.page && typeof body.page === "object") ? body.page : {};
+        const slug = String(body.slug || page.slug || "").trim();
+        if (!/^[^\s/?#%]{1,80}$/u.test(slug)) return json({ success: false, error: "invalid slug" });
+        const id = body.id ? String(body.id) : null;
+        const existing = id ? await getDoc("link_pages", id) : null;
+        if (id && !existing) return json({ success: false, error: "not found" });
+        if (existing && existing.owner_id !== caller.uid && !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const clash = await rawDb().prepare("SELECT id FROM link_pages WHERE slug = ?").bind(slug).first<{ id: string }>();
+        if (clash && clash.id !== id) return json({ success: false, error: "slug taken" });
+        const { id: _i, slug: _s, published, ownerId: _o, createdAt: _c, updatedAt: _u, clickCounts: _cc, totalClicks: _tc, ...data } = page;
+        const now = NOW();
+        if (existing) {
+          await patchDoc("link_pages", id!, { slug, data: JSON.stringify(data), published: published ? 1 : 0, updated_at: now });
+          return json({ success: true, id });
+        }
+        const newPageId = newId();
+        await insertDoc("link_pages", {
+          id: newPageId, slug, owner_id: caller.uid,
+          data: JSON.stringify({ ...data, ownerName: String(body.ownerName || data.ownerName || "") }),
+          published: published ? 1 : 0, total_clicks: 0, click_counts: "{}", created_at: now, updated_at: now,
+        });
+        return json({ success: true, id: newPageId });
+      }
+
+      case "link-page-delete":
+      case "link-page-set-published": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const id = String(body.id || "");
+        const existing = id ? await getDoc("link_pages", id) : null;
+        if (!existing) return json({ success: false, error: "not found" });
+        if (existing.owner_id !== caller.uid && !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (action === "link-page-delete") await deleteDoc("link_pages", id);
+        else await patchDoc("link_pages", id, { published: body.published ? 1 : 0, updated_at: NOW() });
+        return json({ success: true });
+      }
+
+      case "link-page-click": {
+        // Public counter bump for one link on a published page.
+        const id = String(body.pageId || "");
+        const idx = Number(body.linkIndex);
+        if (!id || !Number.isInteger(idx) || idx < 0 || idx > 500) return json({ success: true });
+        const path = `$."${idx}"`;
+        await rawDb().prepare(
+          `UPDATE link_pages SET
+             click_counts = json_set(COALESCE(click_counts, '{}'), ?, COALESCE(json_extract(click_counts, ?), 0) + 1),
+             total_clicks = total_clicks + 1
+           WHERE id = ? AND published = 1`,
+        ).bind(path, path, id).run();
+        return json({ success: true });
+      }
+
+      case "admin-link-clicks-count":
+      case "admin-link-clicks-clear": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (action === "admin-link-clicks-clear") {
+          const res = await rawDb().prepare("DELETE FROM link_clicks").bind().run() as { meta?: { changes?: number } };
+          return json({ success: true, deleted: Number(res?.meta?.changes ?? 0) });
+        }
+        const row = await rawDb().prepare("SELECT COUNT(*) AS n FROM link_clicks").bind().first<{ n: number }>();
+        return json({ success: true, count: Number(row?.n ?? 0) });
+      }
+
+      // ── Product reviews ──────────────────────────────────────────────────────
+      case "product-reviews": {
+        const productId = String(body.productId || "");
+        if (!productId) return json({ success: true, reviews: [] });
+        const d = rawDb();
+        const rows = await d.prepare("SELECT id, product_id, user_id, user_name, rating, comment, created_at FROM reviews WHERE product_id = ? ORDER BY created_at DESC LIMIT 50").bind(productId).all<Record<string, unknown>>();
+        let hasReviewed = false, hasPurchased = false;
+        if (caller) {
+          const [mine, bought] = await Promise.all([
+            d.prepare("SELECT 1 AS x FROM reviews WHERE product_id = ? AND user_id = ? LIMIT 1").bind(productId, caller.uid).first(),
+            d.prepare("SELECT 1 AS x FROM claim_history WHERE product_id = ? AND user_id = ? LIMIT 1").bind(productId, caller.uid).first(),
+          ]);
+          hasReviewed = !!mine;
+          hasPurchased = !!bought;
+        }
+        return json({ success: true, reviews: rows.results ?? [], hasReviewed, hasPurchased });
+      }
+
+      case "add-review": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const productId = String(body.productId || "");
+        const rating = Math.round(Number(body.rating));
+        if (!productId || !(rating >= 1 && rating <= 5)) return json({ success: false, error: "invalid review" });
+        const d = rawDb();
+        const bought = await d.prepare("SELECT 1 AS x FROM claim_history WHERE product_id = ? AND user_id = ? LIMIT 1").bind(productId, caller.uid).first();
+        if (!bought) return json({ success: false, error: "purchase required" });
+        const mine = await d.prepare("SELECT 1 AS x FROM reviews WHERE product_id = ? AND user_id = ? LIMIT 1").bind(productId, caller.uid).first();
+        if (mine) return json({ success: false, error: "already reviewed" });
+        const me = await publicUser(caller.uid);
+        const id = newId();
+        await insertDoc("reviews", {
+          id, product_id: productId, user_id: caller.uid,
+          user_name: String(me?.display_name || me?.email || "ผู้ใช้").slice(0, 100),
+          rating, comment: String(body.comment || "").slice(0, 2000), created_at: NOW(),
+        });
+        return json({ success: true, id });
+      }
+
+      case "delete-review": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        const id = String(body.id || "");
+        const row = id ? await getDoc("reviews", id) : null;
+        if (!row) return json({ success: false, error: "not found" });
+        if (row.user_id !== caller.uid && !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        await deleteDoc("reviews", id);
+        return json({ success: true });
+      }
+
+      case "product-ratings": {
+        const ids: string[] = Array.isArray(body.productIds) ? body.productIds.map(String).slice(0, 90) : [];
+        if (!ids.length) return json({ success: true, ratings: {} });
+        const rows = await rawDb().prepare(
+          `SELECT product_id, COUNT(*) AS n, AVG(rating) AS avg FROM reviews WHERE product_id IN (${ids.map(() => "?").join(",")}) GROUP BY product_id`,
+        ).bind(...ids).all<{ product_id: string; n: number; avg: number }>();
+        const ratings: Record<string, { avg: number; count: number }> = {};
+        for (const r of rows.results ?? []) ratings[r.product_id] = { avg: Number(r.avg) || 0, count: Number(r.n) || 0 };
+        return json({ success: true, ratings });
+      }
+
       default:
         return json({ success: false, error: `unknown action: ${action}` });
     }

@@ -124,3 +124,7 @@ ALTER TABLE activity_logs ADD COLUMN user_email TEXT;
 ALTER TABLE activity_logs ADD COLUMN user_name TEXT;
 ALTER TABLE activity_logs ADD COLUMN user_agent TEXT;
 CREATE INDEX IF NOT EXISTS idx_activity_logs_created ON activity_logs (created_at);
+
+-- Reviews: reviewer display name snapshot
+ALTER TABLE reviews ADD COLUMN user_name TEXT;
+CREATE INDEX IF NOT EXISTS idx_reviews_product ON reviews (product_id, created_at);

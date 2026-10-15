@@ -3,8 +3,7 @@ import { createPortal } from "react-dom";
 import { useParams, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ExternalLink, ArrowLeft, Play, Pause, Volume2, VolumeX, ChevronDown, Music } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, doc, updateDoc, increment } from "firebase/firestore";
+import { getLinkPageBySlug, trackLinkClick } from "@/lib/db";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 
 interface LinkItem {
@@ -476,10 +475,7 @@ const LinkViewPage = () => {
     if (!pageDocId) return;
 
     try {
-      await updateDoc(doc(db, "linkPages", pageDocId), {
-        [`clickCounts.${linkIndex}`]: increment(1),
-        totalClicks: increment(1),
-      });
+      await trackLinkClick(pageDocId, linkIndex);
     } catch (err) {
       console.error("Failed to track click:", err);
     }
@@ -489,13 +485,10 @@ const LinkViewPage = () => {
     const load = async () => {
       if (!slug) { setNotFound(true); setLoading(false); return; }
       try {
-        const q = query(collection(db, "linkPages"), where("slug", "==", slug), where("published", "==", true));
-        const snap = await getDocs(q);
-        if (snap.empty) { setNotFound(true); }
+        const found = await getLinkPageBySlug(slug);
+        if (!found) { setNotFound(true); }
         else {
-          const docSnap = snap.docs[0];
-          const data = docSnap.data() as LinkPageData;
-          setPage(data); setPageDocId(docSnap.id);
+          setPage(found as LinkPageData); setPageDocId(found.id);
         }
       } catch (err) {
         console.error("Failed to load link page:", err);

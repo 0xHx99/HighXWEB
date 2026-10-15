@@ -2,8 +2,7 @@ import { useState, useEffect } from "react";
 import { ExternalLink, RotateCcw, Trash2, Eye, EyeOff, Globe, MousePointerClick } from "lucide-react";
 import { Link } from "react-router-dom";
 import { AdminTabProps } from "../shared/AdminTabProps";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, doc, updateDoc, deleteDoc, query, orderBy } from "firebase/firestore";
+import { getLinkPages, deleteLinkPage as deleteLinkPageApi, setLinkPagePublished, adminCountLinkClicks, adminClearLinkClicks } from "@/lib/db";
 import { toast } from "sonner";
 
 const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
@@ -15,10 +14,8 @@ const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
   const loadLinkPages = async () => {
     setLinkPagesLoading(true);
     try {
-      const snap = await getDocs(query(collection(db, "linkPages"), orderBy("createdAt", "desc")));
-      setAllLinkPages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      const clickSnap = await getDocs(collection(db, "linkClicks"));
-      setLinkClickCount(clickSnap.size);
+      setAllLinkPages(await getLinkPages(true));
+      setLinkClickCount(await adminCountLinkClicks());
     } catch (err) { console.error(err); }
     setLinkPagesLoading(false);
   };
@@ -28,7 +25,7 @@ const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
   const deleteLinkPage = async (pageId: string) => {
     if (!confirm("ลบลิ้งค์รวมนี้?")) return;
     try {
-      await deleteDoc(doc(db, "linkPages", pageId));
+      await deleteLinkPageApi(pageId);
       setAllLinkPages(prev => prev.filter(p => p.id !== pageId));
       toast.success("ลบลิ้งค์รวมแล้ว");
     } catch { toast.error("ลบไม่สำเร็จ"); }
@@ -36,7 +33,7 @@ const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
 
   const togglePublish = async (page: any) => {
     try {
-      await updateDoc(doc(db, "linkPages", page.id), { published: !page.published });
+      await setLinkPagePublished(page.id, !page.published);
       setAllLinkPages(prev => prev.map(p => p.id === page.id ? { ...p, published: !p.published } : p));
       toast.success(page.published ? "ซ่อนลิ้งค์แล้ว" : "เผยแพร่ลิ้งค์แล้ว");
     } catch { toast.error("อัพเดทไม่สำเร็จ"); }
@@ -125,16 +122,7 @@ const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
             if (!confirm("ลบประวัติคลิกลิงก์ (linkClicks) ทั้งหมดเพื่อเคลียร์พื้นที่?")) return;
             setCleaningLinks(true);
             try {
-              const snap = await getDocs(collection(db, "linkClicks"));
-              let count = 0;
-              const chunks = [];
-              for (let i = 0; i < snap.docs.length; i += 50) {
-                chunks.push(snap.docs.slice(i, i + 50));
-              }
-              for (const chunk of chunks) {
-                await Promise.all(chunk.map(d => deleteDoc(doc(db, "linkClicks", d.id))));
-                count += chunk.length;
-              }
+              const count = await adminClearLinkClicks();
               setLinkClickCount(0);
               toast.success(`ลบ linkClicks ${count} รายการเรียบร้อย`);
             } catch { toast.error("ลบ linkClicks ไม่สำเร็จ"); }

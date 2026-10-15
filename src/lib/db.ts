@@ -699,3 +699,84 @@ export async function adminTrimActivityLogs(keep: number): Promise<number> {
   const res = await dbFetch<{ deleted: number }>("admin-trim-activity-logs", { keep });
   return Number(res.deleted || 0);
 }
+
+// ── Link pages ────────────────────────────────────────────────────────────────
+
+/** link_pages row → the page document shape (JSON `data` flattened). */
+export function toLinkPageDoc(r: Row): Row {
+  const row = camelRow<Row>(r);
+  const data = parseMeta(row.data);
+  return {
+    ...data,
+    id: row.id,
+    slug: row.slug,
+    ownerId: row.ownerId,
+    published: !!row.published,
+    totalClicks: Number(row.totalClicks || 0),
+    clickCounts: parseMeta(row.clickCounts),
+    createdAt: toTimestamp(row.createdAt),
+    updatedAt: toTimestamp(row.updatedAt),
+  };
+}
+
+export async function getLinkPages(all = false): Promise<Row[]> {
+  const res = await dbFetch<{ pages: Row[] }>("link-pages-list", { all });
+  return (res.pages ?? []).map(toLinkPageDoc);
+}
+
+export async function getLinkPageBySlug(slug: string): Promise<Row | null> {
+  const res = await dbFetch<{ page: Row | null }>("link-page-by-slug", { slug });
+  return res.page ? toLinkPageDoc(res.page) : null;
+}
+
+/** Create (no id) or update a link page. Throws "slug taken" on a clash. */
+export async function saveLinkPage(page: Row, opts: { id?: string; ownerName?: string } = {}): Promise<string> {
+  const res = await dbFetch<{ id: string }>("link-page-save", { page, slug: page.slug, id: opts.id, ownerName: opts.ownerName });
+  return res.id;
+}
+
+export async function deleteLinkPage(id: string): Promise<void> {
+  await dbFetch("link-page-delete", { id });
+}
+
+export async function setLinkPagePublished(id: string, published: boolean): Promise<void> {
+  await dbFetch("link-page-set-published", { id, published });
+}
+
+export async function trackLinkClick(pageId: string, linkIndex: number): Promise<void> {
+  await dbFetch("link-page-click", { pageId, linkIndex });
+}
+
+export async function adminCountLinkClicks(): Promise<number> {
+  const res = await dbFetch<{ count: number }>("admin-link-clicks-count");
+  return Number(res.count || 0);
+}
+
+export async function adminClearLinkClicks(): Promise<number> {
+  const res = await dbFetch<{ deleted: number }>("admin-link-clicks-clear");
+  return Number(res.deleted || 0);
+}
+
+// ── Product reviews ───────────────────────────────────────────────────────────
+
+export async function getProductReviews(productId: string): Promise<{ reviews: Row[]; hasReviewed: boolean; hasPurchased: boolean }> {
+  const res = await dbFetch<{ reviews: Row[]; hasReviewed: boolean; hasPurchased: boolean }>("product-reviews", { productId });
+  return {
+    reviews: camelRows(res.reviews).map((r) => ({ ...r, createdAt: toTimestamp(r.createdAt) })),
+    hasReviewed: !!res.hasReviewed,
+    hasPurchased: !!res.hasPurchased,
+  };
+}
+
+export async function addReview(productId: string, rating: number, comment: string): Promise<void> {
+  await dbFetch("add-review", { productId, rating, comment });
+}
+
+export async function deleteReview(id: string): Promise<void> {
+  await dbFetch("delete-review", { id });
+}
+
+export async function getProductRatings(productIds: string[]): Promise<Record<string, { avg: number; count: number }>> {
+  const res = await dbFetch<{ ratings: Record<string, { avg: number; count: number }> }>("product-ratings", { productIds });
+  return res.ratings ?? {};
+}

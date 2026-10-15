@@ -1,8 +1,17 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Star, Send, User, ThumbsUp, MoreVertical, Trash2 } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, addDoc, query, where, orderBy, onSnapshot, Timestamp, doc, deleteDoc, getDocs, limit as fbLimit, getAggregateFromServer, count, average } from "firebase/firestore";
+import { getProductReviews, addReview, deleteReview, getProductRatings } from "@/lib/db";
+
+// Reviews have no live listener on D1; components refresh on this event.
+const REVIEWS_CHANGED = "reviews-changed";
+const notifyReviewsChanged = (productId: string) =>
+  window.dispatchEvent(new CustomEvent(REVIEWS_CHANGED, { detail: productId }));
+const onReviewsChanged = (productId: string, fn: () => void) => {
+  const handler = (e: Event) => { if ((e as CustomEvent).detail === productId) fn(); };
+  window.addEventListener(REVIEWS_CHANGED, handler);
+  return () => window.removeEventListener(REVIEWS_CHANGED, handler);
+};
 import { useAuth } from "@/contexts/AuthContext";
 import { logError } from "@/lib/errorLogger";
 import { toast } from "sonner";
@@ -76,54 +85,29 @@ export const ReviewForm = ({ productId }: { productId: string }) => {
   const [submitting, setSubmitting] = useState(false);
   const [hasReviewed, setHasReviewed] = useState(false);
 
-  // Check if user already reviewed this product
-  useEffect(() => {
-    if (!user) return;
-    const q = query(
-      collection(db, "reviews"),
-      where("productId", "==", productId),
-      where("userId", "==", user.uid),
-      fbLimit(1)
-    );
-    const unsub = onSnapshot(q, (snap) => {
-      setHasReviewed(!snap.empty);
-    });
-    return () => unsub();
-  }, [user, productId]);
-
-  // Check if user has purchased this product
+  // Whether the user already reviewed / has purchased this product
   const [hasPurchased, setHasPurchased] = useState(false);
   useEffect(() => {
     if (!user) return;
-    const checkPurchase = async () => {
+    const check = async () => {
       try {
-        const q = query(
-          collection(db, "claimHistory"),
-          where("userId", "==", user.uid),
-          where("productId", "==", productId),
-          fbLimit(1)
-        );
-        const snap = await getDocs(q);
-        setHasPurchased(!snap.empty);
+        const res = await getProductReviews(productId);
+        setHasReviewed(res.hasReviewed);
+        setHasPurchased(res.hasPurchased);
       } catch (err) {
         logError("ReviewForm.checkPurchase", err, "warn");
       }
     };
-    checkPurchase();
+    check();
+    return onReviewsChanged(productId, check);
   }, [user, productId]);
 
   const handleSubmit = async () => {
     if (!user || !profile || rating === 0) return;
     setSubmitting(true);
     try {
-      await addDoc(collection(db, "reviews"), {
-        productId,
-        userId: user.uid,
-        userName: profile.displayName || profile.email || "ผู้ใช้",
-        rating,
-        comment: comment.trim(),
-        createdAt: Timestamp.now(),
-      });
+      await addReview(productId, rating, comment.trim());
+      notifyReviewsChanged(productId);
       toast.success("ส่งรีวิวสำเร็จ!");
       setRating(0);
       setComment("");
@@ -185,22 +169,20 @@ export const ReviewList = ({ productId }: { productId: string }) => {
   const isAdmin = profile ? ["admin", "owner"].includes(profile.role) : false;
 
   useEffect(() => {
-    const q = query(
-      collection(db, "reviews"),
-      where("productId", "==", productId),
-      orderBy("createdAt", "desc"),
-      fbLimit(50)
-    );
-    const unsub = onSnapshot(q, (snap) => {
-      setReviews(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsub();
+    const load = () => {
+      getProductReviews(productId)
+        .then((res) => setReviews(res.reviews))
+        .catch((err) => logError("ReviewList.load", err, "warn"));
+    };
+    load();
+    return onReviewsChanged(productId, load);
   }, [productId]);
 
   const handleDelete = async (reviewId: string) => {
     if (!confirm("ต้องการลบรีวิวนี้?")) return;
     try {
-      await deleteDoc(doc(db, "reviews", reviewId));
+      await deleteReview(reviewId);
+      notifyReviewsChanged(productId);
       toast.success("ลบรีวิวแล้ว");
     } catch (err) {
       logError("ReviewList.delete", err, "error");
@@ -307,30 +289,29 @@ export const useProductRatings = (productIds: string[]) => {
     if (productIds.length === 0) return;
     let alive = true;
 
-    // One COUNT+AVG aggregation per product (1 read each, however many
-    // reviews exist), cached for the session. Was: a live listener on the
-    // whole reviews collection, re-read on every store visit.
+    // One GROUP BY aggregate for all uncached products, cached per session.
     (async () => {
       const result: Record<string, { avg: number; count: number }> = {};
-      await Promise.all(productIds.map(async (pid) => {
-        const cacheKey = `rating:${pid}`;
+      const missing: string[] = [];
+      for (const pid of productIds) {
         try {
-          const c = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
-          if (c && Date.now() - c.ts < RATING_TTL_MS) { if (c.count) result[pid] = { avg: c.avg, count: c.count }; return; }
+          const c = JSON.parse(sessionStorage.getItem(`rating:${pid}`) || "null");
+          if (c && Date.now() - c.ts < RATING_TTL_MS) { if (c.count) result[pid] = { avg: c.avg, count: c.count }; continue; }
         } catch { /* ignore */ }
+        missing.push(pid);
+      }
+      if (missing.length) {
         try {
-          const snap = await getAggregateFromServer(
-            query(collection(db, "reviews"), where("productId", "==", pid)),
-            { count: count(), avg: average("rating") },
-          );
-          const n = snap.data().count || 0;
-          const avg = Number(snap.data().avg) || 0;
-          if (n) result[pid] = { avg, count: n };
-          try { sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), avg, count: n })); } catch { /* ignore */ }
+          const fresh = await getProductRatings(missing);
+          for (const pid of missing) {
+            const r = fresh[pid] || { avg: 0, count: 0 };
+            if (r.count) result[pid] = r;
+            try { sessionStorage.setItem(`rating:${pid}`, JSON.stringify({ ts: Date.now(), ...r })); } catch { /* ignore */ }
+          }
         } catch (e) {
-          console.error("rating aggregate failed", pid, e);
+          console.error("rating aggregate failed", e);
         }
-      }));
+      }
       if (alive) setRatings(result);
     })();
     return () => { alive = false; };

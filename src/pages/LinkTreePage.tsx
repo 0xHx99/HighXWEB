@@ -10,11 +10,7 @@ import {
   Eye, EyeOff, Pencil, Globe, Share2, Check, Search, User, Palette, Image, BarChart3, MousePointerClick, Music, Upload, Loader2
 } from "lucide-react";
 import { uploadMedia, deleteMedia } from "@/lib/api";
-import { db } from "@/lib/firebase";
-import {
-  collection, query, where, getDocs, addDoc, updateDoc,
-  deleteDoc, doc, serverTimestamp, orderBy
-} from "firebase/firestore";
+import { getLinkPages, saveLinkPage, deleteLinkPage } from "@/lib/db";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
 
@@ -219,21 +215,7 @@ const LinkTreePage = () => {
     if (!user) return;
     setLoading(true);
     try {
-      let q;
-      if (isOwner && viewAll) {
-        q = query(collection(db, "linkPages"), orderBy("createdAt", "desc"));
-      } else {
-        q = query(
-          collection(db, "linkPages"),
-          where("ownerId", "==", user.uid)
-        );
-      }
-      const snap = await getDocs(q);
-      const results: LinkPage[] = [];
-      snap.docs.forEach((d) => {
-        const data = d.data() as Omit<LinkPage, "id">;
-        results.push({ ...data, id: d.id });
-      });
+      const results = (await getLinkPages(isOwner && viewAll)) as LinkPage[];
       results.sort((a, b) => {
         const ta = a.createdAt?.toMillis?.() || a.createdAt?.seconds * 1000 || 0;
         const tb = b.createdAt?.toMillis?.() || b.createdAt?.seconds * 1000 || 0;
@@ -406,15 +388,7 @@ const LinkTreePage = () => {
 
     const slug = formSlug.trim() || generateSlug(formTitle);
 
-    // Check slug uniqueness
-    if (creating || (editingPage && editingPage.slug !== slug)) {
-      const slugQ = query(collection(db, "linkPages"), where("slug", "==", slug));
-      const slugSnap = await getDocs(slugQ);
-      if (!slugSnap.empty) {
-        toast.error("Slug นี้ถูกใช้แล้ว กรุณาเปลี่ยน");
-        return;
-      }
-    }
+    // Slug uniqueness is enforced by the server on save
 
     setSaving(true);
     try {
@@ -448,29 +422,25 @@ const LinkTreePage = () => {
         ogTitle: formOgTitle.trim(),
         ogDescription: formOgDescription.trim(),
         ogImage: formOgImage.trim(),
-        updatedAt: serverTimestamp(),
       };
 
       if (creating) {
-        await addDoc(collection(db, "linkPages"), {
-          ...pageData,
-          ownerId: user.uid,
-          ownerName: profile?.displayName || profile?.email || "",
-          createdAt: serverTimestamp(),
-        });
+        await saveLinkPage(pageData, { ownerName: profile?.displayName || profile?.email || "" });
         toast.success("สร้างหน้าลิงก์สำเร็จ!");
         await logActivity(user, profile, "link_create", `สร้างหน้าลิงก์: ${formTitle.trim()}`);
         sendLinkWebhook("สร้าง", formTitle.trim(), slug, validLinks.length);
       } else if (editingPage) {
-        await updateDoc(doc(db, "linkPages", editingPage.id), pageData);
+        await saveLinkPage(pageData, { id: editingPage.id });
         toast.success("บันทึกสำเร็จ!");
         sendLinkWebhook("แก้ไข", formTitle.trim(), slug, validLinks.length);
       }
       cancelEdit();
       loadPages();
-    } catch (err) {
+    } catch (err: any) {
       console.error("Save failed:", err);
-      toast.error("เกิดข้อผิดพลาดในการบันทึก");
+      if (err?.message === "slug taken") toast.error("Slug นี้ถูกใช้แล้ว กรุณาเปลี่ยน");
+      else if (err?.message === "invalid slug") toast.error("Slug ห้ามมีช่องว่างหรือ / ? # %");
+      else toast.error("เกิดข้อผิดพลาดในการบันทึก");
     } finally {
       setSaving(false);
     }
@@ -479,7 +449,7 @@ const LinkTreePage = () => {
   const deletePage = async (page: LinkPage) => {
     if (!confirm(`ลบหน้า "${page.title}" ?`)) return;
     try {
-      await deleteDoc(doc(db, "linkPages", page.id));
+      await deleteLinkPage(page.id);
       toast.success("ลบสำเร็จ!");
       await logActivity(user, profile, "link_delete", `ลบหน้าลิงก์: ${page.title}`);
       loadPages();
