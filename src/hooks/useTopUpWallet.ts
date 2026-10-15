@@ -1,8 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
-import { doc, getDoc, setDoc, serverTimestamp, collection, query, where, getDocs, limit } from "firebase/firestore";
-import { db } from "@/lib/firebase";
-import { logError } from "@/lib/errorLogger";
-import { flushTopUpHistoryQueue } from "@/lib/topUpHistory";
+import { getWallet, getWalletLedger } from "@/lib/db";
+import { getAccessToken } from "@/lib/api";
 
 export interface TopUpRecord {
   id: string;
@@ -21,17 +19,13 @@ export const useTopUpWallet = (userId?: string) => {
 
   const loadBalance = useCallback(async () => {
     if (!userId) return;
+    const token = getAccessToken();
+    if (!token) return;
     try {
-      const walletRef = doc(db, "wallets", userId);
-      const walletSnap = await getDoc(walletRef);
-      if (walletSnap.exists()) {
-        setBalance(walletSnap.data().balance || 0);
-      } else {
-        await setDoc(walletRef, { balance: 0, userId, createdAt: serverTimestamp() });
-        setBalance(0);
-      }
-    } catch (err) {
-      logError("useTopUpWallet.loadBalance", err);
+      const wallet = await getWallet(token, userId);
+      setBalance(wallet?.balance ?? 0);
+    } catch {
+      // keep stale value
     } finally {
       setLoadingBalance(false);
     }
@@ -39,26 +33,23 @@ export const useTopUpWallet = (userId?: string) => {
 
   const loadHistory = useCallback(async () => {
     if (!userId) return;
-    // Flush any records queued while offline / during a Firestore hiccup
-    // before we read history, so users always see the latest attempts.
-    await flushTopUpHistoryQueue().catch(() => {});
+    const token = getAccessToken();
+    if (!token) return;
     try {
-      const q = query(
-        collection(db, "topUpHistory"),
-        where("userId", "==", userId),
-        limit(50)
-      );
-      const snap = await getDocs(q);
-      const records: TopUpRecord[] = snap.docs
-        .map(d => ({ id: d.id, ...d.data() } as TopUpRecord))
-        .sort((a, b) => {
-          const ta = a.createdAt?.seconds || 0;
-          const tb = b.createdAt?.seconds || 0;
-          return tb - ta;
-        });
+      const { entries } = await getWalletLedger(token, { uid: userId, limit: 50 });
+      const records: TopUpRecord[] = entries
+        .filter((e) => String(e.type || "").startsWith("topup"))
+        .map((e) => ({
+          id: String(e.id || ""),
+          amount: Number(e.amount || 0),
+          transRef: String(e.ref_id || ""),
+          status: (e.meta as any)?.status || "success",
+          createdAt: e.created_at,
+          slipData: (e.meta as any)?.slipData,
+        }));
       setTopUpHistory(records);
-    } catch (err) {
-      logError("useTopUpWallet.loadHistory", err);
+    } catch {
+      // keep stale value
     }
   }, [userId]);
 
@@ -68,7 +59,7 @@ export const useTopUpWallet = (userId?: string) => {
   }, [loadBalance, loadHistory]);
 
   const toggleHistory = () => {
-    setShowHistory(prev => {
+    setShowHistory((prev) => {
       if (!prev) loadHistory();
       return !prev;
     });

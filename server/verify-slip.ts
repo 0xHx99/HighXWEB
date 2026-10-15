@@ -1,5 +1,5 @@
-import { verifyIdToken, AuthError } from "./_shared/firebaseAuth.ts";
-import { firestore } from "./_shared/firestoreRest.ts";
+import { verifyIdToken, AuthError } from "./_shared/jwtAuth.ts";
+import { getDoc, queryDocs } from "./_shared/d1.ts";
 import { creditWallet, recordTopUpAttempt } from "./_shared/wallet.ts";
 import { checkBankReceiver, checkTrueWalletReceiver } from "./_shared/slipMatch.ts";
 import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
@@ -263,15 +263,16 @@ async function handleTopUp(body: any): Promise<Response> {
   const type: 'bank' | 'truewallet' = body.type === 'truewallet' ? 'truewallet' : 'bank';
   if (!body.base64 && !body.payload) return err('ต้องระบุรูปสลิป', 'MISSING_DATA');
 
-  const fs = await firestore();
-  const [userDoc, settingsDoc] = await fs.batchGet([`users/${uid}`, 'settings/site']);
-  if (userDoc.data.banned) return err('บัญชีถูกระงับ', 'BANNED');
-  const settings = settingsDoc.data;
+  const userRow = await getDoc("users", uid);
+  if (!userRow) return err('ไม่พบผู้ใช้', 'NOT_FOUND');
+  if (userRow.banned) return err('บัญชีถูกระงับ', 'BANNED');
+  const settingsRow = await getDoc("site_settings", "site");
+  const settings = settingsRow ? (() => { try { return JSON.parse(String(settingsRow.data || '{}')); } catch { return {}; } })() : {};
   const topUp = settings.topUp || {};
   if (topUp.enabled === false) return err('ระบบเติมเงินปิดอยู่', 'DISABLED');
   if (type === 'bank' && topUp.bankSlipEnabled === false) return err('ช่องทางสลิปธนาคารปิดอยู่', 'DISABLED');
   if (type === 'truewallet' && topUp.truewalletEnabled === false) return err('ช่องทาง TrueWallet ปิดอยู่', 'DISABLED');
-  const userName = String(userDoc.data.displayName || email || '');
+  const userName = String(userRow.display_name || email || '');
 
   const key = (await getCreds()).thunder?.apiKey;
   if (!key) return err('Thunder API Key ยังไม่ได้กรอก', 'CONFIG_ERROR');
@@ -319,9 +320,9 @@ async function handleTopUp(body: any): Promise<Response> {
   }
 
   // Replay protection: Thunder's own flag + our history (+ the atomic guard in creditWallet).
-  const prior = await fs.query('topUpHistory', [['transRef', 'EQUAL', slipData.transRef], ['status', 'EQUAL', 'success']], { limit: 1 });
+  const prior = await queryDocs("top_up_history", [["ref_id", "=", slipData.transRef], ["status", "=", "success"]], { limit: 1 });
   if (slipData.isDuplicate || prior.length) {
-    const source = prior.length ? 'ระบบภายใน (Firestore)' : 'Thunder API';
+    const source = prior.length ? 'ระบบภายใน (D1)' : 'Thunder API';
     await recordTopUpAttempt({ ...base, status: 'duplicate', error: source });
     return respond('duplicate', { error: 'สลิปนี้เคยถูกใช้แล้ว', source });
   }

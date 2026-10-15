@@ -1,19 +1,13 @@
 // Storefront stock: unclaimed key counts per `${productId}_${durationId}`,
 // sold counts per product, and site totals.
-//
-// Cost model (Firestore free tier = 50k reads/day):
-//   - Answers come from one aggregate doc, `stats/keyCounts` (1 read), behind
-//     a 30s edge cache, so ordinary page views cost ~0 reads.
-//   - claim-keys / spin-wheel adjust that doc in the same commit that claims
-//     keys, so it stays current between recounts.
-//   - A recount (see recount()) never scans sold keys. It runs when the doc
-//     is older than RECOUNT_MS, or when staff ask for it after adding or
-//     removing stock (body `{ refresh: true }` with their ID token).
+// Answers come from one aggregate doc `stats/keyCounts` (1 D1 read), behind
+// a 30s edge cache. A recount runs when the doc is older than RECOUNT_MS,
+// or when staff force it (body `{ refresh: true }` with their access token).
 // Pattern: always HTTP 200, JSON body with success flag.
 
-import { corsHeaders, verifyFirebaseRequest, getCallerRole } from "./_shared/firebaseAuth.ts";
-import { firestore, setDoc, patchDoc } from "./_shared/firestoreRest.ts";
-import { STOCK_DOC } from "./_shared/stats.ts";
+import { verifyJwtRequest, getCallerRole, corsHeaders } from "./_shared/jwtAuth.ts";
+import { getDoc, setDoc, queryDocs, countDocs } from "./_shared/d1.ts";
+import { STOCK_DOC_ID } from "./_shared/stats.ts";
 import { cacheGet, cachePut, cacheDelete } from "./_shared/edgeCache.ts";
 
 const CACHE_KEY = "get-key-counts:v2";
@@ -26,36 +20,39 @@ const json = (body: string) => new Response(body, {
   headers: { ...corsHeaders, "Content-Type": "application/json" },
 });
 
-type Fs = Awaited<ReturnType<typeof firestore>>;
+async function recount(prev: Record<string, any>) {
+  const settingsRow = await getDoc("site_settings", "site");
+  const settings = settingsRow
+    ? (() => { try { return JSON.parse(String(settingsRow.data || "{}")); } catch { return {}; } })()
+    : {};
+  const products: any[] = Array.isArray(settings.products) ? settings.products : [];
 
-// Cloudflare's free plan allows 50 outbound requests per invocation, so the
-// recount uses a fixed handful: one scan of the UNCLAIMED keys only (stock is
-// small; sold keys grow forever and are never scanned), plus COUNT
-// aggregations (1 read per 1,000 matches) for sold-per-product and totals.
-const MAX_SOLD_COUNTS = 35;
-
-async function recount(fs: Fs, prev: Record<string, any>) {
-  const [settingsDoc] = await fs.batchGet(["settings/site"]);
-  const products: any[] = Array.isArray(settingsDoc.data.products) ? settingsDoc.data.products : [];
-
+  const unclaimed = await queryDocs("keys", [["claimed", "=", 0]]);
   const counts: Record<string, number> = {};
-  const unclaimed = await fs.query("keys", [["claimed", "EQUAL", false]], { select: ["productId", "durationId"] });
   for (const k of unclaimed) {
-    const pid = String(k.data.productId || ""), did = String(k.data.durationId || "");
+    const pid = String(k.product_id || ""), did = String(k.duration_id || "");
     if (pid && did) counts[`${pid}_${did}`] = (counts[`${pid}_${did}`] || 0) + 1;
   }
 
   const sold: Record<string, number> = { ...(prev.sold || {}) };
-  const ids = products.map((p) => p?.id).filter(Boolean).slice(0, MAX_SOLD_COUNTS);
-  const totals = { users: 0, stock: unclaimed.length, sales: 0 };
-  await Promise.all([
-    ...ids.map((id: string) => fs.count("keys", [["productId", "EQUAL", id], ["claimed", "EQUAL", true]]).then((n) => { sold[id] = n; })),
-    fs.count("users", []).then((n) => { totals.users = n; }),
-    fs.count("keys", [["claimed", "EQUAL", true]]).then((n) => { totals.sales = n; }),
+  const ids = products.map((p) => p?.id).filter(Boolean);
+  const [totalUsers, totalSales] = await Promise.all([
+    countDocs("users", []),
+    countDocs("keys", [["claimed", "=", 1]]),
   ]);
+  await Promise.all(
+    ids.map((id: string) =>
+      countDocs("keys", [["product_id", "=", id], ["claimed", "=", 1]]).then((n) => { sold[id] = n; })
+    ),
+  );
 
-  const data = { counts, sold, totals, computedAt: Date.now() };
-  await fs.commit([setDoc(STOCK_DOC, data)]);
+  const data = {
+    counts,
+    sold,
+    totals: { users: totalUsers, stock: unclaimed.length, sales: totalSales },
+    computedAt: Date.now(),
+  };
+  await setDoc("stats", STOCK_DOC_ID, { id: STOCK_DOC_ID, data: JSON.stringify(data), updated_at: new Date().toISOString() });
   return data;
 }
 
@@ -65,8 +62,7 @@ export default async function handler(req: Request): Promise<Response> {
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     let refresh = false;
     if (body?.refresh === true) {
-      // Recounting costs reads, so only staff may force it.
-      const { uid } = await verifyFirebaseRequest(req);
+      const { uid } = await verifyJwtRequest(req);
       refresh = STAFF.includes(await getCallerRole(uid));
       if (refresh) await cacheDelete(CACHE_KEY);
     }
@@ -76,18 +72,20 @@ export default async function handler(req: Request): Promise<Response> {
       if (hit) return json(hit);
     }
 
-    const fs = await firestore();
-    const [doc] = await fs.batchGet([STOCK_DOC]);
-    const fresh = doc.exists && Number(doc.data.computedAt || 0) > Date.now() - RECOUNT_MS;
-    let data = doc.data;
-    if (refresh || !doc.exists) {
-      data = await recount(fs, doc.data);
-    } else if (!fresh && Number(doc.data.recountStartedAt || 0) < Date.now() - 120_000) {
-      // Stale: let exactly one request claim the recount (optimistic lock on
-      // the doc's updateTime); everyone else keeps serving the current numbers.
-      const claimed = await fs.commit([{ ...patchDoc(STOCK_DOC, { recountStartedAt: Date.now() }), currentDocument: { updateTime: doc.updateTime } }])
-        .then(() => true, () => false);
-      if (claimed) data = await recount(fs, doc.data);
+    const docRow = await getDoc("stats", STOCK_DOC_ID);
+    let rawData: Record<string, any> = {};
+    if (docRow) {
+      try {
+        rawData = typeof docRow.data === "object" && docRow.data !== null
+          ? docRow.data as Record<string, any>
+          : JSON.parse(String(docRow.data || "{}"));
+      } catch { /* rebuild */ }
+    }
+
+    const fresh = Number(rawData.computedAt || 0) > Date.now() - RECOUNT_MS;
+    let data = rawData;
+    if (refresh || !docRow || !fresh) {
+      data = await recount(rawData);
     }
 
     const counts: Record<string, number> = {};

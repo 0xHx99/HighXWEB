@@ -1,18 +1,10 @@
-// Monthly spend leaderboard.
-//
-// The page used to download every sold key to the browser (which Firestore
-// rules block for customers, and which costs 1 read per key ever sold).
-// Now claim-keys keeps a running total per user in `stats/leaderboard_YYYY-MM`
-// and this endpoint returns the top 50 from that single doc. A month that has
-// no doc yet (or predates this change) is built once from that month's sold
-// keys and saved, so it is never scanned again.
-//
-// Body: { month: "YYYY-MM" } (Bangkok calendar). Auth: signed-in user.
-// Only display names are returned, never emails.
+// Monthly spend leaderboard from D1 claim_history.
+// Returns top 50 users by spend for a given Bangkok calendar month.
+// Cached 30s for current month, 1h for past months.
 
-import { corsHeaders, verifyFirebaseRequest, authErrorResponse, AuthError } from "./_shared/firebaseAuth.ts";
-import { firestore, setDoc } from "./_shared/firestoreRest.ts";
-import { leaderboardDoc, bangkokMonth } from "./_shared/stats.ts";
+import { verifyJwtRequest, corsHeaders, authErrorResponse, AuthError } from "./_shared/jwtAuth.ts";
+import { getDoc, setDoc, patchDoc, queryDocs } from "./_shared/d1.ts";
+import { bangkokMonth, leaderboardDocId } from "./_shared/stats.ts";
 import { cacheGet, cachePut } from "./_shared/edgeCache.ts";
 
 const ok = (body: string) => new Response(body, {
@@ -20,7 +12,6 @@ const ok = (body: string) => new Response(body, {
   headers: { ...corsHeaders, "Content-Type": "application/json" },
 });
 
-type Fs = Awaited<ReturnType<typeof firestore>>;
 type Totals = Record<string, { name: string; spent: number; items: number }>;
 
 const publicName = (name: unknown, email: unknown) => {
@@ -29,31 +20,55 @@ const publicName = (name: unknown, email: unknown) => {
   return String(email || "").split("@")[0] || "Unknown";
 };
 
-async function backfill(fs: Fs, month: string): Promise<Totals> {
+async function buildLeaderboard(month: string): Promise<Totals> {
   const start = new Date(`${month}-01T00:00:00+07:00`);
   const end = new Date(start);
   end.setUTCMonth(end.getUTCMonth() + 1);
-  const rows = await fs.query("keys", [
-    ["claimed", "EQUAL", true],
-    ["claimedAt", "GREATER_THAN_OR_EQUAL", start],
-    ["claimedAt", "LESS_THAN", end],
-  ], { select: ["claimedBy", "claimedByName", "claimedByEmail", "price", "purchaseType"] });
+  const startIso = start.toISOString();
+  const endIso = end.toISOString();
+
+  const rows = await queryDocs("claim_history", [
+    ["created_at", ">=", startIso],
+    ["created_at", "<", endIso],
+  ]);
+
   const users: Totals = {};
   for (const r of rows) {
-    const d = r.data;
-    if (d.purchaseType === "free" || d.purchaseType === "wheel" || !d.claimedBy) continue;
-    const u = (users[d.claimedBy] ||= { name: publicName(d.claimedByName, d.claimedByEmail), spent: 0, items: 0 });
-    u.spent += Number(d.price) || 0;
+    const uid = String(r.user_id || "");
+    if (!uid) continue;
+    const u = (users[uid] ||= { name: publicName(r.user_name, r.user_email), spent: 0, items: 0 });
+    u.spent += Number(r.price) || 0;
     u.items += 1;
   }
-  await fs.commit([setDoc(leaderboardDoc(month), { month, users, backfilledAt: Date.now() })]);
   return users;
+}
+
+async function getCachedOrBuild(month: string): Promise<Totals> {
+  const docId = leaderboardDocId(month);
+  const row = await getDoc("stats", docId);
+  if (row) {
+    try {
+      const parsed = typeof row.data === "object" && row.data !== null
+        ? row.data as Record<string, any>
+        : JSON.parse(String(row.data || "{}"));
+      if (Object.keys(parsed).length > 0) return parsed as Totals;
+    } catch { /* rebuild */ }
+  }
+  const totals = await buildLeaderboard(month);
+  const now = new Date().toISOString();
+  const payload = JSON.stringify(totals);
+  if (row) {
+    await patchDoc("stats", docId, { data: payload, updated_at: now });
+  } else {
+    await setDoc("stats", docId, { id: docId, data: payload, updated_at: now });
+  }
+  return totals;
 }
 
 export default async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await verifyFirebaseRequest(req);
+    await verifyJwtRequest(req);
     const body = await req.json().catch(() => ({}));
     const current = bangkokMonth();
     const month = /^\d{4}-\d{2}$/.test(String(body?.month)) ? String(body.month) : current;
@@ -63,10 +78,7 @@ export default async function handler(req: Request): Promise<Response> {
     const hit = await cacheGet(cacheKey);
     if (hit) return ok(hit);
 
-    const fs = await firestore();
-    const [doc] = await fs.batchGet([leaderboardDoc(month)]);
-    // Live increments may have created the doc before it was ever backfilled.
-    const users: Totals = doc.exists && doc.data.backfilledAt ? (doc.data.users || {}) : await backfill(fs, month);
+    const users = await getCachedOrBuild(month);
 
     const entries = Object.entries(users)
       .map(([uid, u]) => ({ uid, displayName: publicName(u?.name, ""), totalSpent: Number(u?.spent) || 0, totalItems: Number(u?.items) || 0 }))
@@ -76,8 +88,7 @@ export default async function handler(req: Request): Promise<Response> {
       .map((e, i) => ({ ...e, rank: i + 1 }));
 
     const out = JSON.stringify({ success: true, entries });
-    // Past months never change; the current month is refreshed every 2 minutes.
-    await cachePut(cacheKey, out, month === current ? 120 : 3600);
+    await cachePut(cacheKey, out, month === current ? 30 : 3600);
     return ok(out);
   } catch (e) {
     if (e instanceof AuthError) return authErrorResponse(e);

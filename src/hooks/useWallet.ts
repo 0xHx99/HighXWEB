@@ -1,12 +1,13 @@
-import { useState, useEffect } from "react";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { useState, useEffect, useRef } from "react";
+import { getWallet } from "@/lib/db";
 import { useAuth } from "@/contexts/AuthContext";
+import { getAccessToken } from "@/lib/api";
 
 export const useWallet = () => {
   const { user } = useAuth();
   const [balance, setBalance] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -15,23 +16,24 @@ export const useWallet = () => {
       return;
     }
 
-    const unsubscribe = onSnapshot(
-      doc(db, "wallets", user.uid),
-      (snapshot) => {
-        if (snapshot.exists()) {
-          setBalance(snapshot.data().balance || 0);
-        } else {
-          setBalance(0);
-        }
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Wallet listener error:", error);
+    const fetchBalance = async () => {
+      const token = getAccessToken();
+      if (!token) return;
+      try {
+        const wallet = await getWallet(token);
+        setBalance(wallet?.balance ?? 0);
+      } catch {
+        // keep stale value
+      } finally {
         setLoading(false);
       }
-    );
+    };
 
-    return () => unsubscribe();
+    fetchBalance();
+    intervalRef.current = setInterval(fetchBalance, 30_000);
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
   }, [user]);
 
   return { balance, loading };
