@@ -6,8 +6,7 @@ import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { History, Search, Filter, Copy, ArrowLeft, RefreshCw, Banknote, ShoppingCart, Gift, Download } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, orderBy, limit as fbLimit } from "firebase/firestore";
+import { adminGetClaimHistory, claimToKeyDoc } from "@/lib/db";
 
 const INITIAL_LOAD_LIMIT = 1000;
 import { toast } from "sonner";
@@ -47,25 +46,9 @@ const AllClaimHistoryPage = () => {
   const loadClaims = async () => {
     setLoading(true);
     try {
-      // Cap server-side: latest N claims by claimedAt (server-ordered) — avoids loading the
-      // entire keys collection on large stores. Falls back to unordered if no index.
-      let snapshot;
-      try {
-        snapshot = await getDocs(query(
-          collection(db, "keys"),
-          where("claimed", "==", true),
-          orderBy("claimedAt", "desc"),
-          fbLimit(INITIAL_LOAD_LIMIT),
-        ));
-      } catch (e) {
-        console.warn("[allClaim] orderBy fallback (likely missing index):", e);
-        snapshot = await getDocs(query(
-          collection(db, "keys"),
-          where("claimed", "==", true),
-          fbLimit(INITIAL_LOAD_LIMIT),
-        ));
-      }
-      const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as ClaimRecord));
+      // Latest N claims, newest first (server-ordered).
+      const { claims: rows } = await adminGetClaimHistory({ limit: INITIAL_LOAD_LIMIT });
+      const data = rows.map((r) => claimToKeyDoc(r) as unknown as ClaimRecord);
       data.sort((a, b) => {
         const ta = (a.claimedAt?.toDate?.()?.getTime?.()) || (a.claimedAt ? new Date(a.claimedAt as any).getTime() : 0) || 0;
         const tb = (b.claimedAt?.toDate?.()?.getTime?.()) || (b.claimedAt ? new Date(b.claimedAt as any).getTime() : 0) || 0;

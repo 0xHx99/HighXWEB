@@ -6,8 +6,7 @@ import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { Archive, Search, Copy, Package, Clock, User, CalendarDays } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, query, getDocs, orderBy, limit as firestoreLimit } from "firebase/firestore";
+import { adminGetArchivedKeys, toKeyDoc, toTimestamp } from "@/lib/db";
 import { toast } from "sonner";
 
 interface ArchivedKey {
@@ -18,8 +17,8 @@ interface ArchivedKey {
   claimedBy: string;
   claimedByName?: string;
   claimedByEmail?: string;
-  claimedAt: { seconds: number } | null;
-  archivedAt: { seconds: number } | null;
+  claimedAt: { seconds: number; toDate(): Date } | null;
+  archivedAt: { seconds: number; toDate(): Date } | null;
   claimNote?: string;
 }
 
@@ -39,10 +38,13 @@ const ArchivedKeysPage = () => {
     if (!user || !isAdmin) return;
     const loadArchived = async () => {
       try {
-        const q = query(collection(db, "archivedKeys"));
-        const snapshot = await getDocs(q);
-        const data = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as ArchivedKey))
+        const data: ArchivedKey[] = [];
+        for (let page = 1; ; page++) {
+          const { keys: rows, total } = await adminGetArchivedKeys({ page, limit: 1000 });
+          data.push(...rows.map((r) => ({ ...toKeyDoc(r), archivedAt: toTimestamp(r.archivedAt) } as unknown as ArchivedKey)));
+          if (!rows.length || data.length >= total) break;
+        }
+        data
           .sort((a, b) => (b.claimedAt?.seconds || 0) - (a.claimedAt?.seconds || 0));
         setKeys(data);
       } catch (err) {

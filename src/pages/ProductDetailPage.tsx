@@ -10,8 +10,7 @@ import { Clock, ArrowLeft, ShoppingCart, ShoppingBag, Package, PackageX, CheckCi
 import { ReviewForm, ReviewList, StarDisplay } from "@/components/ProductReview";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { Progress } from "@/components/ui/progress";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, orderBy, limit as fbLimit } from "firebase/firestore";
+import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
 
 const ProductDetailPage = () => {
@@ -92,10 +91,9 @@ const ProductDetailPage = () => {
       Object.entries(all).forEach(([k, v]) => { if (k.startsWith(`${product.id}_`)) avail[k] = v; });
       setAvailableCounts(avail);
       if (user) {
-        const claimedSnap = await getDocs(query(collection(db, "keys"), where("productId", "==", product.id), where("claimed", "==", true), where("claimedBy", "==", user.uid)));
+        const claims = await getMyClaims(product.id);
         const claimed: Record<string, number> = {};
-        claimedSnap.docs.forEach(d => {
-          const data = d.data();
+        claims.forEach(data => {
           const ck = `${data.productId}_${data.durationId}`;
           claimed[ck] = (claimed[ck] || 0) + 1;
         });
@@ -111,14 +109,9 @@ const ProductDetailPage = () => {
   const loadLastClaimTimes = useCallback(async () => {
     if (!user || !product) return;
     try {
-      const snap = await getDocs(query(
-        collection(db, "claimHistory"),
-        where("userId", "==", user.uid),
-        where("productId", "==", product.id)
-      ));
+      const claims = await getMyClaims(product.id);
       const times: Record<string, number> = {};
-      snap.docs.forEach(d => {
-        const data = d.data();
+      claims.forEach(data => {
         const ck = `${data.productId}_${data.durationId}`;
         const ts = data.claimedAt?.seconds ? data.claimedAt.seconds * 1000 : 0;
         if (ts && (!times[ck] || ts > times[ck])) {

@@ -12,8 +12,7 @@ import {
   Wallet, Archive, Trophy, ShieldBan, Search, Activity, UserCog, ClipboardList,
 } from "lucide-react";
 import { useState, useEffect } from "react";
-import { db } from "@/lib/firebase";
-import { collection, getCountFromServer, query, where } from "firebase/firestore";
+import { getClaimHistory } from "@/lib/db";
 
 type Item = { icon: any; title: string; desc: string; path: string };
 type Section = { title: string; subtitle: string; icon: any; items: Item[] };
@@ -33,10 +32,8 @@ const HubPage = () => {
     if (!user) return;
     const load = async () => {
       try {
-        const q = query(collection(db, "keys"), where("claimed", "==", true), where("claimedBy", "==", user.uid));
-        // COUNT aggregation: 1 read per 1,000 keys instead of 1 per key.
-        const snap = await getCountFromServer(q);
-        setPersonalStats({ claimed: snap.data().count });
+        const { total } = await getClaimHistory(undefined, { limit: 1 });
+        setPersonalStats({ claimed: total });
       } catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("HubPage.loadStats", err, "warn"); }
     };
     load();

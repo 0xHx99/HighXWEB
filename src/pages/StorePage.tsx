@@ -12,8 +12,7 @@ import { StarDisplay, useProductRatings } from "@/components/ProductReview";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import StoreSkeleton from "@/components/StoreSkeleton";
 import { Progress } from "@/components/ui/progress";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, orderBy, limit as fbLimit } from "firebase/firestore";
+import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
 import { cachedQuery, invalidateCache } from "@/lib/queryCache";
 
@@ -59,13 +58,9 @@ const StorePage = () => {
   const loadClaimedCounts = useCallback(async () => {
     if (!user) return;
     try {
-      const snapshot = await cachedQuery(`store-claimed-${user.uid}`, async () => {
-        const q = query(collection(db, "keys"), where("claimed", "==", true), where("claimedBy", "==", user.uid));
-        return getDocs(q);
-      }, 2 * 60 * 1000);
+      const claims = await cachedQuery(`store-claims-${user.uid}`, () => getMyClaims(), 2 * 60 * 1000);
       const counts: Record<string, number> = {};
-      snapshot.docs.forEach((d) => {
-        const data = d.data();
+      claims.forEach((data) => {
         counts[`${data.productId}_${data.durationId}`] = (counts[`${data.productId}_${data.durationId}`] || 0) + 1;
       });
       setClaimedCount(counts);
@@ -85,13 +80,9 @@ const StorePage = () => {
   const loadLastClaimTimes = useCallback(async () => {
     if (!user) return;
     try {
-      const snapshot = await cachedQuery(`store-lastclaim-${user.uid}`, async () => {
-        const q = query(collection(db, "claimHistory"), where("userId", "==", user.uid));
-        return getDocs(q);
-      }, 2 * 60 * 1000);
+      const claims = await cachedQuery(`store-claims-${user.uid}`, () => getMyClaims(), 2 * 60 * 1000);
       const times: Record<string, number> = {};
-      snapshot.docs.forEach((d) => {
-        const data = d.data();
+      claims.forEach((data) => {
         const ck = `${data.productId}_${data.durationId}`;
         const ts = data.claimedAt?.seconds ? data.claimedAt.seconds * 1000 : 0;
         if (ts && (!times[ck] || ts > times[ck])) {

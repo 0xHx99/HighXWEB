@@ -2,8 +2,7 @@ import { useState } from "react";
 import { Save, Key, FolderOpen, Eye } from "lucide-react";
 import { Link } from "react-router-dom";
 import { AdminTabProps } from "../shared/AdminTabProps";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, doc, setDoc, deleteDoc, query, where, serverTimestamp } from "firebase/firestore";
+import { adminArchiveClaimedKeys } from "@/lib/db";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
 import { useAuth } from "@/contexts/AuthContext";
@@ -68,30 +67,8 @@ const AdminKeysTab = ({ form, setForm, handleSave }: AdminTabProps) => {
           <button
             onClick={async () => {
               try {
-                const cutoff = new Date();
-                cutoff.setDate(cutoff.getDate() - 90);
-                const cutoffTimestamp = { seconds: Math.floor(cutoff.getTime() / 1000) };
-                const q2 = query(collection(db, "keys"), where("claimed", "==", true));
-                const snap = await getDocs(q2);
-                let archiveCount = 0;
-                const batch: Promise<void>[] = [];
-                for (const docSnap of snap.docs) {
-                  const data = docSnap.data();
-                  const claimedAt = data.claimedAt;
-                  if (!claimedAt) continue;
-                  const claimedSeconds = claimedAt.seconds || 0;
-                  if (claimedSeconds < cutoffTimestamp.seconds) {
-                    batch.push(
-                      (async () => {
-                        await setDoc(doc(db, "archivedKeys", docSnap.id), { ...data, archivedAt: serverTimestamp() });
-                        await deleteDoc(doc(db, "keys", docSnap.id));
-                      })()
-                    );
-                    archiveCount++;
-                  }
-                }
+                const archiveCount = await adminArchiveClaimedKeys(90);
                 if (archiveCount === 0) { toast.info("ไม่มีคีย์ที่เก่าเกิน 90 วัน"); return; }
-                await Promise.all(batch);
                 toast.success(`Archive สำเร็จ! ย้าย ${archiveCount} คีย์เก่า`);
                 if (user && profile) await logActivity(user, profile, "archive_keys", `Archive ${archiveCount} คีย์เก่าเกิน 90 วัน`);
                 sendWebhook(form, "keyDelete", [keyDeleteEmbed({

@@ -439,3 +439,145 @@ export async function adminResetCooldown(userId: string, productId?: string): Pr
   const res = await dbFetch<{ deleted: number }>("admin-reset-cooldown", { userId, productId });
   return Number(res.deleted || 0);
 }
+
+// ── Keys & claims ─────────────────────────────────────────────────────────────
+
+/** Firestore-Timestamp-like wrapper so legacy `.seconds` / `.toDate()` call sites keep working. */
+export interface TimestampLike {
+  seconds: number;
+  nanoseconds: number;
+  toDate(): Date;
+  toMillis(): number;
+}
+
+export function toTimestamp(v: unknown): TimestampLike | null {
+  const d = toDate(v);
+  if (!d) return null;
+  const ms = d.getTime();
+  return { seconds: Math.floor(ms / 1000), nanoseconds: (ms % 1000) * 1e6, toDate: () => new Date(ms), toMillis: () => ms };
+}
+
+export interface KeyDoc {
+  id: string;
+  key: string;
+  productId: string;
+  durationId: string;
+  productName?: string;
+  durationLabel?: string;
+  claimed: boolean;
+  claimedBy?: string;
+  claimedByEmail?: string;
+  claimedByName?: string;
+  claimedAt: TimestampLike | null;
+  createdAt?: string;
+  batchId?: string;
+  claimMessage?: string;
+  claimNote?: string;
+  price?: number;
+  purchaseType?: string;
+}
+
+/** A `keys` row from admin-keys → the shape the key pages used with Firestore. */
+export function toKeyDoc(r: Row): KeyDoc {
+  return {
+    ...r,
+    id: r.id,
+    key: r.keyValue ?? r.key ?? "",
+    productId: r.productId,
+    durationId: r.durationId,
+    claimed: !!r.claimed,
+    claimedByEmail: r.claimerEmail ?? r.claimedByEmail ?? undefined,
+    claimedByName: r.claimedByName ?? r.claimerName ?? undefined,
+    claimedAt: toTimestamp(r.claimedAt),
+    price: r.price == null ? undefined : Number(r.price),
+  } as KeyDoc;
+}
+
+/** A `claim_history` row → the claimed-key shape (key, claimedBy, claimedAt…). */
+export function claimToKeyDoc(r: Row): KeyDoc {
+  return {
+    ...r,
+    id: r.keyId || r.id,
+    key: r.keyValue ?? "",
+    productId: r.productId,
+    durationId: r.durationId,
+    claimed: true,
+    claimedBy: r.userId,
+    claimedByEmail: r.userEmail ?? undefined,
+    claimedByName: r.userName ?? undefined,
+    claimedAt: toTimestamp(r.claimedAt || r.createdAt),
+    price: r.price == null ? undefined : Number(r.price),
+  } as KeyDoc;
+}
+
+/** All of the caller's claims (newest first), optionally for one product. */
+export async function getMyClaims(productId?: string): Promise<KeyDoc[]> {
+  const out: KeyDoc[] = [];
+  for (let page = 1; ; page++) {
+    const { claims, total } = await getClaimHistory(undefined, { page, limit: 500, productId });
+    out.push(...claims.map(claimToKeyDoc));
+    if (!claims.length || out.length >= total) break;
+  }
+  return out;
+}
+
+/** Every key (staff). Pages through admin-keys. */
+export async function adminGetAllKeys(filter: { productId?: string; claimed?: boolean } = {}): Promise<KeyDoc[]> {
+  const out: KeyDoc[] = [];
+  for (let page = 1; ; page++) {
+    const { keys, total } = await adminGetKeys({ ...filter, page, limit: 1000 });
+    out.push(...keys.map(toKeyDoc));
+    if (!keys.length || out.length >= total) break;
+  }
+  return out;
+}
+
+export async function adminImportKeys(opts: {
+  productId: string; durationId: string; keys: string[]; source?: string; productName?: string; durationLabel?: string;
+}): Promise<{ added: number; duplicates: number; logId: string | null }> {
+  return dbFetch("admin-import-keys", opts);
+}
+
+export async function adminDeleteKeys(ids: string[]): Promise<number> {
+  const res = await dbFetch<{ deleted: number }>("admin-delete-keys", { ids });
+  return Number(res.deleted || 0);
+}
+
+export async function adminArchiveClaimedKeys(olderThanDays = 90): Promise<number> {
+  const res = await dbFetch<{ archived: number }>("admin-archive-claimed-keys", { olderThanDays });
+  return Number(res.archived || 0);
+}
+
+export async function adminDeleteImportLog(id: string, deleteKeys: boolean): Promise<number> {
+  const res = await dbFetch<{ deleted: number }>("admin-delete-import-log", { id, deleteKeys });
+  return Number(res.deleted || 0);
+}
+
+export async function adminMoveImportLog(opts: {
+  id: string; productId: string; durationId: string; productName?: string; durationLabel?: string;
+}): Promise<number> {
+  const res = await dbFetch<{ moved: number }>("admin-move-import-log", opts);
+  return Number(res.moved || 0);
+}
+
+/** Every top-up row with the given status (staff). Pages through admin-topup-history. */
+export async function adminGetAllTopUps(status?: string): Promise<Row[]> {
+  const out: Row[] = [];
+  for (let page = 1; ; page++) {
+    const { topups, total } = await adminGetTopUpHistory({ page, limit: 500, status });
+    out.push(...topups);
+    if (!topups.length || out.length >= total) break;
+  }
+  return out;
+}
+
+// ── Thunder quota snapshots ───────────────────────────────────────────────────
+
+export async function saveThunderUsage(date: string, used: number, remaining: number): Promise<void> {
+  await dbFetch("thunder-usage-save", { date, used, remaining });
+}
+
+export async function getThunderUsageHistory(): Promise<{ date: string; used: number; remaining: number }[]> {
+  const res = await dbFetch<{ history: { date: string; used: number; remaining: number }[] }>("thunder-usage-history");
+  return res.history ?? [];
+}

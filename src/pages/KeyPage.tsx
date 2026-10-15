@@ -5,8 +5,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate } from "react-router-dom";
 import { Key, Copy, RefreshCw, KeyRound } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { getMyClaims } from "@/lib/db";
+import { fetchSiteTotals } from "@/lib/keyCounts";
 import { toast } from "sonner";
 import { useEffect, useCallback } from "react";
 
@@ -21,12 +21,9 @@ const KeyPage = () => {
     if (!user) return;
     setLoading(true);
     try {
-      const [claimedSnap, availableSnap] = await Promise.all([
-        getDocs(query(collection(db, "keys"), where("claimedBy", "==", user.uid), where("claimed", "==", true))),
-        getDocs(query(collection(db, "keys"), where("claimed", "==", false))),
-      ]);
-      setMyKeys(claimedSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setAvailableCount(availableSnap.size);
+      const [claims, totals] = await Promise.all([getMyClaims(), fetchSiteTotals()]);
+      setMyKeys(claims);
+      setAvailableCount(totals.stock);
     } catch (err) { console.error("Failed to load keys:", err); }
     setLoading(false);
   }, [user]);

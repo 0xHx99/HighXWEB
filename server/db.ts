@@ -538,7 +538,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Keys (admin) ──────────────────────────────────────────────────────────
       case "admin-keys": {
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const page = Math.max(1, Number(body.page) || 1);
         const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
         const off = (page - 1) * lim;
@@ -551,7 +551,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (body.search) { wheres.push("(key_value LIKE ? OR batch_id LIKE ?)"); params.push(`%${body.search}%`, `%${body.search}%`); }
         const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
         const [rows, countRow] = await Promise.all([
-          db2.prepare(`SELECT * FROM keys ${w} ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT keys.*, COALESCE(keys.claimed_by_email, u.email) AS claimer_email, u.display_name AS claimer_name FROM keys LEFT JOIN users u ON keys.claimed_by = u.uid ${w} ORDER BY keys.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
           db2.prepare(`SELECT COUNT(*) as n FROM keys ${w}`).bind(...params).first<{ n: number }>(),
         ]);
         return json({ success: true, keys: rows.results, total: countRow?.n ?? 0 });
@@ -576,7 +576,7 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "admin-key-import-logs": {
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const lim = Math.min(200, Math.max(1, Number(body.limit) || 50));
         const rows = await queryDocs("key_import_logs", [], { orderBy: "created_at", orderDir: "DESC", limit: lim });
         return json({ success: true, logs: rows });
@@ -833,6 +833,126 @@ export default async function handler(req: Request): Promise<Response> {
           ? await rawDb().prepare("DELETE FROM claim_history WHERE user_id = ? AND product_id = ?").bind(userId, String(body.productId)).run()
           : await rawDb().prepare("DELETE FROM claim_history WHERE user_id = ?").bind(userId).run();
         return json({ success: true, deleted: Number((res as any)?.meta?.changes ?? 0) });
+      }
+
+      // ── Keys (write) ─────────────────────────────────────────────────────────
+      case "admin-import-keys": {
+        // Adds keys for one product/duration, skipping values that already exist,
+        // and records an import log whose id is stamped on each key as batch_id.
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const productId = String(body.productId || "");
+        const durationId = String(body.durationId || "");
+        const incoming: string[] = Array.isArray(body.keys) ? body.keys.map((k: unknown) => String(k).trim()).filter(Boolean) : [];
+        if (!productId || !durationId || !incoming.length) return json({ success: false, error: "productId, durationId and keys required" });
+        if (incoming.length > 20_000) return json({ success: false, error: "too many keys in one import" });
+        const d = rawDb();
+        const unique = [...new Set(incoming)];
+        const existing = new Set<string>();
+        for (let i = 0; i < unique.length; i += 90) {
+          const chunk = unique.slice(i, i + 90);
+          const rows = await d.prepare(`SELECT key_value FROM keys WHERE key_value IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all<{ key_value: string }>();
+          for (const r of rows.results ?? []) existing.add(r.key_value);
+        }
+        const fresh = unique.filter((k) => !existing.has(k));
+        const duplicates = incoming.length - fresh.length;
+        if (!fresh.length) return json({ success: true, added: 0, duplicates, logId: null });
+
+        const logId = newId();
+        const now = NOW();
+        const productName = String(body.productName || "");
+        const durationLabel = String(body.durationLabel || "");
+        const db1 = (getBindings() as any).DB;
+        for (let i = 0; i < fresh.length; i += 100) {
+          const stmts = fresh.slice(i, i + 100).map((k) =>
+            db1.prepare("INSERT INTO keys (id, key_value, product_id, duration_id, product_name, duration_label, claimed, batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)")
+              .bind(newId(), k, productId, durationId, productName, durationLabel, logId, now));
+          await db1.batch(stmts);
+        }
+        await insertDoc("key_import_logs", {
+          id: logId, product_id: productId, duration_id: durationId, count: fresh.length,
+          imported_by: caller.uid, imported_by_email: caller.email, source: String(body.source || "manual"), created_at: now,
+        });
+        return json({ success: true, added: fresh.length, duplicates, logId });
+      }
+
+      case "admin-delete-keys": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const ids: string[] = Array.isArray(body.ids) ? body.ids.map(String) : [];
+        if (!ids.length) return json({ success: true, deleted: 0 });
+        const d = rawDb();
+        let deleted = 0;
+        for (let i = 0; i < ids.length; i += 90) {
+          const chunk = ids.slice(i, i + 90);
+          const res = await d.prepare(`DELETE FROM keys WHERE id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).run() as { meta?: { changes?: number } };
+          deleted += Number(res?.meta?.changes ?? 0);
+        }
+        return json({ success: true, deleted });
+      }
+
+      case "admin-archive-claimed-keys": {
+        // Move keys claimed more than `olderThanDays` ago into archived_keys.
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        const days = Math.max(1, Number(body.olderThanDays) || 90);
+        const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+        const d = rawDb();
+        const ids = (await d.prepare("SELECT id FROM keys WHERE claimed = 1 AND claimed_at IS NOT NULL AND claimed_at < ?").bind(cutoff).all<{ id: string }>()).results ?? [];
+        if (!ids.length) return json({ success: true, archived: 0 });
+        const now = NOW();
+        await d.prepare(
+          `INSERT OR REPLACE INTO archived_keys (id, key_value, product_id, duration_id, product_name, duration_label, archived_reason, archived_at, original_batch_id,
+             claimed_by, claimed_by_email, claimed_by_name, claimed_at, claim_note, price, purchase_type)
+           SELECT id, key_value, product_id, duration_id, product_name, duration_label, ?, ?, batch_id,
+             claimed_by, claimed_by_email, claimed_by_name, claimed_at, claim_note, price, purchase_type
+           FROM keys WHERE claimed = 1 AND claimed_at IS NOT NULL AND claimed_at < ?`,
+        ).bind(`claimed > ${days} days`, now, cutoff).run();
+        await d.prepare("DELETE FROM keys WHERE claimed = 1 AND claimed_at IS NOT NULL AND claimed_at < ?").bind(cutoff).run();
+        return json({ success: true, archived: ids.length });
+      }
+
+      case "admin-delete-import-log": {
+        // Deletes the log and, when asked, every still-unclaimed key it imported.
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const id = String(body.id || "");
+        if (!id) return json({ success: false, error: "id required" });
+        let deleted = 0;
+        if (body.deleteKeys) {
+          const res = await rawDb().prepare("DELETE FROM keys WHERE batch_id = ? AND claimed = 0").bind(id).run() as { meta?: { changes?: number } };
+          deleted = Number(res?.meta?.changes ?? 0);
+        }
+        await deleteDoc("key_import_logs", id);
+        return json({ success: true, deleted });
+      }
+
+      case "admin-move-import-log": {
+        // Re-target the still-unclaimed keys of one import to another product/duration.
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const id = String(body.id || "");
+        const productId = String(body.productId || "");
+        const durationId = String(body.durationId || "");
+        if (!id || !productId || !durationId) return json({ success: false, error: "id, productId and durationId required" });
+        const res = await rawDb().prepare(
+          "UPDATE keys SET product_id = ?, duration_id = ?, product_name = ?, duration_label = ? WHERE batch_id = ? AND claimed = 0",
+        ).bind(productId, durationId, String(body.productName || ""), String(body.durationLabel || ""), id).run() as { meta?: { changes?: number } };
+        await patchDoc("key_import_logs", id, { product_id: productId, duration_id: durationId });
+        return json({ success: true, moved: Number(res?.meta?.changes ?? 0) });
+      }
+
+      // ── Thunder quota snapshots ──────────────────────────────────────────────
+      case "thunder-usage-save": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const date = String(body.date || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ success: false, error: "invalid date" });
+        await rawDb().prepare(
+          `INSERT INTO thunder_usage (date, used, remaining, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (date) DO UPDATE SET used = excluded.used, remaining = excluded.remaining, updated_at = excluded.updated_at`,
+        ).bind(date, Number(body.used) || 0, Number(body.remaining) || 0, NOW()).run();
+        return json({ success: true });
+      }
+
+      case "thunder-usage-history": {
+        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const rows = await rawDb().prepare("SELECT date, used, remaining FROM thunder_usage ORDER BY date DESC LIMIT 30").bind().all<Record<string, unknown>>();
+        return json({ success: true, history: rows.results ?? [] });
       }
 
       default:

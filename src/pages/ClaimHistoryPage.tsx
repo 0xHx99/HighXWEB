@@ -6,8 +6,7 @@ import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { History, Copy, ArrowLeft, Package, Clock, Search, ShoppingCart, MessageSquare, ChevronDown, ChevronUp, CalendarDays, Banknote, ExternalLink } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
 
 interface ClaimRecord {
@@ -47,14 +46,7 @@ const ClaimHistoryPage = () => {
     if (!user) return;
     const loadClaims = async () => {
       try {
-        const q = query(
-          collection(db, "keys"),
-          where("claimed", "==", true),
-          where("claimedBy", "==", user.uid)
-        );
-        const snapshot = await getDocs(q);
-        const data = snapshot.docs
-          .map((d) => d.data() as ClaimRecord)
+        const data = (await getMyClaims() as ClaimRecord[])
           .sort((a, b) => (b.claimedAt?.seconds || 0) - (a.claimedAt?.seconds || 0));
         setClaims(data);
       } catch (err) {

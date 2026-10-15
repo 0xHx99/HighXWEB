@@ -8,8 +8,7 @@ import { useCart } from "@/contexts/CartContext";
 import { useNavigate } from "react-router-dom";
 import { Clock, Send, X, Image as ImageIcon, ShoppingCart, Trash2, Plus, MessageSquare, Package, Minus, AlertTriangle, CheckCircle, Tag, ToggleLeft, ToggleRight, Wallet, Zap, ShieldCheck } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, doc, updateDoc, serverTimestamp, limit, getDoc, setDoc, increment, addDoc, runTransaction, orderBy } from "firebase/firestore";
+import { getMyClaims, getMyStats } from "@/lib/db";
 import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
@@ -48,16 +47,11 @@ const GlobalCartPanel = () => {
   const loadCounts = useCallback(async () => {
     if (!user) return;
     try {
-      // Available counts come from edge function (service account) — Firestore rules
-      // restrict /keys list-reads to staff. The user's own claimed keys are still
-      // readable directly because the rule allows reading keys where claimedBy == self.
+      // Available counts come from the get-key-counts endpoint; own claims from claim history.
       const { fetchKeyCounts } = await import("@/lib/keyCounts");
-      const [avail, claimedSnap] = await Promise.all([
-        fetchKeyCounts(),
-        getDocs(query(collection(db, "keys"), where("claimed", "==", true), where("claimedBy", "==", user.uid))),
-      ]);
+      const [avail, claims] = await Promise.all([fetchKeyCounts(), getMyClaims()]);
       const claimed: Record<string, number> = {};
-      claimedSnap.docs.forEach(d => { const data = d.data(); claimed[`${data.productId}_${data.durationId}`] = (claimed[`${data.productId}_${data.durationId}`] || 0) + 1; });
+      claims.forEach(data => { claimed[`${data.productId}_${data.durationId}`] = (claimed[`${data.productId}_${data.durationId}`] || 0) + 1; });
       setAvailableCounts(avail);
       setClaimedCount(claimed);
     } catch (err) { console.error(err); }
@@ -69,9 +63,7 @@ const GlobalCartPanel = () => {
     if (!user || !settings.vipTiers?.enabled) return;
     const load = async () => {
       try {
-        const q = query(collection(db, "walletTransactions"), where("userId", "==", user.uid), where("type", "==", "purchase"));
-        const snap = await getDocs(q);
-        setTotalSpend(snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0));
+        setTotalSpend((await getMyStats()).totalSpend);
       } catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("GlobalCartPanel.loadVipSpend", err, "warn"); }
     };
     load();
@@ -165,8 +157,6 @@ const GlobalCartPanel = () => {
     if (!couponCode.trim()) return;
     try {
       const { api } = await import("@/lib/api");
-      const { auth } = await import("@/lib/firebase");
-      const idToken = (await auth.currentUser?.getIdToken()) || "";
       const { data, error } = await api.functions.invoke("claim-keys", {
         body: {
           quoteOnly: true,
@@ -174,7 +164,6 @@ const GlobalCartPanel = () => {
           couponCode: couponCode.trim(),
           useCredits,
         },
-        headers: { Authorization: `Bearer ${idToken}` },
       });
       if (error) throw error;
       if (!data?.success) { toast.error(data?.error || "คูปองไม่ถูกต้องหรือหมดอายุ"); return; }
@@ -276,10 +265,9 @@ const GlobalCartPanel = () => {
     const isAdminOrOwner = profile ? ["hightxcrew", "moderator", "admin", "owner"].includes(profile.role) : false;
     if (!isAdminOrOwner && settings.cooldownEnabled !== false) {
       try {
-        const histSnap = await getDocs(query(collection(db, "claimHistory"), where("userId", "==", user!.uid)));
+        const claims = await getMyClaims();
         const lastTimes: Record<string, number> = {};
-        histSnap.docs.forEach(d => {
-          const data = d.data();
+        claims.forEach(data => {
           const ck = `${data.productId}_${data.durationId}`;
           const ts = data.claimedAt?.seconds ? data.claimedAt.seconds * 1000 : 0;
           if (ts && (!lastTimes[ck] || ts > lastTimes[ck])) {
@@ -321,8 +309,6 @@ const GlobalCartPanel = () => {
       // cart from Firestore, debits the wallet, allocates keys and writes
       // claim/ledger history in one transaction. We only send what we want.
       const { api } = await import("@/lib/api");
-      const { auth } = await import("@/lib/firebase");
-      const idToken = (await auth.currentUser?.getIdToken()) || "";
 
       const { data, error } = await api.functions.invoke("claim-keys", {
         body: {
@@ -332,7 +318,6 @@ const GlobalCartPanel = () => {
           couponCode: appliedCoupon?.code || "",
           useCredits,
         },
-        headers: { Authorization: `Bearer ${idToken}` },
       });
       if (error) throw new Error(error.message || "claim-keys invoke failed");
       if (!data?.success) {

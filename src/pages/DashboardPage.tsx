@@ -6,10 +6,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, getCountFromServer, query, where, orderBy, limit as firestoreLimit, doc, getDoc, setDoc } from "firebase/firestore";
+import { getAllUsers, adminGetAllKeys, adminGetAllTopUps, saveThunderUsage, getThunderUsageHistory, toTimestamp } from "@/lib/db";
 import { invalidateCache } from "@/lib/queryCache";
-import { liveDocs } from "@/lib/liveCollection";
 import { api } from "@/lib/api";
 import { toThaiDateKey, thaiNow } from "@/lib/utils";
 import { classifyClaim } from "@/lib/claimClassifier";
@@ -237,12 +235,7 @@ const DashboardPage = () => {
   const saveThunderSnapshot = async (used: number, remaining: number | null) => {
     const today = toThaiDateKey();
     try {
-      await setDoc(doc(db, 'thunderUsage', today), {
-        date: today,
-        used,
-        remaining: remaining ?? 0,
-        updatedAt: new Date().toISOString(),
-      }, { merge: true });
+      await saveThunderUsage(today, used, remaining ?? 0);
     } catch (e) {
       console.error('Failed to save Thunder snapshot:', e);
     }
@@ -250,8 +243,7 @@ const DashboardPage = () => {
 
   const loadThunderHistory = async () => {
     try {
-      const snap = await getDocs(query(collection(db, 'thunderUsage'), orderBy('date', 'desc'), firestoreLimit(30)));
-      const history = snap.docs.map(d => d.data() as { date: string; used: number; remaining: number }).reverse();
+      const history = (await getThunderUsageHistory()).reverse();
       setThunderHistory(history);
     } catch (e) {
       console.error('Failed to load Thunder history:', e);
@@ -313,30 +305,22 @@ const DashboardPage = () => {
   const loadStats = async () => {
     try {
       const isAdminLike = profile?.role === "owner" || profile?.role === "admin";
-      const emptySnap = { docs: [] as any[] } as any;
-      // Shared realtime listeners: the first load reads each document once,
-      // later refreshes only pay for documents that changed (was: re-reading
-      // every key/user every 2-5 minutes while the dashboard stayed open).
-      const [usersSnap, keysSnap, topUpSnap] = await Promise.all([
-        // users list is admin-only in Firestore rules — skip for staff to avoid permission-denied
+      const [usersData, allKeys, topUpDocs] = await Promise.all([
+        // revenue/user totals are admin-only
+        isAdminLike ? getAllUsers().catch(() => []) : Promise.resolve([]),
+        adminGetAllKeys().catch(() => []),
         isAdminLike
-          ? liveDocs("users", () => collection(db, "users")).catch(() => emptySnap)
-          : Promise.resolve(emptySnap),
-        liveDocs("keys", () => collection(db, "keys")).catch(() => emptySnap),
-        isAdminLike
-          ? liveDocs("topups-success", () => query(collection(db, "topUpHistory"), where("status", "==", "success"))).catch(() => emptySnap)
-          : Promise.resolve(emptySnap),
+          ? adminGetAllTopUps("success").then((rows) => rows.map((r) => ({ ...r, createdAt: toTimestamp(r.createdAt) }))).catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       // Users
-      const usersData = usersSnap.docs.map((d) => d.data());
       const rb: Record<string, number> = {};
       usersData.forEach((u) => { rb[u.role || "user"] = (rb[u.role || "user"] || 0) + 1; });
       setTotalUsers(usersData.length);
       setRoleBreakdown(rb);
 
       // Keys
-      const allKeys = keysSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       const claimedKeys = allKeys.filter((k: any) => k.claimed);
       const availableKeysArr = allKeys.filter((k: any) => !k.claimed);
       setTotalClaimedKeys(claimedKeys.length);
@@ -392,7 +376,6 @@ const DashboardPage = () => {
 
       // Revenue = only from successful top-ups on the website (actual money in)
       let totalRev = 0;
-      const topUpDocs = topUpSnap.docs.map((d) => d.data());
       topUpDocs.forEach((tu: any) => {
         const amount = tu.amount || 0;
         totalRev += amount;
@@ -520,9 +503,9 @@ const DashboardPage = () => {
         voucher: { count: 0, total: 0 }, giftcode: { count: 0, total: 0 },
         admin: { count: 0, total: 0 }, other: { count: 0, total: 0 },
       };
-      topUpSnap.docs.forEach((d) => {
-        const data = d.data();
-        const method = data.method || "";
+      topUpDocs.forEach((data: any) => {
+        // server-credited rows carry the method in `type` (e.g. "topup_truewallet")
+        const method = String(data.method || data.type || "").replace(/^topup_/, "");
         const amount = data.amount || 0;
         if (method === "truewallet") { tuBreakdown.truewallet.count++; tuBreakdown.truewallet.total += amount; }
         else if (method === "voucher") { tuBreakdown.voucher.count++; tuBreakdown.voucher.total += amount; }

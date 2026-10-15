@@ -77,3 +77,36 @@ ALTER TABLE top_up_history ADD COLUMN error TEXT;
 ALTER TABLE top_up_history ADD COLUMN attempt_id TEXT;
 ALTER TABLE top_up_history ADD COLUMN admin_note TEXT;
 ALTER TABLE top_up_history ADD COLUMN admin_by TEXT;
+
+-- Columns already written by server/claim-keys.ts and spin-wheel.ts on keys
+ALTER TABLE keys ADD COLUMN claimed_by_email TEXT;
+ALTER TABLE keys ADD COLUMN claimed_by_name TEXT;
+ALTER TABLE keys ADD COLUMN claim_message TEXT;
+ALTER TABLE keys ADD COLUMN claim_note TEXT;
+ALTER TABLE keys ADD COLUMN price REAL;
+ALTER TABLE keys ADD COLUMN purchase_type TEXT;
+ALTER TABLE keys ADD COLUMN wheel_id TEXT;
+ALTER TABLE keys ADD COLUMN wheel_prize_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_keys_batch ON keys (batch_id);
+CREATE INDEX IF NOT EXISTS idx_keys_value ON keys (key_value);
+
+-- Archived keys keep who/when claimed
+ALTER TABLE archived_keys ADD COLUMN claimed_by TEXT;
+ALTER TABLE archived_keys ADD COLUMN claimed_by_email TEXT;
+ALTER TABLE archived_keys ADD COLUMN claimed_by_name TEXT;
+ALTER TABLE archived_keys ADD COLUMN claimed_at TEXT;
+ALTER TABLE archived_keys ADD COLUMN claim_note TEXT;
+ALTER TABLE archived_keys ADD COLUMN price REAL;
+ALTER TABLE archived_keys ADD COLUMN purchase_type TEXT;
+
+-- Key import logs: who imported (email) and how
+ALTER TABLE key_import_logs ADD COLUMN imported_by_email TEXT;
+ALTER TABLE key_import_logs ADD COLUMN source TEXT;
+
+-- Daily Thunder slip-API quota snapshots (dashboard chart)
+CREATE TABLE IF NOT EXISTS thunder_usage (
+  date TEXT PRIMARY KEY,
+  used INTEGER NOT NULL DEFAULT 0,
+  remaining INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

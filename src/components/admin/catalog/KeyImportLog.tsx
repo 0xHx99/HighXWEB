@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, ChevronUp, Trash2, ArrowRightLeft, Package, Clock, RefreshCw } from "lucide-react";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, deleteDoc, doc, writeBatch, where, updateDoc, documentId, type QueryDocumentSnapshot } from "firebase/firestore";
+import { adminGetKeyImportLogs, adminDeleteImportLog, adminMoveImportLog } from "@/lib/db";
 import { toast } from "sonner";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { refreshStockCounts } from "@/lib/keyCounts";
@@ -11,8 +10,6 @@ interface ImportLogEntry {
   id: string;
   productId: string;
   durationId: string;
-  keyIds?: string[]; // document ids in `keys` (never the key strings)
-  keys?: string[]; // legacy format, stripped after 7 days
   keyCount: number;
   importedBy: string;
   importedByEmail: string;
@@ -35,32 +32,20 @@ const KeyImportLog = ({ onKeysChanged }: Props) => {
 
   const products = settings.products || [];
 
-  const cleanupOldLogs = async (allLogs: ImportLogEntry[]) => {
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    for (const log of allLogs) {
-      if (log.keys && log.keys.length > 0) {
-        const logTime = new Date(log.importedAt).getTime();
-        if (logTime < cutoff) {
-          try {
-            await updateDoc(doc(db, "keyImportLogs", log.id), { keys: [] });
-            log.keys = [];
-          } catch (e) {
-            console.error("Cleanup log failed:", e);
-          }
-        }
-      }
-    }
-  };
-
   const loadLogs = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "keyImportLogs"), orderBy("importedAt", "desc"));
-      const snap = await getDocs(q);
-      const allLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as ImportLogEntry));
-      // Auto-cleanup: strip keys from logs older than 7 days
-      await cleanupOldLogs(allLogs);
-      setLogs(allLogs);
+      const { logs: rows } = await adminGetKeyImportLogs(undefined, 200);
+      setLogs(rows.map((r) => ({
+        id: r.id,
+        productId: r.productId,
+        durationId: r.durationId,
+        keyCount: Number(r.count || 0),
+        importedBy: r.importedBy || "",
+        importedByEmail: r.importedByEmail || "",
+        importedAt: r.createdAt || "",
+        source: r.source || "manual",
+      })));
     } catch (err) {
       console.error("Failed to load import logs:", err);
     }
@@ -92,30 +77,14 @@ const KeyImportLog = ({ onKeysChanged }: Props) => {
     });
   };
 
-  const hasKeys = (log: ImportLogEntry) => !!(log.keyIds?.length || log.keys?.length);
-
-  // Unclaimed key docs from this import (claimed ones are never touched).
-  const unclaimedDocsOf = async (log: ImportLogEntry): Promise<QueryDocumentSnapshot[]> => {
-    const out: QueryDocumentSnapshot[] = [];
-    if (log.keyIds?.length) {
-      for (let i = 0; i < log.keyIds.length; i += 30) {
-        const snap = await getDocs(query(collection(db, "keys"), where(documentId(), "in", log.keyIds.slice(i, i + 30))));
-        snap.docs.forEach((d) => { if (!d.data().claimed) out.push(d); });
-      }
-    } else {
-      for (const keyVal of log.keys || []) {
-        const snap = await getDocs(query(collection(db, "keys"), where("key", "==", keyVal), where("claimed", "==", false)));
-        out.push(...snap.docs);
-      }
-    }
-    return out;
-  };
+  // Keys are linked to their import by batch_id, so every log can act on its keys.
+  const hasKeys = (log: ImportLogEntry) => log.keyCount > 0;
 
   const handleDeleteBatch = async (log: ImportLogEntry) => {
     if (!hasKeys(log)) {
       // No keys data, just delete the log
       if (!confirm("ข้อมูลคีย์ถูกลบอัตโนมัติแล้ว (เกิน 7 วัน) ต้องการลบ log นี้?")) return;
-      await deleteDoc(doc(db, "keyImportLogs", log.id));
+      await adminDeleteImportLog(log.id, false);
       toast.success("ลบ log สำเร็จ");
       loadLogs();
       return;
@@ -124,14 +93,8 @@ const KeyImportLog = ({ onKeysChanged }: Props) => {
     if (!confirm(`ต้องการลบคีย์ที่เติมรอบนี้ทั้งหมด ${log.keyCount} คีย์? (เฉพาะคีย์ที่ยังไม่ถูกกด)`)) return;
 
     try {
-      const targets = await unclaimedDocsOf(log);
-      for (let i = 0; i < targets.length; i += 450) {
-        const batch = writeBatch(db);
-        targets.slice(i, i + 450).forEach((d) => batch.delete(d.ref));
-        await batch.commit();
-      }
-      const deleted = targets.length;
-      await deleteDoc(doc(db, "keyImportLogs", log.id));
+      // Server deletes only keys from this import that are still unclaimed
+      const deleted = await adminDeleteImportLog(log.id, true);
       toast.success(`ลบ ${deleted} คีย์สำเร็จ (ข้าม ${log.keyCount - deleted} คีย์ที่ถูกกดแล้ว)`);
       loadLogs();
       onKeysChanged();
@@ -149,14 +112,13 @@ const KeyImportLog = ({ onKeysChanged }: Props) => {
     if (!confirm(`ย้ายคีย์ ${log.keyCount} คีย์ไปยัง ${getProductName(moveProductId)} - ${getDurationLabel(moveProductId, moveDurationId)}?`)) return;
 
     try {
-      const targets = await unclaimedDocsOf(log);
-      for (let i = 0; i < targets.length; i += 450) {
-        const batch = writeBatch(db);
-        targets.slice(i, i + 450).forEach((d) => batch.update(d.ref, { productId: moveProductId, durationId: moveDurationId }));
-        await batch.commit();
-      }
-      const moved = targets.length;
-      await updateDoc(doc(db, "keyImportLogs", log.id), { productId: moveProductId, durationId: moveDurationId });
+      const moved = await adminMoveImportLog({
+        id: log.id,
+        productId: moveProductId,
+        durationId: moveDurationId,
+        productName: getProductName(moveProductId),
+        durationLabel: getDurationLabel(moveProductId, moveDurationId),
+      });
       toast.success(`ย้าย ${moved} คีย์สำเร็จ`);
       setMovingLogId(null);
       setMoveProductId("");

@@ -8,13 +8,11 @@ import { KeyRound, RefreshCw, AlertTriangle, CheckCircle, XCircle, Plus, Trash2,
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { db } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, where, writeBatch, addDoc } from "firebase/firestore";
+import { adminGetAllKeys, adminImportKeys, adminDeleteKeys, type KeyDoc } from "@/lib/db";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import KeyImportLog from "@/components/admin/catalog/KeyImportLog";
 import { sendWebhook } from "@/lib/webhookSender";
-import { liveDocs } from "@/lib/liveCollection";
 import { refreshStockCounts } from "@/lib/keyCounts";
 import { keyStockActivityEmbed, keyImportEmbed, keyDeleteEmbed } from "@/lib/webhookTemplates";
 
@@ -62,11 +60,8 @@ const KeyManagementPage = () => {
   const loadKeys = useCallback(async () => {
     setLoading(true);
     try {
-      // Shared listener (same one the dashboard uses): reopening this page or
-      // reloading after an import no longer re-reads every key.
-      const snapshot = await liveDocs("keys", () => collection(db, "keys"));
-      const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as KeyRecord));
-      setKeys(data);
+      const data: KeyDoc[] = await adminGetAllKeys();
+      setKeys(data as KeyRecord[]);
     } catch (err) {
       console.error("Failed to load keys:", err);
       toast.error("ไม่สามารถโหลดคีย์ได้");
@@ -145,48 +140,20 @@ const KeyManagementPage = () => {
 
     setAdding(true);
     try {
-      const chunks = [];
-      for (let i = 0; i < newKeys.length; i += 450) {
-        chunks.push(newKeys.slice(i, i + 450));
-      }
-      const newKeyIds: string[] = [];
-      for (const chunk of chunks) {
-        const batch = writeBatch(db);
-        for (const keyVal of chunk) {
-          const ref = doc(collection(db, "keys"));
-          newKeyIds.push(ref.id);
-          batch.set(ref, {
-            key: keyVal,
-            productId,
-            durationId,
-            claimed: false,
-            createdAt: new Date().toISOString(),
-          });
-        }
-        await batch.commit();
-      }
+      // Server inserts the keys (skipping any that exist) and writes the import log.
+      await adminImportKeys({
+        productId,
+        durationId,
+        keys: newKeys,
+        source: importSource,
+        productName: getProductName(productId),
+        durationLabel: getDurationLabel(productId, durationId),
+      });
 
       toast.success(`เพิ่ม ${newKeys.length} คีย์สำเร็จ${duplicates.length > 0 ? ` (ข้าม ${duplicates.length} คีย์ซ้ำ)` : ""}`);
 
       // Storefront stock counts are cached server-side; recount now.
       refreshStockCounts();
-
-      // Log the import batch. Stores document ids, not the key strings, so
-      // the log never becomes a second copy of sellable keys.
-      try {
-        await addDoc(collection(db, "keyImportLogs"), {
-          productId,
-          durationId,
-          keyIds: newKeyIds,
-          keyCount: newKeys.length,
-          importedBy: user?.uid || "",
-          importedByEmail: user?.email || profile?.email || "",
-          importedAt: new Date().toISOString(),
-          source: importSource,
-        });
-      } catch (logErr) {
-        console.error("Failed to log import:", logErr);
-      }
 
       // Notify webhook (key stock added)
       sendWebhook(settings, "keyImport", [keyImportEmbed({
@@ -416,7 +383,7 @@ const KeyManagementPage = () => {
       onConfirm: async () => {
         try {
           const target = keys.find(k => k.id === keyId);
-          await deleteDoc(doc(db, "keys", keyId));
+          await adminDeleteKeys([keyId]);
           toast.success("ลบคีย์สำเร็จ");
           setKeys((prev) => prev.filter((k) => k.id !== keyId));
           refreshStockCounts();
@@ -459,15 +426,7 @@ const KeyManagementPage = () => {
       onConfirm: async () => {
         setDeleting(true);
         try {
-          const chunks = [];
-          for (let i = 0; i < targetKeys.length; i += 450) {
-            chunks.push(targetKeys.slice(i, i + 450));
-          }
-          for (const chunk of chunks) {
-            const batch = writeBatch(db);
-            chunk.forEach(k => batch.delete(doc(db, "keys", k.id)));
-            await batch.commit();
-          }
+          await adminDeleteKeys(targetKeys.map(k => k.id));
           toast.success(`ลบ ${targetKeys.length} คีย์สำเร็จ`);
           const deletedIds = new Set(targetKeys.map(k => k.id));
           setKeys(prev => prev.filter(k => !deletedIds.has(k.id)));
