@@ -9,10 +9,17 @@ compatibility_date = "2026-09-01"
 binding = "MEDIA"
 bucket_name = "hightxclient-media"
 
+# เพิ่ม Binding ชื่อ "DB" เพื่อให้ตรงกับโค้ดที่เรียก env.DB
 [[d1_databases]]
 binding = "DB"
 database_name = "hightxclient-db"
-database_id = "placeholder-run-wrangler-d1-create-hightxclient-db"
+database_id = "204779dd-e47d-4569-8965-d06fd07c2aef"
+
+# เก็บอันเดิมไว้เผื่อโค้ดส่วนอื่นเรียกใช้
+[[d1_databases]]
+binding = "hightxclient_db"
+database_name = "hightxclient-db"
+database_id = "204779dd-e47d-4569-8965-d06fd07c2aef"
 
 [vars]
 # Public base URL of the R2 bucket (r2.dev subdomain or a custom domain).

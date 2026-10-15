@@ -15,7 +15,7 @@ import { componentTagger } from "lovable-tagger";
 // `dist/index.html` with the OG/Twitter meta tags rewritten.
 // ----------------------------------------------------------------------------
 function prerenderProductOg(): Plugin {
-  const SITE_ORIGIN = (process.env.VITE_SITE_ORIGIN || "https://hightxclient.com").replace(/\/$/, "");
+  const SITE_ORIGIN = (process.env.VITE_SITE_ORIGIN || "https://hightxclient.space").replace(/\/$/, "");
 
   function escapeHtml(s: string): string {
     return String(s)
@@ -158,10 +158,9 @@ export default defineConfig(({ mode }) => ({
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
           if (id.includes("xlsx")) return "vendor-xlsx";
-          if (id.includes("recharts") || id.includes("d3-")) return "vendor-charts";
-          if (id.includes("framer-motion")) return "vendor-motion";
-          if (id.includes("@radix-ui")) return "vendor-radix";
+          // แยกเฉพาะ React, UI และ Radix ให้ปลอดภัย ส่วนกราฟปล่อยรวมใน main bundle เพื่อเลี่ยง ReferenceError
           if (/node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
+          if (id.includes("@radix-ui") || id.includes("framer-motion")) return "vendor-ui";
         },
       },
     },
