@@ -4,7 +4,7 @@
 // - Caller must supply their JWT in body.idToken (or x-internal-secret for cron jobs)
 // - Always returns HTTP 200; status in JSON body.
 
-import { verifyIdToken, getCallerRole, AuthError } from "./_shared/jwtAuth.ts";
+import { verifyIdToken, requestToken, getCallerRole, AuthError } from "./_shared/jwtAuth.ts";
 import { getDoc } from "./_shared/d1.ts";
 
 const corsHeaders = {
@@ -216,7 +216,7 @@ export default async function handler(req: Request): Promise<Response> {
       callerUid = "system";
     } else {
       try {
-        callerUid = (await verifyIdToken(String(body.idToken || ""))).uid;
+        callerUid = (await verifyIdToken(requestToken(req, body))).uid;
       } catch (e) {
         return new Response(JSON.stringify({ ok: false, status: "unauthorized", reason: (e as AuthError)?.message || String(e) }), {
           status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },

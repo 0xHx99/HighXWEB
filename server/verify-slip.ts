@@ -1,4 +1,4 @@
-import { verifyIdToken, AuthError } from "./_shared/jwtAuth.ts";
+import { verifyIdToken, requestToken, AuthError } from "./_shared/jwtAuth.ts";
 import { getDoc, queryDocs } from "./_shared/d1.ts";
 import { creditWallet, recordTopUpAttempt } from "./_shared/wallet.ts";
 import { checkBankReceiver, checkTrueWalletReceiver } from "./_shared/slipMatch.ts";
@@ -372,6 +372,8 @@ export default async function handler(req: Request): Promise<Response> {
 
     // Every call costs Thunder credits, so a valid Firebase login is required
     // (previously best-effort, which let anyone burn the quota).
+    // Accept the bearer header too; handleTopUp reads body.idToken.
+    body.idToken = requestToken(req, body);
     try {
       await verifyIdToken(String(body.idToken || ''));
     } catch (e) {

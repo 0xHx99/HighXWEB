@@ -98,6 +98,14 @@ export async function verifyJwtRequest(req: Request): Promise<{ uid: string; ema
   return verifyIdToken(token);
 }
 
+/** Access token from `body.idToken` (legacy callers) or the Authorization bearer header. */
+export function requestToken(req: Request, body?: { idToken?: unknown } | null): string {
+  const fromBody = body?.idToken ? String(body.idToken) : "";
+  if (fromBody) return fromBody;
+  const auth = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+  return auth.replace(/^Bearer\s+/i, "").trim();
+}
+
 /** Backward-compat alias — existing handlers import this name. */
 export const verifyFirebaseRequest = verifyJwtRequest;
 

@@ -2,7 +2,7 @@
 // Auth: `x-cron-secret: <CRON_SECRET>` (scheduled job) or an admin's
 // access token in body.idToken.
 
-import { verifyIdToken, getCallerRole } from "./_shared/jwtAuth.ts";
+import { verifyIdToken, requestToken, getCallerRole } from "./_shared/jwtAuth.ts";
 import { queryDocs, insertDoc, deleteDoc, newId, runTransaction } from "./_shared/d1.ts";
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -12,9 +12,10 @@ export default async function handler(req: Request): Promise<Response> {
     const CRON_SECRET = Deno.env.get("CRON_SECRET") || "";
     const body = await req.json().catch(() => ({} as any));
     let authorized = !!CRON_SECRET && req.headers.get("x-cron-secret") === CRON_SECRET;
-    if (!authorized && body?.idToken) {
+    const token = requestToken(req, body);
+    if (!authorized && token) {
       try {
-        const { uid } = await verifyIdToken(String(body.idToken));
+        const { uid } = await verifyIdToken(token);
         authorized = ["owner", "admin"].includes(await getCallerRole(uid));
       } catch { /* not authorized */ }
     }
