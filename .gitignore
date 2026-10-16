@@ -38,3 +38,8 @@ service-account.json
 
 setup.config.json
 *-firebase-adminsdk-*.json
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/
+temp/
