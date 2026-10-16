@@ -7,7 +7,8 @@ import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import logo from "@/assets/logo.png";
 
 interface Props {
-  stats: { users: number; stock: number; sales: number };
+  /** null while loading or if the stats API failed — rendered as "—". */
+  stats: { users: number; stock: number; sales: number } | null;
   productsCount: number;
 }
 
@@ -103,11 +104,11 @@ const HomeV2Hero = ({ stats, productsCount }: Props) => {
   };
 
   const statCards = [
-    { icon: Users, label: "ผู้ใช้งาน", value: stats.users, unit: "คน" },
+    { icon: Users, label: "ผู้ใช้งาน", value: stats?.users, unit: "คน" },
     { icon: Package, label: "สินค้า", value: productsCount, unit: "รายการ" },
-    { icon: Boxes, label: "คลังสินค้า", value: stats.stock, unit: "ชิ้น" },
-    { icon: ShoppingCart, label: "ขายแล้ว", value: stats.sales, unit: "ชิ้น" },
-  ];
+    { icon: Boxes, label: "คลังสินค้า", value: stats?.stock, unit: "ชิ้น" },
+    { icon: ShoppingCart, label: "ขายแล้ว", value: stats?.sales, unit: "ชิ้น" },
+  ].map((s) => ({ ...s, display: s.value == null ? "—" : s.value.toLocaleString() }));
 
   const pos = settings.statsPosition || "top";
   const isSide = pos === "left" || pos === "right";
@@ -130,7 +131,7 @@ const HomeV2Hero = ({ stats, productsCount }: Props) => {
             {s.label}
           </div>
           <div className="relative mt-1 flex items-baseline gap-1">
-            <span className="v2-stat-num text-lg xl:text-xl leading-none">{s.value.toLocaleString()}</span>
+            <span className="v2-stat-num text-lg xl:text-xl leading-none">{s.display}</span>
             <span className="text-[10px] text-muted-foreground">{s.unit}</span>
           </div>
         </motion.div>
@@ -232,7 +233,7 @@ const HomeV2Hero = ({ stats, productsCount }: Props) => {
               {s.label}
             </div>
             <div className="relative mt-3 flex items-baseline gap-1.5">
-              <span className="v2-stat-num text-2xl sm:text-3xl lg:text-4xl">{s.value.toLocaleString()}</span>
+              <span className="v2-stat-num text-2xl sm:text-3xl lg:text-4xl">{s.display}</span>
               <span className="text-xs text-muted-foreground">{s.unit}</span>
             </div>
             <div className="relative mt-2 v2-underline" />
