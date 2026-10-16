@@ -230,8 +230,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Initialize Google Identity Services
   useEffect(() => {
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
-    if (!clientId) return;
+    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
+    // VITE_* is baked in at build time; a missing or placeholder value would make
+    // GSI log "client ID not found" on every page, so skip Google Sign-In instead.
+    if (!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+      if (clientId) console.warn("[auth] VITE_GOOGLE_CLIENT_ID is not a valid OAuth client ID; Google Sign-In disabled");
+      return;
+    }
     const init = () => {
       window.google?.accounts.id.initialize({
         client_id: clientId,

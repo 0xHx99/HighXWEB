@@ -27,3 +27,6 @@ MEDIA_PUBLIC_URL = "https://pub-db084d0d8c2b41feb028cf82bd2d4487.r2.dev"
 # JWT_SECRET is a secret, not a var: `npm run setup` sets it with
 # `wrangler pages secret put JWT_SECRET`. For `wrangler pages dev`, put
 # JWT_SECRET=<openssl rand -hex 32> in .dev.vars (git-ignored).
+# Same value as VITE_GOOGLE_CLIENT_ID in .env; server/auth.ts checks Google
+# ID tokens' `aud` against it (left empty = check skipped).
+# GOOGLE_CLIENT_ID = "1234567890-abc123.apps.googleusercontent.com"

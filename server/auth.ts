@@ -269,6 +269,9 @@ export default async function handler(req: Request): Promise<Response> {
       if (!r.ok) throw new AuthError("invalid Google token");
       const g = await r.json() as Record<string, string>;
       if (!g.sub || !g.email) throw new AuthError("invalid Google token payload");
+      // Reject ID tokens issued to other apps (set GOOGLE_CLIENT_ID in wrangler.toml [vars]).
+      const expectedAud = Deno.env.get("GOOGLE_CLIENT_ID");
+      if (expectedAud && g.aud !== expectedAud) throw new AuthError("invalid Google token audience");
 
       let existing = await queryDocs("users", [["google_id", "=", g.sub]]);
       let user = existing[0];
