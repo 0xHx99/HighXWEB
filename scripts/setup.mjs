@@ -74,7 +74,8 @@ function setTomlVar(file, key, value) {
 const WRANGLER = "npx wrangler";
 
 async function main() {
-  const cfg = fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) : {};
+  // replace() strips a BOM left by Windows editors / PowerShell, which JSON.parse rejects
+  const cfg = fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, "")) : {};
   const save = () => fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
 
   console.log(c.b("\n🚀 HightXClient Auto Setup") + (DEPLOY_ONLY ? " (deploy only)" : ""));
