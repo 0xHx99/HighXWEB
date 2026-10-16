@@ -3,9 +3,9 @@
 // (no CORS, no separate API host). Handlers are imported lazily so each one
 // only initialises after installEnv() has exposed this request's env.
 
-import { installEnv, type Bindings } from "../../server/_shared/runtime";
+import { installEnv, type Bindings, type RequestCtx } from "../../server/_shared/runtime";
 
-const handlers: Record<string, () => Promise<{ default: (req: Request) => Promise<Response> }>> = {
+const handlers: Record<string, () => Promise<{ default: (req: Request, ctx: RequestCtx) => Promise<Response> }>> = {
   "auth": () => import("../../server/auth"),
   "db": () => import("../../server/db"),
   "admin-reset-password": () => import("../../server/admin-reset-password"),
@@ -27,10 +27,10 @@ const handlers: Record<string, () => Promise<{ default: (req: Request) => Promis
   "verify-slip": () => import("../../server/verify-slip"),
 };
 
-export const onRequest = async (ctx: { request: Request; env: Bindings; params: { fn?: string } }) => {
+export const onRequest = async (ctx: { request: Request; env: Bindings; params: { fn?: string }; waitUntil(p: Promise<unknown>): void }) => {
   const load = handlers[String(ctx.params.fn || "")];
   if (!load) return new Response(JSON.stringify({ success: false, error: "not found" }), { status: 404, headers: { "Content-Type": "application/json" } });
   installEnv(ctx.env);
   const mod = await load();
-  return mod.default(ctx.request);
+  return mod.default(ctx.request, { waitUntil: (p) => ctx.waitUntil(p) });
 };

@@ -37,6 +37,10 @@ export interface R2BucketLike {
   delete(key: string): Promise<void>;
 }
 
+/** Per-request context passed to handlers. waitUntil keeps work alive after
+ *  the client disconnects (Workers cancel in-flight work otherwise). */
+export interface RequestCtx { waitUntil(p: Promise<unknown>): void }
+
 let bindings: Bindings = {};
 
 export function installEnv(env: Bindings) {

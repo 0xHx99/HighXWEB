@@ -4,13 +4,30 @@
 //
 // Body: { voucherCode: string }
 // Auth: Authorization: Bearer <JWT access token>
-// Returns: { success: boolean, amount?: number, message: string }
+// Returns: { success: boolean, amount?: number, message: string, code?: string }
+//
+// Redeeming is irreversible and happens outside D1, so the flow is built to
+// never lose a redeemed voucher:
+//   1. processed_slips says it's already credited  → answer idempotently.
+//   2. Claim the voucher in voucher_claims (one in-flight attempt per voucher).
+//   3. Redeem with TrueMoney, then credit (retried; idempotent on processed_slips).
+//   4. The whole thing runs under waitUntil, so a client disconnect can't
+//      cancel it between the redeem and the credit.
+//   5. If an earlier attempt redeemed but never credited, TrueMoney now says
+//      VOUCHER_OUT_OF_STOCK; when its ticket list shows the shop's number got
+//      the money, the claimant is credited, otherwise it goes to admin review.
 
 import { verifyJwtRequest, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
-import { creditWallet, recordTopUpAttempt } from "./_shared/wallet.ts";
+import { creditWallet, processedRef, recordTopUpAttempt } from "./_shared/wallet.ts";
 import { getDoc } from "./_shared/d1.ts";
+import { getBindings, type RequestCtx } from "./_shared/runtime.ts";
+import { classifyRedeem, findShopTicket, normalizeMobile, ownerNameOf, parseVoucherCode } from "./_shared/angpao.ts";
 
-const TRUEMONEY_BASE = "https://gift.truemoney.com/campaign/vouchers";
+// Overridable only so local tests can point at a fake TrueMoney.
+const truemoneyBase = () => (Deno.env.get("TRUEMONEY_GIFT_BASE") || "https://gift.truemoney.com/campaign/vouchers").replace(/\/+$/, "");
+/** A pending claim older than this is treated as a crashed attempt. */
+const STALE_MS = 90_000;
+const CREDIT_TRIES = 3;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -18,19 +35,9 @@ const json = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-function parseVoucherCode(raw: string): string | null {
-  if (!raw) return null;
-  const s = raw.trim();
-  const fromQuery = s.split("v=")[1];
-  const candidate = (fromQuery || s).match(/[0-9A-Za-z]{12,40}/);
-  return candidate ? candidate[0] : null;
-}
-
-function normalizeMobile(raw: string): string | null {
-  const digits = String(raw || "").replace(/\D/g, "");
-  if (digits.length !== 10 || !digits.startsWith("0")) return null;
-  return digits;
-}
+const db = () => getBindings().DB!;
+const NOW = () => new Date().toISOString();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ─── Rate limit (per IP, 5/min) ───
 const rl = new Map<string, { count: number; resetAt: number }>();
@@ -41,11 +48,206 @@ function allowRate(ip: string): boolean {
   return ++e.count <= 5;
 }
 
-export default async function handler(req: Request): Promise<Response> {
+// ─── Voucher claim lock ───
+type Claim = { voucher_code: string; user_id: string; status: string; amount: number | null; updated_at: string };
+
+type Acquired = { ok: true; priorAttempt: boolean } | { ok: false; res: Response };
+
+const busy = (message: string, code = "IN_PROGRESS") => ({ ok: false as const, res: json({ success: false, message, code }, 409) });
+
+async function acquireClaim(code: string, uid: string): Promise<Acquired> {
+  const now = NOW();
+  const existing = await db().prepare("SELECT * FROM voucher_claims WHERE voucher_code = ?").bind(code).first<Claim>();
+
+  if (!existing) {
+    const r = await db().prepare(
+      "INSERT INTO voucher_claims (voucher_code, user_id, status, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?) ON CONFLICT (voucher_code) DO NOTHING",
+    ).bind(code, uid, now, now).run();
+    return r.meta.changes ? { ok: true, priorAttempt: false } : busy("ซองนี้กำลังถูกดำเนินการอยู่ กรุณารอสักครู่แล้วตรวจสอบยอดเงิน");
+  }
+
+  const mine = existing.user_id === uid;
+  const stale = Date.now() - Date.parse(existing.updated_at) > STALE_MS;
+  let priorAttempt: boolean;
+  switch (existing.status) {
+    case "rejected": priorAttempt = false; break; // nothing was redeemed — anyone may try
+    case "uncertain": if (!mine) return busy("ซองนี้อยู่ระหว่างตรวจสอบ กรุณาติดต่อแอดมิน", "PENDING_REVIEW"); priorAttempt = true; break;
+    case "pending":
+      if (!stale) return busy("ซองนี้กำลังถูกดำเนินการอยู่ กรุณารอสักครู่แล้วตรวจสอบยอดเงิน");
+      if (!mine) return busy("ซองนี้อยู่ระหว่างตรวจสอบ กรุณาติดต่อแอดมิน", "PENDING_REVIEW");
+      priorAttempt = true; break;
+    case "review": return busy("ซองนี้รับเข้าร้านแล้ว อยู่ระหว่างให้แอดมินตรวจสอบและเติมเครดิต", "PENDING_REVIEW");
+    default: // credited (processed_slips normally answers this first)
+      return { ok: false, res: json({ success: false, message: "ซองนี้ถูกใช้เติมเงินไปแล้ว", code: "DUPLICATE" }) };
+  }
+
+  // Compare-and-swap on updated_at so two retries can't both take over.
+  const r = await db().prepare(
+    "UPDATE voucher_claims SET user_id = ?, status = 'pending', error = NULL, attempts = attempts + 1, updated_at = ? WHERE voucher_code = ? AND status = ? AND updated_at = ?",
+  ).bind(uid, now, code, existing.status, existing.updated_at).run();
+  return r.meta.changes ? { ok: true, priorAttempt } : busy("ซองนี้กำลังถูกดำเนินการอยู่ กรุณารอสักครู่แล้วตรวจสอบยอดเงิน");
+}
+
+async function setClaim(code: string, status: string, fields: { amount?: number; ledgerId?: string; error?: string } = {}) {
+  try {
+    await db().prepare(
+      "UPDATE voucher_claims SET status = ?, amount = COALESCE(?, amount), ledger_id = COALESCE(?, ledger_id), error = ?, updated_at = ? WHERE voucher_code = ?",
+    ).bind(status, fields.amount ?? null, fields.ledgerId ?? null, fields.error ?? null, NOW(), code).run();
+  } catch (e) {
+    console.error("[redeem-angpao] setClaim failed:", code, status, e);
+  }
+}
+
+// ─── Main flow ───
+async function redeem(uid: string, userEmail: string, voucherCode: string): Promise<Response> {
+  const already = await processedRef(voucherCode);
+  if (already) {
+    return already.user_id === uid
+      ? json({ success: true, alreadyCredited: true, amount: already.amount, message: `ซองนี้เติมเข้ากระเป๋าของคุณแล้ว ฿${Number(already.amount).toLocaleString()}` })
+      : json({ success: false, message: "ซองนี้ถูกใช้เติมเงินไปแล้ว", code: "DUPLICATE" });
+  }
+
+  // Read shop's TrueWallet phone from site settings
+  let shopPhone = "";
+  try {
+    const settingsRow = await getDoc("site_settings", "site");
+    if (settingsRow?.data) {
+      const s = typeof settingsRow.data === "object" ? settingsRow.data as any : JSON.parse(String(settingsRow.data));
+      shopPhone = String(s.truewalletPhone || "");
+    }
+  } catch {
+    return json({ success: false, message: "อ่านการตั้งค่าร้านไม่สำเร็จ" }, 500);
+  }
+  const mobile = normalizeMobile(shopPhone);
+  if (!mobile) return json({ success: false, message: "เบอร์โทร TrueWallet ไม่ถูกต้อง (ต้อง 10 หลัก ขึ้นต้นด้วย 0)" }, 400);
+
+  // Claim before touching TrueMoney. If D1 is down we stop here, before any
+  // money moves.
+  const claim = await acquireClaim(voucherCode, uid);
+  if (!claim.ok) return claim.res;
+
+  // ── Redeem with TrueMoney ──
+  let twJson: any;
+  try {
+    const twResp = await fetch(`${truemoneyBase()}/${voucherCode}/redeem`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+      },
+      body: JSON.stringify({ mobile, voucher_hash: voucherCode }),
+    });
+    twJson = await twResp.json().catch(() => ({}));
+  } catch (e) {
+    // The request may or may not have reached TrueMoney. Keep the claim with
+    // this user so their retry can recover it.
+    const msg = e instanceof Error ? e.message : String(e);
+    await setClaim(voucherCode, "uncertain", { error: `network: ${msg}` });
+    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: `network: ${msg}` });
+    return json({ success: false, message: "เชื่อมต่อ TrueMoney ไม่สำเร็จ กรุณากดเติมเงินด้วยซองเดิมอีกครั้ง", code: "RETRY" }, 502);
+  }
+
+  const outcome = classifyRedeem(twJson);
+  const ownerName = ownerNameOf(twJson);
+
+  if (outcome.kind === "success") {
+    if (outcome.amount <= 0) return toReview(uid, voucherCode, mobile, 0, "zero_amount");
+    return credit(uid, userEmail, voucherCode, mobile, outcome.amount, ownerName, false);
+  }
+
+  if (outcome.kind === "rejected") {
+    await setClaim(voucherCode, "rejected", { error: outcome.code });
+    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: outcome.code, message: outcome.message });
+    return json({ success: false, message: outcome.message, code: outcome.code });
+  }
+
+  if (outcome.kind === "unknown") {
+    await setClaim(voucherCode, "uncertain", { error: outcome.code });
+    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: outcome.code, message: outcome.message });
+    return json({ success: false, message: `${outcome.message} — กรุณากดเติมเงินด้วยซองเดิมอีกครั้ง`, code: "RETRY" }, 502);
+  }
+
+  // VOUCHER_OUT_OF_STOCK: did the shop get this money without crediting anyone?
+  const ticket = findShopTicket(twJson, mobile);
+  if (ticket && claim.priorAttempt) {
+    // This user's earlier attempt redeemed it and died before crediting.
+    return credit(uid, userEmail, voucherCode, mobile, ticket.amount, ownerName, true);
+  }
+  if (ticket || claim.priorAttempt) {
+    // Shop received it but we can't tie it to this user automatically.
+    return toReview(uid, voucherCode, mobile, ticket?.amount ?? 0, ticket ? "redeemed_without_claim" : "out_of_stock_after_attempt");
+  }
+  await setClaim(voucherCode, "rejected", { error: outcome.code });
+  recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: outcome.code, message: "ซองนี้ถูกใช้หมดแล้ว" });
+  return json({ success: false, message: "ซองนี้ถูกใช้หมดแล้ว", code: outcome.code });
+}
+
+/** Credit a redeemed voucher. Retries transient D1 errors; idempotent on processed_slips. */
+async function credit(uid: string, email: string, code: string, mobile: string, amount: number, ownerName: string, recovered: boolean): Promise<Response> {
+  let lastErr = "";
+  for (let i = 0; i < CREDIT_TRIES; i++) {
+    if (i) await sleep(300 * i);
+    try {
+      const result = await creditWallet({
+        uid,
+        email,
+        userName: "",
+        amount,
+        gross: amount,
+        type: "topup_voucher",
+        method: "voucher",
+        refId: code,
+        description: `เติมเงินซองอั่งเปาจาก ${ownerName}${recovered ? " (กู้คืนอัตโนมัติ)" : ""}`,
+        meta: { ownerName, mobile, recovered },
+        history: { ownerName, mobile, recovered },
+      });
+      if (result.ok) {
+        await setClaim(code, "credited", { amount, ledgerId: result.ledgerId });
+        return json({ success: true, amount, ownerName, recovered, balanceAfter: result.balanceAfter, message: `เติมเงิน ฿${amount.toLocaleString()} สำเร็จ` });
+      }
+      if (result.code === "DUPLICATE_REF") {
+        // An earlier try may have committed before its response was lost.
+        const row = await processedRef(code);
+        if (row?.user_id === uid) {
+          await setClaim(code, "credited", { amount: row.amount, ledgerId: row.ledger_id });
+          return json({ success: true, alreadyCredited: true, amount: row.amount, ownerName, message: `เติมเงิน ฿${Number(row.amount).toLocaleString()} สำเร็จ` });
+        }
+        await setClaim(code, "credited", { error: "credited_to_other_user" });
+        return json({ success: false, message: "ซองนี้ถูกใช้เติมเงินไปแล้ว", code: "DUPLICATE" });
+      }
+      lastErr = result.code;
+      break; // BAD_AMOUNT won't fix itself
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : String(e);
+      console.error(`[redeem-angpao] credit attempt ${i + 1} failed:`, lastErr);
+    }
+  }
+  return toReview(uid, code, mobile, amount, lastErr || "credit_failed");
+}
+
+/** Redeemed but not credited: park it for an admin (Manual review queue). */
+async function toReview(uid: string, code: string, mobile: string, amount: number, error: string): Promise<Response> {
+  await setClaim(code, "review", { amount, error });
+  // One review row per voucher, or an admin could approve it twice.
+  const open = await db().prepare("SELECT id FROM top_up_history WHERE ref_id = ? AND status = 'failed_after_redeem' AND source = 'server' LIMIT 1")
+    .bind(code).first().catch(() => null);
+  if (!open) {
+    await recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: code, mobile, status: "failed_after_redeem", amount, credit_amount: amount, error });
+  }
+  return json({
+    success: false,
+    message: "รับซองเข้าร้านแล้ว แต่ระบบยังเติมเครดิตไม่สำเร็จ — ส่งเรื่องให้แอดมินตรวจสอบแล้ว กรุณาแจ้งแอดมินพร้อมรหัสซอง",
+    code: "PENDING_REVIEW",
+    amount,
+  }, 202);
+}
+
+export default async function handler(req: Request, ctx?: RequestCtx): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ success: false, message: "Method not allowed" }, 405);
 
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   if (!allowRate(ip)) return json({ success: false, message: "คำขอมากเกินไป กรุณารอสักครู่" }, 429);
 
   let body: { voucherCode?: string };
@@ -64,102 +266,11 @@ export default async function handler(req: Request): Promise<Response> {
   const voucherCode = parseVoucherCode(body.voucherCode || "");
   if (!voucherCode) return json({ success: false, message: "ลิงก์/รหัสซองอั่งเปาไม่ถูกต้อง" }, 400);
 
-  // Read shop's TrueWallet phone from site settings
-  let shopPhone = "";
-  try {
-    const settingsRow = await getDoc("site_settings", "site");
-    if (settingsRow?.data) {
-      const s = typeof settingsRow.data === "object" ? settingsRow.data as any : JSON.parse(String(settingsRow.data));
-      shopPhone = String(s.truewalletPhone || "");
-    }
-  } catch (e) {
-    return json({ success: false, message: "อ่านการตั้งค่าร้านไม่สำเร็จ" }, 500);
-  }
-
-  const mobile = normalizeMobile(shopPhone);
-  if (!mobile) return json({ success: false, message: "เบอร์โทร TrueWallet ไม่ถูกต้อง (ต้อง 10 หลัก ขึ้นต้นด้วย 0)" }, 400);
-
-  // ── Redeem with TrueMoney ──
-  let twResp: Response;
-  let twJson: any;
-  try {
-    twResp = await fetch(`${TRUEMONEY_BASE}/${voucherCode}/redeem`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-      },
-      body: JSON.stringify({ mobile, voucher_hash: voucherCode }),
-    });
-    twJson = await twResp.json().catch(() => ({}));
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: `network: ${msg}` });
-    return json({ success: false, message: `เชื่อมต่อ TrueMoney ไม่สำเร็จ: ${msg}` }, 502);
-  }
-
-  const status: string = (twJson?.status?.code || "").toString().toUpperCase();
-  if (status !== "SUCCESS") {
-    const codeMap: Record<string, string> = {
-      VOUCHER_OUT_OF_STOCK: "ซองนี้ถูกใช้หมดแล้ว",
-      VOUCHER_NOT_FOUND: "ไม่พบซองอั่งเปานี้",
-      VOUCHER_EXPIRED: "ซองอั่งเปาหมดอายุแล้ว",
-      VOUCHER_NOT_ACTIVE: "ซองนี้ยังไม่เริ่มใช้งาน",
-      USER_NOT_FOUND: "ไม่พบบัญชี TrueWallet ของเบอร์นี้",
-      TARGET_USER_NOT_FOUND: "ไม่พบบัญชี TrueWallet ของเบอร์นี้",
-      CANNOT_GET_OWN_VOUCHER: "ไม่สามารถรับซองของตัวเองได้",
-      INTERNAL_ERROR: "ระบบ TrueMoney ขัดข้อง กรุณาลองใหม่",
-    };
-    const msg = codeMap[status] || twJson?.status?.message || `เกิดข้อผิดพลาด: ${status || "UNKNOWN"}`;
-    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: status, message: msg });
-    return json({ success: false, message: msg, code: status }, 200);
-  }
-
-  const amount =
-    Number(twJson?.data?.my_ticket?.amount_baht) ||
-    Number(twJson?.data?.voucher?.amount_baht) ||
-    Number(twJson?.data?.amount_baht) ||
-    0;
-  const ownerName =
-    twJson?.data?.voucher?.member_full_name ||
-    twJson?.data?.owner_full_name ||
-    "-";
-
-  if (!amount || amount <= 0) {
-    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed", error: "zero_amount" });
-    return json({ success: false, message: "รับซองสำเร็จแต่ไม่พบยอดเงิน กรุณาแจ้งแอดมิน" }, 200);
-  }
-
-  // ── Credit wallet atomically via D1 ──
-  try {
-    const result = await creditWallet({
-      uid,
-      email: userEmail,
-      userName: "",
-      amount,
-      gross: amount,
-      type: "topup_voucher",
-      method: "voucher",
-      refId: voucherCode,
-      description: `เติมเงินซองอั่งเปาจาก ${ownerName}`,
-      meta: { ownerName, mobile },
-      history: { ownerName, mobile },
-    });
-
-    if (!result.ok) {
-      if (result.code === "DUPLICATE_REF") {
-        return json({ success: false, message: "ซองนี้ถูกใช้เติมเงินไปแล้ว", code: "DUPLICATE", amount }, 200);
-      }
-      recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed_after_redeem", amount, error: result.code });
-      return json({ success: false, message: "รับซองสำเร็จแต่เครดิตเข้ากระเป๋าไม่สำเร็จ กรุณาแจ้งแอดมินพร้อมรหัสซอง", code: "CREDIT_FAILED", amount }, 500);
-    }
-
-    return json({ success: true, amount, ownerName, balanceAfter: result.balanceAfter, message: `เติมเงิน ฿${amount.toLocaleString()} สำเร็จ` }, 200);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error("[redeem-angpao] credit failed:", msg);
-    recordTopUpAttempt({ method: "voucher", user_id: uid, ref_id: voucherCode, mobile, status: "failed_after_redeem", amount, error: msg });
-    return json({ success: false, message: "รับซองสำเร็จแต่เครดิตเข้ากระเป๋าไม่สำเร็จ กรุณาแจ้งแอดมินพร้อมรหัสซอง", code: "CREDIT_FAILED", amount }, 500);
-  }
+  const work = redeem(uid, userEmail, voucherCode).catch((e) => {
+    console.error("[redeem-angpao] unexpected:", e);
+    return json({ success: false, message: "ระบบขัดข้อง กรุณาตรวจสอบยอดเงินก่อนลองใหม่อีกครั้ง", code: "RETRY" }, 500);
+  });
+  // Finish redeem + credit even if the browser goes away mid-request.
+  ctx?.waitUntil(work);
+  return work;
 }

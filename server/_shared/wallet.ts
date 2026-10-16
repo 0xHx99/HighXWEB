@@ -74,22 +74,35 @@ export async function creditWallet(input: CreditInput): Promise<CreditResult> {
 
   try {
     await db.batch([walletStmt, ledgerStmt, slipStmt, histStmt]);
-
-    // Read actual balances after atomic write for accurate ledger values.
-    const w = await db.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(input.uid).first<{ balance: number }>();
-    const after = Number(w?.balance ?? input.amount);
-    const before = after - input.amount;
-    // Backfill balance_before/after in the ledger row we just wrote.
-    await db.prepare("UPDATE wallet_ledger SET balance_before = ?, balance_after = ? WHERE id = ?")
-      .bind(before, after, ledgerId).run();
-
-    return { ok: true, balanceBefore: before, balanceAfter: after, ledgerId };
   } catch (e: any) {
     if (String(e?.message).includes("UNIQUE constraint failed: processed_slips")) {
       return { ok: false, code: "DUPLICATE_REF" };
     }
     throw e;
   }
+
+  // The credit is committed. Everything below is cosmetic, so it must never
+  // turn a successful credit into an error (callers would report "credit
+  // failed" and an admin could approve the same money twice).
+  let after = NaN;
+  try {
+    const w = await db.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(input.uid).first<{ balance: number }>();
+    after = Number(w?.balance);
+    if (Number.isFinite(after)) {
+      await db.prepare("UPDATE wallet_ledger SET balance_before = ?, balance_after = ? WHERE id = ?")
+        .bind(after - input.amount, after, ledgerId).run();
+    }
+  } catch (e) {
+    console.warn("creditWallet: balance backfill failed", e);
+  }
+  if (!Number.isFinite(after)) after = input.amount;
+  return { ok: true, balanceBefore: after - input.amount, balanceAfter: after, ledgerId };
+}
+
+/** Who a ref was credited to, if it was. */
+export async function processedRef(refId: string): Promise<{ user_id: string; amount: number; ledger_id: string } | null> {
+  return d().prepare("SELECT user_id, amount, ledger_id FROM processed_slips WHERE ref_id = ?")
+    .bind(guardId(refId)).first<{ user_id: string; amount: number; ledger_id: string }>();
 }
 
 // Caller key → top_up_history column. Anything else is kept in `meta`.
