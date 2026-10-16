@@ -27,6 +27,7 @@ const AdminLayoutTab = lazy(() => import("@/components/admin/main/AdminLayoutTab
 const AdminMusicTab = lazy(() => import("@/components/admin/main/AdminMusicTab"));
 const AdminLegalTab = lazy(() => import("@/components/admin/main/AdminLegalTab"));
 const AdminKeysTab = lazy(() => import("@/components/admin/catalog/AdminKeysTab"));
+const AdminStockManagerTab = lazy(() => import("@/components/admin/catalog/AdminStockManagerTab"));
 const AdminQuickNavTab = lazy(() => import("@/components/admin/catalog/AdminQuickNavTab"));
 const AdminServicesTab = lazy(() => import("@/components/admin/catalog/AdminServicesTab"));
 const AdminWheelsTab = lazy(() => import("@/components/admin/catalog/AdminWheelsTab"));
@@ -92,6 +93,7 @@ export const TAB_RENDERERS: Record<string, (e: AdminTabEnv) => ReactNode> = {
   services: (e) => <AdminServicesTab {...settingsProps(e)} />,
   quicknav: (e) => <AdminQuickNavTab {...settingsProps(e)} />,
   keys: (e) => <AdminKeysTab {...settingsProps(e)} />,
+  stock: (e) => <AdminStockManagerTab {...settingsProps(e)} />,
   wheels: (e) => <AdminWheelsTab {...settingsProps(e)} />,
   wheelclaims: () => <AdminWheelClaimsTab />,
   discount: (e) => <AdminDiscountTab {...settingsProps(e)} />,

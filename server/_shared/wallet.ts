@@ -23,7 +23,8 @@ export interface CreditInput {
 }
 
 export type CreditResult =
-  | { ok: true; balanceBefore: number; balanceAfter: number; ledgerId: string }
+  // code?: never keeps `result.code` readable under non-strict configs (the app tsconfig type-checks server code imported by tests).
+  | { ok: true; balanceBefore: number; balanceAfter: number; ledgerId: string; code?: never }
   | { ok: false; code: "DUPLICATE_REF" | "BAD_AMOUNT" | "BUSY" };
 
 export const guardId = (ref: string) => String(ref).replace(/[\/#?\[\]*`.]/g, "_").slice(0, 400);

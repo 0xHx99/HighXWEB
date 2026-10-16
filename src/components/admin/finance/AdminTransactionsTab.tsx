@@ -1,226 +1,252 @@
-import { useState, useEffect } from "react";
-import { RotateCcw, Trash2 } from "lucide-react";
-import { AdminTabProps } from "../shared/AdminTabProps";
-import { adminGetTopUpHistory, adminGetWalletTransactions, toTopUpDoc } from "@/lib/db";
+// Transactions & top-up history. Top-ups are paged and filtered on the server
+// (status group: Pending / Completed / Rejected, method, date range, search);
+// purchases are the newest wallet transactions, searched in the browser.
+
+import { useCallback, useEffect, useState } from "react";
+import { FileDown, Receipt, RefreshCw, ShoppingCart, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
+import type { AdminTabProps } from "../shared/AdminTabProps";
+import { adminGetTopUpHistory, adminGetWalletTransactions, toTopUpDoc, type TopUpSummary } from "@/lib/db";
 import { cleanupOldTopUpHistory } from "@/lib/activityLogger";
+import { downloadCSV } from "@/lib/csvExport";
+import { cn } from "@/lib/utils";
+import { AdminBadge, AdminDataTable, AdminPageHeader, type AdminColumn, type BadgeTone } from "../ui/AdminDataTable";
+import { useTableState } from "../ui/useTableState";
+import { baht, formatAdminDate, topUpStatusGroup, type PurchaseRow, type TopUpRow } from "@/lib/adminTables";
 
-const AdminTransactionsTab = ({ form }: AdminTabProps) => {
-  const [allTopUps, setAllTopUps] = useState<any[]>([]);
-  const [allPurchases, setAllPurchases] = useState<any[]>([]);
-  const [txLoading, setTxLoading] = useState(false);
-  const [txUserSearch, setTxUserSearch] = useState("");
-  const [txMethodFilter, setTxMethodFilter] = useState("all");
-  const [cleaningUp, setCleaningUp] = useState(false);
+const METHODS: Record<string, { label: string; tone: BadgeTone }> = {
+  bank: { label: "สลิปธนาคาร", tone: "success" },
+  truewallet: { label: "TrueWallet", tone: "warning" },
+  voucher: { label: "ซองอั่งเปา", tone: "danger" },
+  giftcode: { label: "Gift Code", tone: "info" },
+  admin: { label: "Admin", tone: "primary" },
+};
 
-  const loadAllTransactions = async () => {
-    setTxLoading(true);
-    try {
-      const { topups } = await adminGetTopUpHistory({ limit: 200 });
-      // admin-topup-history already camelCases; toTopUpDoc flattens meta + wraps dates
-      setAllTopUps(topups.map(toTopUpDoc));
-      try {
-        setAllPurchases(await adminGetWalletTransactions(200));
-      } catch { setAllPurchases([]); }
-    } catch (err) { console.error(err); }
-    finally { setTxLoading(false); }
-  };
+const STATUS_UI = {
+  pending: { label: "รอดำเนินการ", tone: "warning" as BadgeTone },
+  completed: { label: "สำเร็จ", tone: "success" as BadgeTone },
+  rejected: { label: "ไม่สำเร็จ / ปฏิเสธ", tone: "danger" as BadgeTone },
+};
 
-  useEffect(() => { loadAllTransactions(); }, []);
-
-  const formatDate = (ts: any) => {
-    if (!ts) return "-";
-    const d = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
-    return d.toLocaleDateString("th-TH", { day: "2-digit", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" });
-  };
-
-  const methodLabel = (m: string) => {
-    switch (m) {
-      case "truewallet": return { text: "TrueWallet", cls: "bg-orange-500/20 text-orange-400" };
-      case "voucher": return { text: "ซอง", cls: "bg-red-500/20 text-red-400" };
-      case "giftcode": return { text: "Gift Code", cls: "bg-blue-500/20 text-blue-400" };
-      case "admin": return { text: "Admin", cls: "bg-purple-500/20 text-purple-400" };
-      case "bank": return { text: "ธนาคาร", cls: "bg-emerald-500/20 text-emerald-400" };
-      default: return { text: "สลิป", cls: "bg-emerald-500/20 text-emerald-400" };
-    }
-  };
-
-  const successTopUps = allTopUps.filter(t => t.status === "success");
-  const totalTopUp = successTopUps.reduce((s: number, t: any) => s + (t.amount || 0), 0);
-  const totalPurchase = allPurchases.reduce((s: number, t: any) => s + (t.amount || 0), 0);
-
-  const dailyData: Record<string, { topup: number; purchase: number }> = {};
-  successTopUps.forEach((t: any) => {
-    const date = t.createdAt?.toDate ? t.createdAt.toDate().toLocaleDateString("th-TH", { day: "2-digit", month: "short" }) : "-";
-    if (!dailyData[date]) dailyData[date] = { topup: 0, purchase: 0 };
-    dailyData[date].topup += t.amount || 0;
-  });
-  allPurchases.forEach((t: any) => {
-    const date = t.createdAt?.toDate ? t.createdAt.toDate().toLocaleDateString("th-TH", { day: "2-digit", month: "short" }) : "-";
-    if (!dailyData[date]) dailyData[date] = { topup: 0, purchase: 0 };
-    dailyData[date].purchase += t.amount || 0;
-  });
-  const chartDays = Object.entries(dailyData).slice(0, 14).reverse();
-  const maxVal = Math.max(1, ...chartDays.map(([, d]) => Math.max(d.topup, d.purchase)));
-
-  const filteredTopUps = allTopUps.filter((t: any) => {
-    const matchUser = !txUserSearch || (t.userName || "").toLowerCase().includes(txUserSearch.toLowerCase()) || (t.userEmail || "").toLowerCase().includes(txUserSearch.toLowerCase()) || (t.userId || "").includes(txUserSearch);
-    const matchMethod = txMethodFilter === "all" || (t.method || "bank") === txMethodFilter;
-    return matchUser && matchMethod;
-  });
-  const filteredPurchases = allPurchases.filter((t: any) => {
-    return !txUserSearch || (t.userName || "").toLowerCase().includes(txUserSearch.toLowerCase()) || (t.userEmail || "").toLowerCase().includes(txUserSearch.toLowerCase()) || (t.userId || "").includes(txUserSearch);
-  });
-
-  const userTopUpTotal = filteredTopUps.filter(t => t.status === "success").reduce((s: number, t: any) => s + (t.amount || 0), 0);
-  const userPurchaseTotal = filteredPurchases.reduce((s: number, t: any) => s + (t.amount || 0), 0);
-
+const AdminTransactionsTab = (_props: AdminTabProps) => {
+  const [view, setView] = useState<"topups" | "purchases">("topups");
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">ประวัติธุรกรรม</h1>
-        <p className="text-sm text-muted-foreground mt-1">ดูประวัติเติมเงินและซื้อสินค้าของทุกคน</p>
+      <AdminPageHeader title="ธุรกรรม & ประวัติเติมเงิน" description="ประวัติเติมเงินทุกช่องทาง (กรองตามสถานะ) และประวัติการซื้อสินค้าของทุกคน" />
+      <div className="flex gap-2" role="tablist">
+        {([["topups", "ประวัติเติมเงิน", Wallet], ["purchases", "ประวัติซื้อสินค้า", ShoppingCart]] as const).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            onClick={() => setView(id)}
+            className={cn("px-4 py-2 rounded-xl text-sm font-medium border flex items-center gap-2", view === id ? "bg-primary/15 text-primary border-primary/40" : "btn-glass")}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
       </div>
-
-      <div className="glass-card p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="flex-1">
-            <input type="text" placeholder="🔍 ค้นหาชื่อ, อีเมล หรือ User ID..." className="w-full px-4 py-2.5 rounded-xl bg-muted/30 border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50" value={txUserSearch} onChange={(e) => setTxUserSearch(e.target.value)} />
-          </div>
-          <select className="px-3 py-2.5 rounded-xl bg-muted/30 border border-border text-sm text-foreground focus:outline-none" value={txMethodFilter} onChange={(e) => setTxMethodFilter(e.target.value)}>
-            <option value="all">ทุกช่องทาง</option>
-            <option value="bank">สลิปธนาคาร</option>
-            <option value="truewallet">TrueWallet</option>
-            <option value="voucher">ซองอั่งเปา</option>
-            <option value="giftcode">Gift Code</option>
-            <option value="admin">Admin</option>
-          </select>
-        </div>
-        {txUserSearch && (
-          <div className="p-3 rounded-xl bg-primary/10 border border-primary/20">
-            <p className="text-xs text-muted-foreground mb-1">ผลลัพธ์สำหรับ: <span className="font-semibold text-foreground">{txUserSearch}</span></p>
-            <div className="flex gap-4 text-sm">
-              <span className="text-emerald-400">เติมเงิน: ฿{userTopUpTotal.toLocaleString()} ({filteredTopUps.filter(t => t.status === "success").length} รายการ)</span>
-              <span className="text-red-400">ซื้อสินค้า: ฿{userPurchaseTotal.toLocaleString()} ({filteredPurchases.length} รายการ)</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
-        <div className="glass-card !p-3 sm:p-4 text-center">
-          <p className="text-[10px] sm:text-xs text-muted-foreground">เติมเงินทั้งหมด</p>
-          <p className="text-base sm:text-lg font-bold text-green-500">฿{totalTopUp.toLocaleString()}</p>
-          <p className="text-[10px] text-muted-foreground">{successTopUps.length} รายการ</p>
-        </div>
-        <div className="glass-card !p-3 sm:p-4 text-center">
-          <p className="text-[10px] sm:text-xs text-muted-foreground">ซื้อสินค้าทั้งหมด</p>
-          <p className="text-base sm:text-lg font-bold text-red-500">฿{totalPurchase.toLocaleString()}</p>
-          <p className="text-[10px] text-muted-foreground">{allPurchases.length} รายการ</p>
-        </div>
-        <div className="glass-card !p-3 sm:p-4 text-center">
-          <p className="text-[10px] sm:text-xs text-muted-foreground">คงเหลือในระบบ</p>
-          <p className="text-base sm:text-lg font-bold text-primary">฿{(totalTopUp - totalPurchase).toLocaleString()}</p>
-        </div>
-      </div>
-
-      {chartDays.length > 0 && (
-        <div className="glass-card p-4">
-          <h3 className="text-sm font-bold text-foreground mb-3">กราฟรายวัน (14 วันล่าสุด)</h3>
-          <div className="flex items-end gap-1 h-32">
-            {chartDays.map(([date, data], i) => (
-              <div key={i} className="flex-1 flex flex-col items-center gap-0.5">
-                <div className="w-full flex gap-0.5 items-end justify-center" style={{ height: "100px" }}>
-                  <div className="w-1/2 bg-green-500/60 rounded-t" style={{ height: `${(data.topup / maxVal) * 100}%`, minHeight: data.topup > 0 ? "4px" : "0" }} title={`เติม ฿${data.topup.toLocaleString()}`} />
-                  <div className="w-1/2 bg-red-500/60 rounded-t" style={{ height: `${(data.purchase / maxVal) * 100}%`, minHeight: data.purchase > 0 ? "4px" : "0" }} title={`ซื้อ ฿${data.purchase.toLocaleString()}`} />
-                </div>
-                <span className="text-[8px] text-muted-foreground">{date}</span>
-              </div>
-            ))}
-          </div>
-          <div className="flex gap-4 mt-2 justify-center">
-            <span className="flex items-center gap-1 text-[10px] text-muted-foreground"><span className="w-2 h-2 rounded bg-green-500/60" /> เติมเงิน</span>
-            <span className="flex items-center gap-1 text-[10px] text-muted-foreground"><span className="w-2 h-2 rounded bg-red-500/60" /> ซื้อสินค้า</span>
-          </div>
-        </div>
-      )}
-
-      {txLoading ? (
-        <div className="glass-card p-8 text-center text-muted-foreground">กำลังโหลด...</div>
-      ) : (
-        <>
-          <div className="glass-card p-4 space-y-3">
-            <h3 className="text-sm font-bold text-foreground">ประวัติเติมเงิน ({filteredTopUps.length})</h3>
-            <div className="space-y-2 max-h-[400px] overflow-y-auto">
-              {filteredTopUps.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-4">ไม่พบรายการ</p>
-              ) : filteredTopUps.map((t: any) => {
-                const ml = methodLabel(t.method || "");
-                return (
-                  <div key={t.id} className="flex items-center gap-3 p-3 rounded-lg bg-muted/20">
-                    <div className={`w-2 h-2 rounded-full shrink-0 ${t.status === "success" ? "bg-green-500" : t.status === "duplicate" ? "bg-yellow-500" : "bg-red-500"}`} />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-xs font-medium text-foreground truncate">{t.userName || t.userEmail}</p>
-                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium ${ml.cls}`}>{ml.text}</span>
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">{formatDate(t.createdAt)} · Ref: {t.transRef || "-"}</p>
-                      {t.adminNote && <p className="text-[10px] text-muted-foreground/70 italic">{t.adminNote}</p>}
-                    </div>
-                    <p className={`text-sm font-bold shrink-0 ${t.status === "success" ? "text-green-500" : "text-muted-foreground"}`}>฿{(t.amount || 0).toLocaleString()}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="glass-card p-4 space-y-3">
-            <h3 className="text-sm font-bold text-foreground">ประวัติซื้อสินค้า ({allPurchases.length})</h3>
-            <div className="space-y-2 max-h-80 overflow-y-auto">
-              {allPurchases.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-4">ยังไม่มีรายการ</p>
-              ) : (
-                allPurchases.map((t: any) => (
-                  <div key={t.id} className="flex items-center gap-3 p-2 rounded-lg bg-muted/20">
-                    <div className="w-2 h-2 rounded-full shrink-0 bg-red-500" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-foreground truncate">{t.userName || t.userEmail}</p>
-                      <p className="text-[10px] text-muted-foreground">{formatDate(t.createdAt)}</p>
-                      <p className="text-[10px] text-muted-foreground/70">{t.description}</p>
-                    </div>
-                    <p className="text-sm font-bold text-red-500 shrink-0">-฿{(t.amount || 0).toLocaleString()}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <button onClick={loadAllTransactions} className="btn-glass w-full py-2.5 text-sm flex items-center justify-center gap-2">
-              <RotateCcw size={14} /> รีเฟรช
-            </button>
-            <div className="flex gap-2">
-              <button
-                onClick={async () => {
-                  setCleaningUp(true);
-                  try {
-                    const deleted = await cleanupOldTopUpHistory();
-                    toast.success(`ลบประวัติเติมเงินเก่า ${deleted} รายการ`);
-                    if (deleted > 0) loadAllTransactions();
-                  } catch { toast.error("ลบไม่สำเร็จ"); }
-                  setCleaningUp(false);
-                }}
-                disabled={cleaningUp}
-                className="btn-glass flex-1 py-2.5 text-xs flex items-center justify-center gap-2 text-yellow-500 hover:bg-yellow-500/10"
-              >
-                {cleaningUp ? <RotateCcw size={14} className="animate-spin" /> : <Trash2 size={14} />} Cleanup เติมเงินเก่า
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+      {view === "topups" ? <TopUpTable /> : <PurchaseTable />}
     </div>
   );
 };
+
+function TopUpTable() {
+  const t = useTableState({ pageSize: 25, filters: { status: "", method: "", from: "", to: "" } });
+  const [rows, setRows] = useState<TopUpRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState<TopUpSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [cleaning, setCleaning] = useState(false);
+
+  const { status } = t.filters;
+  const { method, from, to } = t.debouncedFilters;
+  const query = useCallback((page: number, limit: number) => adminGetTopUpHistory({
+    page, limit, withSummary: true,
+    statusGroup: status || undefined, method: method || undefined, search: t.debouncedSearch || undefined,
+    dateFrom: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
+    dateTo: to ? new Date(`${to}T23:59:59.999`).toISOString() : undefined,
+  }), [status, method, from, to, t.debouncedSearch]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await query(t.page, t.pageSize);
+      setRows(res.topups.map(toTopUpDoc) as unknown as TopUpRow[]);
+      setTotal(res.total);
+      if (res.summary) setSummary(res.summary);
+    } catch (e) {
+      setError((e as Error).message || "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [query, t.page, t.pageSize]);
+  useEffect(() => { load(); }, [load]);
+
+  const exportCsv = async () => {
+    try {
+      const res = await query(1, 500);
+      downloadCSV((res.topups.map(toTopUpDoc) as unknown as TopUpRow[]).map((r) => ({
+        วันที่: formatAdminDate(r.createdAt),
+        ผู้ใช้: r.userName || r.userEmail || r.userId,
+        อีเมล: r.userEmail || "",
+        ช่องทาง: METHODS[r.method]?.label ?? r.method,
+        Ref: r.transRef || "",
+        จำนวน: r.amount ?? 0,
+        สถานะ: STATUS_UI[topUpStatusGroup(r)].label,
+        สถานะระบบ: r.status,
+        หมายเหตุ: r.adminNote || r.rejectReason || r.errorMessage || "",
+      })), "topup_history");
+      toast.success(`ส่งออก ${Math.min(res.total, 500).toLocaleString()} รายการ`);
+    } catch (e) {
+      toast.error(`ส่งออกไม่สำเร็จ: ${(e as Error).message}`);
+    }
+  };
+
+  const cleanup = async () => {
+    if (!confirm("ลบประวัติเติมเงินเก่าที่ไม่สำเร็จ/ซ้ำ ตามระยะเวลาที่ตั้งไว้?")) return;
+    setCleaning(true);
+    try {
+      const deleted = await cleanupOldTopUpHistory();
+      toast.success(`ลบประวัติเติมเงินเก่า ${deleted} รายการ`);
+      if (deleted > 0) load();
+    } catch {
+      toast.error("ลบไม่สำเร็จ");
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const columns: AdminColumn<TopUpRow>[] = [
+    { id: "time", header: "วันที่", cell: (r) => <span className="text-xs text-muted-foreground whitespace-nowrap">{formatAdminDate(r.createdAt)}</span> },
+    {
+      id: "user", header: "ผู้ใช้",
+      cell: (r) => (
+        <div className="min-w-[140px]">
+          <p className="font-medium text-foreground truncate max-w-[220px]">{r.userName || r.userEmail || r.userId}</p>
+          {r.userName && r.userEmail && <p className="text-[11px] text-muted-foreground truncate max-w-[220px]">{r.userEmail}</p>}
+        </div>
+      ),
+    },
+    { id: "method", header: "ช่องทาง", hideBelow: "sm", cell: (r) => <AdminBadge tone={METHODS[r.method]?.tone ?? "muted"}>{METHODS[r.method]?.label ?? (r.method || "-")}</AdminBadge> },
+    { id: "ref", header: "Ref", hideBelow: "lg", cell: (r) => <span className="font-mono text-[11px] text-muted-foreground break-all">{r.transRef || "-"}</span> },
+    {
+      id: "amount", header: "จำนวน", align: "right",
+      cell: (r) => <span className={cn("font-bold tabular-nums", topUpStatusGroup(r) === "completed" ? (Number(r.amount) < 0 ? "text-destructive" : "text-emerald-400") : "text-muted-foreground")}>{baht(r.amount)}</span>,
+    },
+    {
+      id: "status", header: "สถานะ",
+      cell: (r) => {
+        const g = topUpStatusGroup(r);
+        const note = r.rejectReason || r.adminNote || r.errorMessage;
+        return (
+          <div className="min-w-[110px]">
+            <span title={`status: ${r.status}${r.reviewStatus ? ` · review: ${r.reviewStatus}` : ""}`}><AdminBadge tone={STATUS_UI[g].tone}>{STATUS_UI[g].label}</AdminBadge></span>
+            {note && <p className="text-[10px] text-muted-foreground mt-0.5 line-clamp-2 max-w-[220px]">{String(note)}</p>}
+          </div>
+        );
+      },
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <SummaryCard label="ยอดเติมสำเร็จ (ตามตัวกรอง)" value={summary ? baht(summary.completedAmount) : "…"} tone="text-emerald-400" />
+        <SummaryCard label="สำเร็จ" value={summary ? summary.completed.toLocaleString() : "…"} tone="text-emerald-400" />
+        <SummaryCard label="รอดำเนินการ" value={summary ? summary.pending.toLocaleString() : "…"} tone="text-amber-400" />
+        <SummaryCard label="ไม่สำเร็จ / ปฏิเสธ" value={summary ? summary.rejected.toLocaleString() : "…"} tone="text-destructive" />
+      </div>
+      <AdminDataTable
+        state={t}
+        columns={columns}
+        rows={rows}
+        total={total}
+        rowKey={(r) => String(r.id)}
+        loading={loading}
+        error={error}
+        onRetry={load}
+        searchPlaceholder="ค้นหาชื่อ, อีเมล หรือเลขอ้างอิง..."
+        filters={[
+          {
+            id: "status", label: "สถานะ", kind: "chips",
+            options: (["pending", "completed", "rejected"] as const).map((g) => ({ value: g, label: STATUS_UI[g].label, count: summary?.[g] })),
+          },
+          { id: "method", label: "ช่องทาง", options: Object.entries(METHODS).map(([value, m]) => ({ value, label: m.label })), placeholder: "ทุกช่องทาง" },
+          { id: "from", label: "ตั้งแต่วันที่", kind: "date" },
+          { id: "to", label: "ถึงวันที่", kind: "date" },
+        ]}
+        toolbar={
+          <>
+            <button type="button" onClick={load} className="btn-glass px-3 py-2 text-xs flex items-center gap-1"><RefreshCw size={12} /> รีเฟรช</button>
+            <button type="button" onClick={exportCsv} disabled={!total} className="btn-glass px-3 py-2 text-xs flex items-center gap-1"><FileDown size={12} /> CSV</button>
+            <button type="button" onClick={cleanup} disabled={cleaning} className="btn-glass px-3 py-2 text-xs flex items-center gap-1 text-amber-400"><Trash2 size={12} /> Cleanup</button>
+          </>
+        }
+        empty={{ icon: <Receipt size={28} />, title: "ยังไม่มีประวัติเติมเงิน" }}
+      />
+    </div>
+  );
+}
+
+function PurchaseTable() {
+  const t = useTableState({ pageSize: 25 });
+  const [rows, setRows] = useState<PurchaseRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setRows((await adminGetWalletTransactions(1000)) as unknown as PurchaseRow[]);
+    } catch (e) {
+      setError((e as Error).message || "error");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const totalSpent = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const columns: AdminColumn<PurchaseRow>[] = [
+    { id: "time", header: "วันที่", cell: (r) => <span className="text-xs text-muted-foreground whitespace-nowrap">{formatAdminDate(r.createdAt)}</span> },
+    { id: "user", header: "ผู้ใช้", cell: (r) => <span className="font-medium text-foreground">{r.userName || r.userEmail || r.userId}</span> },
+    { id: "desc", header: "รายการ", hideBelow: "md", cell: (r) => <span className="text-xs text-muted-foreground line-clamp-2 max-w-[360px]">{r.description || "-"}</span> },
+    { id: "amount", header: "จำนวน", align: "right", cell: (r) => <span className="font-bold text-destructive tabular-nums">-{baht(r.amount)}</span> },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3">
+        <SummaryCard label="ยอดซื้อ (1,000 รายการล่าสุด)" value={loading ? "…" : baht(totalSpent)} tone="text-destructive" />
+        <SummaryCard label="จำนวนรายการ" value={loading ? "…" : rows.length.toLocaleString()} tone="text-foreground" />
+      </div>
+      <AdminDataTable
+        state={t}
+        clientSide
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => String(r.id)}
+        loading={loading}
+        error={error}
+        onRetry={load}
+        searchText={(r) => `${r.userName ?? ""} ${r.userEmail ?? ""} ${r.userId ?? ""} ${r.description ?? ""}`}
+        searchPlaceholder="ค้นหาผู้ใช้หรือสินค้า..."
+        toolbar={<button type="button" onClick={load} className="btn-glass px-3 py-2 text-xs flex items-center gap-1"><RefreshCw size={12} /> รีเฟรช</button>}
+        empty={{ icon: <ShoppingCart size={28} />, title: "ยังไม่มีการซื้อสินค้า" }}
+      />
+    </div>
+  );
+}
+
+const SummaryCard = ({ label, value, tone }: { label: string; value: string; tone: string }) => (
+  <div className="glass-card !p-3 sm:!p-4">
+    <p className="text-[11px] text-muted-foreground">{label}</p>
+    <p className={cn("text-lg sm:text-xl font-bold tabular-nums mt-0.5", tone)}>{value}</p>
+  </div>
+);
 
 export default AdminTransactionsTab;

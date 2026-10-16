@@ -50,6 +50,7 @@ export const ADMIN_NAV: AdminNavSection[] = [
       { id: "products", label: "สินค้า", icon: Package, access: "admin", group: "แคตตาล็อก" },
       { id: "services", label: "บริการ", icon: Wrench, access: "admin", group: "แคตตาล็อก" },
       { id: "quicknav", label: "Quick Nav", icon: Navigation, access: "admin", group: "แคตตาล็อก" },
+      { id: "stock", label: "สต็อก & อัปโหลดคีย์", icon: Boxes, access: "moderator", group: "คีย์ & สต็อก", keywords: "stock keys upload inventory คงเหลือ หมด" },
       { id: "keys", label: "ตั้งค่าระบบคีย์", icon: Key, access: "admin", group: "คีย์ & สต็อก", keywords: "keys cooldown" },
       { id: "goto-keymgmt", label: "คลังคีย์", icon: KeyRound, access: "moderator", href: "/keys", group: "คีย์ & สต็อก", keywords: "keys import" },
       { id: "goto-stock", label: "จัดการสต็อก", icon: Boxes, access: { page: "stock" }, href: "/stock", group: "คีย์ & สต็อก" },

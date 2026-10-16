@@ -1,10 +1,8 @@
 // Aggregate stats stored in D1 `stats` table as JSON blobs.
-// stats/keyCounts  — storefront stock + sold counts
 // stats/leaderboard_YYYY-MM — per-user monthly spend
 
 import { getDoc, patchDoc, setDoc } from "./d1.ts";
 
-export const STOCK_DOC_ID = "keyCounts";
 export const leaderboardDocId = (month: string) => `leaderboard_${month}`;
 
 export function bangkokMonth(d = new Date()): string {
@@ -28,28 +26,11 @@ async function writeStatsDoc(id: string, data: Record<string, any>): Promise<voi
   }
 }
 
-export async function incrementStockSold(productId: string, durationId: string, n: number): Promise<void> {
-  const key = `${productId}_${durationId}`;
-  const data = await readStatsDoc(STOCK_DOC_ID);
-  data.counts = data.counts || {};
-  data.sold = data.sold || {};
-  data.totals = data.totals || { stock: 0, sales: 0 };
-  data.counts[key] = (Number(data.counts[key]) || 0) - n;
-  data.sold[productId] = (Number(data.sold[productId]) || 0) + n;
-  data.totals.stock = (Number(data.totals.stock) || 0) - n;
-  data.totals.sales = (Number(data.totals.sales) || 0) + n;
-  await writeStatsDoc(STOCK_DOC_ID, data);
-}
-
 export async function incrementLeaderboard(userId: string, amount: number, month?: string): Promise<void> {
   const docId = leaderboardDocId(month ?? bangkokMonth());
   const data = await readStatsDoc(docId);
   data[userId] = (Number(data[userId]) || 0) + amount;
   await writeStatsDoc(docId, data);
-}
-
-export async function getStockCounts(): Promise<Record<string, any>> {
-  return readStatsDoc(STOCK_DOC_ID);
 }
 
 export async function getLeaderboard(month?: string): Promise<Record<string, number>> {

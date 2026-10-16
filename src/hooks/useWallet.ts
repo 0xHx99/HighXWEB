@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { getWallet } from "@/lib/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { getAccessToken } from "@/lib/api";
+import { onWalletChanged } from "@/lib/walletEvents";
 
 export const useWallet = () => {
   const { user } = useAuth();
@@ -31,8 +32,10 @@ export const useWallet = () => {
 
     fetchBalance();
     intervalRef.current = setInterval(fetchBalance, 30_000);
+    const off = onWalletChanged(fetchBalance); // purchases re-read at once
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
+      off();
     };
   }, [user]);
 

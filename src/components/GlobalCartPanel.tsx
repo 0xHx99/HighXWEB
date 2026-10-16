@@ -13,6 +13,8 @@ import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
 import { invalidateCache } from "@/lib/queryCache";
+import { applyStockUpdate, mergeCounts, onStockChange } from "@/lib/keyCounts";
+import { notifyWalletChanged } from "@/lib/walletEvents";
 import { useNotifications } from "@/components/NotificationPanel";
 import { safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
 import { freeClaimEmbed, keyStockActivityEmbed } from "@/lib/webhookTemplates";
@@ -55,6 +57,9 @@ const GlobalCartPanel = () => {
       setClaimedCount(claimed);
     } catch (err) { console.error(err); }
   }, [user]);
+
+  // Stock changes elsewhere (another tab's purchase, admin key changes) update the cart's limits too.
+  useEffect(() => onStockChange((u) => setAvailableCounts((prev) => mergeCounts(prev, u.counts, u.replace))), []);
 
   // Load total spend for VIP tier
   const [totalSpend, setTotalSpend] = useState(0);
@@ -319,12 +324,17 @@ const GlobalCartPanel = () => {
         },
       });
       if (error) throw new Error(error.message || "claim-keys invoke failed");
+      // Remaining stock for the lines bought (also sent on an out-of-stock failure):
+      // every open store/product page flips to "sold out" right away.
+      applyStockUpdate(data?.stock);
       if (!data?.success) {
         toast.error(data?.error || "ออกคีย์ไม่สำเร็จ");
         loadCounts();
         return;
       }
       const charged: number = Number(data.charged) || 0;
+      // The header balance re-reads now instead of on its next 15 s poll.
+      if (charged > 0) notifyWalletChanged();
 
       const groups: Array<{ productId: string; durationId: string; keys: string[]; claimedIds: string[] }> = data.groups || [];
 

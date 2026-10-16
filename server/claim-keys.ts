@@ -5,18 +5,20 @@
 // Auth: Authorization: Bearer <JWT access token>
 // Pattern: always HTTP 200, JSON body with success flag.
 //
-// Atomicity model (D1 batch is NOT a transaction):
-//   wallet debit:  UPDATE wallets SET balance = balance - ? WHERE user_id = ? AND balance >= ?
-//   key claiming:  UPDATE keys SET claimed=1 … WHERE id = ? AND claimed=0
-// These SQL conditions prevent overdraft and double-claiming without needing
-// read-inside-write semantics. Reads happen before the batch; TOCTOU races on
-// stock are caught by the AND claimed=0 precondition.
+// Atomicity: the debit, the key claims, ledger and claim history run as ONE
+// D1 batch (a single transaction). Keys are picked inside the UPDATE and tagged
+// with a server order_id; guard rows (checkout_guards, CHECK ok = 1) turn a
+// short debit or short claim into an error that rolls everything back
+// (migration 0007). The response includes the remaining stock so the store
+// can flip to "sold out" immediately.
 
 import { corsHeaders, verifyJwtRequest, authErrorResponse, AuthError } from "./_shared/jwtAuth.ts";
 import { newId, getDoc, queryDocs, countDocs } from "./_shared/d1.ts";
 import { getBindings } from "./_shared/runtime.ts";
 import { quoteCheckout, FREE_CLAIM_ROLES, type CartItemInput } from "./_shared/pricing.ts";
-import { incrementStockSold, incrementLeaderboard, bangkokMonth } from "./_shared/stats.ts";
+import { incrementLeaderboard, bangkokMonth } from "./_shared/stats.ts";
+import { purgeStockCache, readStockFor } from "./_shared/stock.ts";
+import type { RequestCtx } from "./_shared/runtime.ts";
 
 interface BoundStmt {
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -45,7 +47,7 @@ function bump(map: Map<string, { c: number; ts: number }>, key: string, windowMs
   return rec.c > max;
 }
 
-export default async function handler(req: Request): Promise<Response> {
+export default async function handler(req: Request, ctx?: RequestCtx): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const auth = await verifyJwtRequest(req);
@@ -145,34 +147,20 @@ export default async function handler(req: Request): Promise<Response> {
       }
     }
 
-    // ── Query unclaimed keys for each line ──
-    type KeyRow = { id: string; key_value: string };
-    const groups: Array<{
-      productId: string; durationId: string; productName: string; durationLabel: string;
-      keys: string[]; claimedIds: string[]; unitPrice: number;
-    }> = [];
-
+    // ── Stock pre-check (friendly early answer; the batch below is the guarantee) ──
+    const db = rawDb();
     for (const l of quote.lines) {
-      const freeKeys = (await queryDocs("keys", [
-        ["product_id", "=", l.productId],
-        ["duration_id", "=", l.durationId],
-        ["claimed", "=", 0],
-      ], { limit: l.quantity })) as KeyRow[];
-
-      if (freeKeys.length < l.quantity) {
+      const r = await db.prepare("SELECT COUNT(*) AS n FROM keys WHERE product_id = ? AND duration_id = ? AND claimed = 0")
+        .bind(l.productId, l.durationId).first<{ n: number }>();
+      const left = Number(r?.n) || 0;
+      if (left < l.quantity) {
         return ok({
           success: false,
-          error: `คีย์ ${l.productName} (${l.durationLabel}) ${freeKeys.length === 0 ? "หมดแล้ว" : `เหลือเพียง ${freeKeys.length}`} — ยังไม่ได้หักเงิน`,
+          error: `คีย์ ${l.productName} (${l.durationLabel}) ${left === 0 ? "หมดแล้ว" : `เหลือเพียง ${left}`} — ยังไม่ได้หักเงิน`,
           code: "OUT_OF_STOCK",
+          stock: await readStockFor(quote.lines),
         });
       }
-      groups.push({
-        productId: l.productId, durationId: l.durationId,
-        productName: l.productName, durationLabel: l.durationLabel,
-        keys: freeKeys.map((k) => k.key_value),
-        claimedIds: freeKeys.map((k) => k.id),
-        unitPrice: l.unitPrice,
-      });
     }
 
     // ── Read wallet balance ──
@@ -187,82 +175,92 @@ export default async function handler(req: Request): Promise<Response> {
       });
     }
 
-    // ── Build D1 batch ──
-    const db = rawDb();
+    // ── One atomic batch (D1 runs a batch as a single transaction) ──
+    // Keys are chosen inside the UPDATE (no pre-selected ids two buyers could
+    // both hold) and tagged with this order's id. After the debit and after each
+    // claim a guard row asserts the expected row count; its CHECK (ok = 1) makes
+    // a shortfall raise, which rolls the whole purchase back — no charge without
+    // keys, no keys without a charge.
+    const orderId = newId();
     const stmts: BoundStmt[] = [];
     const now = new Date().toISOString();
     const balanceAfter = balance - charge;
-    const description = `ซื้อสินค้า: ${groups.map((g) => `${g.productName} (${g.durationLabel}) x${g.keys.length}`).join(", ")}`;
+    const description = `ซื้อสินค้า: ${quote.lines.map((l) => `${l.productName} (${l.durationLabel}) x${l.quantity}`).join(", ")}`;
+    const guard = (step: string, expected: number) =>
+      db.prepare("INSERT INTO checkout_guards (order_id, step, ok) VALUES (?, ?, changes() = ?)").bind(orderId, step, expected);
 
-    // 1. Wallet debit (skipped for free claims)
-    const walletStmtIdx = charge > 0 ? 0 : -1;
     if (charge > 0) {
       stmts.push(db.prepare(
-        `UPDATE wallets SET balance = balance - ?, total_spent = COALESCE(total_spent, 0) + ?, updated_at = ? WHERE user_id = ? AND balance >= ?`
-      ).bind(charge, charge, now, uid, charge));
+        // wallets has no total_spent column (spend lives in wallet_ledger); writing it
+        // made every paid checkout fail with "no such column".
+        `UPDATE wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?`,
+      ).bind(charge, now, uid, charge));
+      stmts.push(guard("wallet", 1));
     }
 
-    // 2. Mark each key claimed (AND claimed=0 prevents double-claiming)
-    const keyStmtStart = stmts.length;
-    const allClaimedIds: string[] = [];
-    for (let gi = 0; gi < groups.length; gi++) {
-      const g = groups[gi];
-      const l = quote.lines[gi];
-      for (const keyId of g.claimedIds) {
-        allClaimedIds.push(keyId);
-        stmts.push(db.prepare(
-          `UPDATE keys SET claimed=1, claimed_by=?, claimed_by_email=?, claimed_by_name=?, batch_id=?, claim_message=?, claim_note=?, price=?, purchase_type=?, claimed_at=? WHERE id=? AND claimed=0`
-        ).bind(uid, email, displayName, batchId, claimMessage, l.claimNote || null, l.unitPrice, quote.purchaseType, now, keyId));
-      }
+    for (const l of quote.lines) {
+      stmts.push(db.prepare(
+        `UPDATE keys SET claimed = 1, claimed_by = ?, claimed_by_email = ?, claimed_by_name = ?, batch_id = ?, claim_message = ?,
+           claim_note = ?, price = ?, purchase_type = ?, claimed_at = ?, order_id = ?
+         WHERE id IN (SELECT id FROM keys WHERE product_id = ? AND duration_id = ? AND claimed = 0 ORDER BY created_at, id LIMIT ?)`,
+      ).bind(uid, email, displayName, batchId, claimMessage, l.claimNote || null, l.unitPrice, quote.purchaseType, now, orderId,
+        l.productId, l.durationId, l.quantity));
+      stmts.push(guard(`keys:${l.productId}_${l.durationId}`, l.quantity));
     }
 
-    // 3. Wallet ledger + transaction (only if charge > 0)
     if (charge > 0) {
       stmts.push(db.prepare(
-        `INSERT INTO wallet_ledger (id, user_id, type, amount, balance_before, balance_after, description, user_email, user_name, ref_id, method, meta, source, created_at) VALUES (?, ?, 'purchase', ?, ?, ?, ?, ?, ?, ?, 'wallet', ?, 'server', ?)`
+        `INSERT INTO wallet_ledger (id, user_id, type, amount, balance_before, balance_after, description, user_email, user_name, ref_id, method, meta, source, created_at) VALUES (?, ?, 'purchase', ?, ?, ?, ?, ?, ?, ?, 'wallet', ?, 'server', ?)`,
       ).bind(
         newId(), uid, -charge, balance, balanceAfter, description, email, displayName, batchId,
-        JSON.stringify({ couponId: quote.coupon?.id || null, subtotal: quote.subtotal, bundleDiscount: quote.bundleDiscount, couponDiscount: quote.coupon?.discount || 0 }),
-        now
+        JSON.stringify({ orderId, couponId: quote.coupon?.id || null, subtotal: quote.subtotal, bundleDiscount: quote.bundleDiscount, couponDiscount: quote.coupon?.discount || 0 }),
+        now,
       ));
       stmts.push(db.prepare(
-        `INSERT INTO wallet_transactions (id, user_id, user_email, user_name, amount, description, type, batch_id, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'purchase', ?, 'server', ?)`
+        `INSERT INTO wallet_transactions (id, user_id, user_email, user_name, amount, description, type, batch_id, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'purchase', ?, 'server', ?)`,
       ).bind(newId(), uid, email, displayName, charge, description, batchId, now));
     }
 
-    // 4. Claim history entries
-    for (let gi = 0; gi < groups.length; gi++) {
-      const g = groups[gi];
-      const l = quote.lines[gi];
-      for (let ki = 0; ki < g.claimedIds.length; ki++) {
-        stmts.push(db.prepare(
-          `INSERT INTO claim_history (id, user_id, user_email, user_name, product_id, product_name, duration_id, duration_label, key_value, key_id, price, purchase_type, batch_id, status, claim_message, claim_note, source, claimed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'success', ?, ?, 'server', ?, ?)`
-        ).bind(
-          newId(), uid, email, displayName,
-          l.productId, l.productName, l.durationId, l.durationLabel,
-          g.keys[ki], g.claimedIds[ki],
-          l.unitPrice, quote.purchaseType, batchId,
-          claimMessage, l.claimNote || null,
-          now, now
-        ));
+    // Claim history straight from the keys this order actually claimed.
+    for (const l of quote.lines) {
+      stmts.push(db.prepare(
+        `INSERT INTO claim_history (id, user_id, user_email, user_name, product_id, product_name, duration_id, duration_label, key_value, key_id, price, purchase_type, batch_id, status, claim_message, claim_note, source, claimed_at, created_at)
+         SELECT lower(hex(randomblob(10))), ?, ?, ?, product_id, ?, duration_id, ?, key_value, id, ?, ?, ?, 'success', ?, ?, 'server', ?, ?
+         FROM keys WHERE order_id = ? AND product_id = ? AND duration_id = ?`,
+      ).bind(uid, email, displayName, l.productName, l.durationLabel, l.unitPrice, quote.purchaseType, batchId,
+        claimMessage, l.claimNote || null, now, now, orderId, l.productId, l.durationId));
+    }
+    stmts.push(db.prepare("DELETE FROM checkout_guards WHERE order_id = ?").bind(orderId));
+
+    try {
+      await db.batch(stmts);
+    } catch (e) {
+      if (!/CHECK constraint failed/i.test(String((e as Error)?.message))) throw e;
+      // Rolled back: nothing was charged or claimed. Say why.
+      const w = await getDoc("wallets", uid);
+      if (charge > 0 && Number(w?.balance ?? 0) < charge) {
+        return ok({ success: false, error: "ยอดเงินไม่เพียงพอ (เปลี่ยนแปลงระหว่างรอ) — ยังไม่ได้หักเงิน", code: "INSUFFICIENT_FUNDS" });
       }
+      return ok({
+        success: false,
+        error: "สต็อกหมดระหว่างการดำเนินการ — ยังไม่ได้หักเงิน กรุณาลองใหม่",
+        code: "OUT_OF_STOCK",
+        stock: await readStockFor(quote.lines),
+      });
     }
 
-    // ── Execute batch ──
-    const results = await db.batch(stmts);
+    // ── Read back what this order got ──
+    const claimed = await db.prepare("SELECT id, key_value, product_id, duration_id FROM keys WHERE order_id = ? ORDER BY created_at, id")
+      .bind(orderId).all<{ id: string; key_value: string; product_id: string; duration_id: string }>();
+    const groups = quote.lines.map((l) => {
+      const mine = (claimed.results ?? []).filter((k) => k.product_id === l.productId && k.duration_id === l.durationId);
+      return {
+        productId: l.productId, durationId: l.durationId, productName: l.productName, durationLabel: l.durationLabel,
+        keys: mine.map((k) => k.key_value), claimedIds: mine.map((k) => k.id), unitPrice: l.unitPrice,
+      };
+    });
 
-    // Verify wallet debit applied
-    if (charge > 0 && results[walletStmtIdx]?.meta?.changes === 0) {
-      return ok({ success: false, error: "ยอดเงินไม่เพียงพอ (เปลี่ยนแปลงระหว่างรอ)", code: "INSUFFICIENT_FUNDS" });
-    }
-    // Verify all key claims applied (AND claimed=0 guard)
-    for (let i = 0; i < allClaimedIds.length; i++) {
-      if (results[keyStmtStart + i]?.meta?.changes === 0) {
-        return ok({ success: false, error: "สต็อกหมดระหว่างการดำเนินการ กรุณาลองใหม่", code: "OUT_OF_STOCK" });
-      }
-    }
-
-    // ── Coupon usage counter (post-batch, best-effort) ──
+    // ── Coupon usage counter (best-effort) ──
     if (quote.coupon && charge > 0) {
       try {
         const freshPriv = await getDoc("site_settings_private", "commerce");
@@ -274,29 +272,34 @@ export default async function handler(req: Request): Promise<Response> {
         const updatedCoupons = (src.coupons as any[]).map((c: any) =>
           c?.id === quote.coupon!.id
             ? { ...c, usedCount: (Number(c.usedCount) || 0) + 1, usedBy: [...(c.usedBy || []), uid] }
-            : c
+            : c,
         );
         await db.prepare(`UPDATE ${srcTable} SET data=? WHERE id=?`)
           .bind(JSON.stringify({ ...src, coupons: updatedCoupons }), srcKey).run();
       } catch { /* non-fatal */ }
     }
 
-    // ── Fire-and-forget stats updates ──
-    Promise.all([
-      ...groups.map((g) => incrementStockSold(g.productId, g.durationId, g.keys.length).catch(() => {})),
-      quote.purchaseType !== "free"
-        ? incrementLeaderboard(uid, quote.lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0), bangkokMonth()).catch(() => {})
-        : Promise.resolve(),
-    ]).catch(() => {});
+    // ── Stock the store should show now + leaderboard ──
+    // Awaited (or handed to waitUntil): un-awaited work is cancelled when a
+    // Worker returns — which is exactly how the old stock counter got lost.
+    await purgeStockCache();
+    const stock = await readStockFor(quote.lines);
+    if (quote.purchaseType !== "free") {
+      const lb = incrementLeaderboard(uid, quote.lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0), bangkokMonth())
+        .catch((e) => console.warn("[claim-keys] leaderboard update failed", e));
+      if (ctx) ctx.waitUntil(lb); else await lb;
+    }
 
     return ok({
       success: true,
+      orderId,
       groups,
       charged: charge,
       balanceBefore: balance,
       balanceAfter,
       purchaseType: quote.purchaseType,
       quote,
+      stock,
     });
   } catch (e: any) {
     if (e instanceof AuthError) return authErrorResponse(e);

@@ -74,6 +74,8 @@ export interface ProductDuration {
   days: number;
   price: number;
   resellerPrice?: number;
+  /** ต้นทุนต่อชิ้น (admin เท่านั้น — server ตัดออกจาก settings ที่ลูกค้าเห็น) ใช้คำนวณกำไร */
+  costPrice?: number;
   discountPercent?: number;
   resellerDiscountPercent?: number;
   maxPerUser?: number;
@@ -563,6 +565,12 @@ interface SiteSettingsContextType {
   setLivePreview: (patch: Partial<SiteSettings> | null) => void;
   /** True when a live preview override is active. */
   isLivePreviewing: boolean;
+  /**
+   * True once get-settings returned the admin view. Until then products lack
+   * admin-only fields (resellerPrice for non-resellers, costPrice), so an admin
+   * form must not be built from — or saved over — the customer view.
+   */
+  fullView: boolean;
 }
 
 const defaultTheme: ThemeSettings = {
@@ -858,6 +866,7 @@ const SiteSettingsContext = createContext<SiteSettingsContextType>({
   loading: true,
   setLivePreview: () => {},
   isLivePreviewing: false,
+  fullView: false,
 });
 
 export const useSiteSettings = () => useContext(SiteSettingsContext);
@@ -936,6 +945,7 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // True once get-settings returned the admin view (incl. webhooks, codes, keys).
   const hasPrivateRef = useRef(false);
+  const [fullView, setFullView] = useState(false);
 
   const fetchAndApplySettings = async () => {
     try {
@@ -943,6 +953,7 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const { settings: fetched, full } = await getSettingsWithAccess(token);
       const raw = fetched as Partial<SiteSettings>;
       hasPrivateRef.current = full;
+      setFullView(full);
       setSettings((prev) => ({
         ...prev,
         ...raw,
@@ -1103,7 +1114,7 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   };
 
   return (
-    <SiteSettingsContext.Provider value={{ settings, updateSettings, loading, setLivePreview, isLivePreviewing: !!livePreview }}>
+    <SiteSettingsContext.Provider value={{ settings, updateSettings, loading, setLivePreview, isLivePreviewing: !!livePreview, fullView }}>
 
       {/* Background layers */}
       {(settings.theme.backgroundImage || settings.theme.backgroundColor) && (

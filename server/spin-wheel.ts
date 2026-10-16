@@ -9,7 +9,7 @@
 import { verifyLiveCaller, authErrorResponse, corsHeaders } from "./_shared/jwtAuth.ts";
 import { getDoc, queryDocs, countDocs, patchDoc, newId } from "./_shared/d1.ts";
 import { getBindings } from "./_shared/runtime.ts";
-import { incrementStockSold } from "./_shared/stats.ts";
+import { purgeStockCache } from "./_shared/stock.ts";
 
 type D1Like = { prepare(s: string): { bind(...v: unknown[]): { run(): Promise<unknown>; first<T>(): Promise<T | null> } }; batch(ss: unknown[]): Promise<unknown[]> };
 function db(): D1Like { return (getBindings() as any).DB as D1Like; }
@@ -188,6 +188,10 @@ export default async function handler(req: Request): Promise<Response> {
     const netDelta = creditWin - cost;
     const d = db();
     const stmts: unknown[] = [];
+    // Guard rows (migration 0007): a short debit or a key someone else took
+    // raises a CHECK error, which rolls the whole spin back.
+    const guard = (step: string) =>
+      d.prepare("INSERT INTO checkout_guards (order_id, step, ok) VALUES (?, ?, changes() = 1)").bind(spinId, step);
 
     // Deduct cost from wallet
     if (cost > 0) {
@@ -195,6 +199,7 @@ export default async function handler(req: Request): Promise<Response> {
         d.prepare("UPDATE wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?")
           .bind(cost, nowIso, uid, cost)
       );
+      stmts.push(guard("wallet"));
     }
     // Add credit win to wallet
     if (creditWin > 0) {
@@ -210,6 +215,7 @@ export default async function handler(req: Request): Promise<Response> {
           "UPDATE keys SET claimed=1, claimed_by=?, claimed_by_email=?, claimed_at=?, price=0, purchase_type='wheel', claim_note=?, wheel_id=?, wheel_prize_id=? WHERE id=? AND claimed=0"
         ).bind(uid, userEmail, nowIso, `รางวัลจากวงล้อ: ${wheelCfg.name}`, wheelId, prize.id, claimedKey.id)
       );
+      stmts.push(guard("key"));
     }
     // Insert spin record
     stmts.push(
@@ -263,8 +269,20 @@ export default async function handler(req: Request): Promise<Response> {
       );
     }
 
-    // 9. Execute batch
-    await d.batch(stmts);
+    stmts.push(d.prepare("DELETE FROM checkout_guards WHERE order_id = ?").bind(spinId));
+
+    // 9. Execute batch (one transaction)
+    try {
+      await d.batch(stmts);
+    } catch (e: any) {
+      if (!/CHECK constraint failed/i.test(String(e?.message))) throw e;
+      // Rolled back — nothing charged. Balance changed, or the key was taken meanwhile.
+      const w = await getDoc("wallets", uid);
+      const reason = cost > 0 && Number(w?.balance ?? 0) < cost ? "insufficient" : "all_out_of_stock";
+      return new Response(JSON.stringify({ ok: false, error: reason }), {
+        status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     // 10. Update prize stocks after the batch (optimistic, non-atomic)
     const newStocks = { ...stocks };
@@ -273,12 +291,8 @@ export default async function handler(req: Request): Promise<Response> {
       console.warn("[spin-wheel] prize_stocks update failed:", e?.message);
     });
 
-    // Update stats stock count
-    if (isProductReward && claimedKey) {
-      incrementStockSold(prize.productId, claimedKey.durationId, 1).catch((e: any) => {
-        console.warn("[spin-wheel] incrementStockSold failed:", e?.message);
-      });
-    }
+    // Stock is counted live from keys; just drop the cached storefront counts.
+    if (isProductReward && claimedKey) await purgeStockCache();
 
     return new Response(JSON.stringify({
       ok: true,

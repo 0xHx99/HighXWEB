@@ -53,8 +53,9 @@ const CUSTOMER_PAYMENT_KEYS = ["bankAccounts", "bankAccountInfo", "truewalletPho
 
 /**
  * What a non-admin viewer may see: publicSettings() minus payment details when
- * signed out, and minus reseller prices/discounts unless their role has the
- * store_reseller_price permission (same rule checkout uses).
+ * signed out, never a duration's costPrice (admin-only margin data), and minus
+ * reseller prices/discounts unless their role has the store_reseller_price
+ * permission (same rule checkout uses).
  */
 export function viewerSettings(
   settings: Record<string, unknown>,
@@ -62,18 +63,18 @@ export function viewerSettings(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = publicSettings(settings);
   if (!viewer.signedIn) for (const k of CUSTOMER_PAYMENT_KEYS) delete out[k];
+  if (Array.isArray(out.products)) {
+    out.products = out.products.map((p) => {
+      if (!p || typeof p !== "object" || !Array.isArray((p as { durations?: unknown }).durations)) return p;
+      const prod = p as { durations: Record<string, unknown>[] };
+      return { ...prod, durations: prod.durations.map((d) => {
+        if (!d || typeof d !== "object") return d;
+        const { costPrice: _c, resellerPrice, ...rest } = d;
+        return viewer.resellerPricing && resellerPrice !== undefined ? { ...rest, resellerPrice } : rest;
+      }) };
+    });
+  }
   if (!viewer.resellerPricing) {
-    if (Array.isArray(out.products)) {
-      out.products = out.products.map((p) => {
-        if (!p || typeof p !== "object" || !Array.isArray((p as { durations?: unknown }).durations)) return p;
-        const prod = p as { durations: Record<string, unknown>[] };
-        return { ...prod, durations: prod.durations.map((d) => {
-          if (!d || typeof d !== "object") return d;
-          const { resellerPrice: _r, ...rest } = d;
-          return rest;
-        }) };
-      });
-    }
     if (out.discount && typeof out.discount === "object") {
       out.discount = Object.fromEntries(Object.entries(out.discount as Record<string, unknown>).filter(([k]) => !/^reseller/i.test(k)));
     }

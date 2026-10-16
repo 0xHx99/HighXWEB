@@ -88,7 +88,7 @@ export async function getUser(uid: string, accessToken?: string): Promise<Record
 }
 
 export async function listUsers(
-  opts: { page?: number; limit?: number; search?: string },
+  opts: { page?: number; limit?: number; search?: string; role?: string; banned?: boolean; sort?: "newest" | "oldest" | "balance" | "role" },
   accessToken?: string,
 ): Promise<{ users: Record<string, any>[]; total: number }> {
   return dbFetch("list-users", opts, accessToken);
@@ -281,10 +281,18 @@ export async function adminGetClaimHistory(
   return { ...res, claims: camelRows(res.claims) };
 }
 
+export interface TopUpSummary { pending: number; completed: number; rejected: number; completedAmount: number }
+
 export async function adminGetTopUpHistory(
-  opts: { page?: number; limit?: number; userId?: string; status?: string; dateFrom?: string; dateTo?: string },
+  opts: {
+    page?: number; limit?: number; userId?: string; status?: string; dateFrom?: string; dateTo?: string;
+    /** pending | completed | rejected (see TOPUP_STATUS_GROUPS on the server) */
+    statusGroup?: string; method?: string; search?: string;
+    /** also return per-status-group counts and the completed amount */
+    withSummary?: boolean;
+  },
   accessToken?: string,
-): Promise<{ topups: Record<string, any>[]; total: number }> {
+): Promise<{ topups: Record<string, any>[]; total: number; summary?: TopUpSummary }> {
   const res = await dbFetch<any>("admin-topup-history", opts, accessToken);
   return { ...res, topups: camelRows(res.topups) };
 }
@@ -298,9 +306,15 @@ export async function adminGetWheelHistory(
 }
 
 export async function adminGetActivityLogs(
-  opts: { page?: number; limit?: number; userId?: string; action?: string },
+  opts: {
+    page?: number; limit?: number; userId?: string; action?: string;
+    /** admin uid, or part of their email / name */
+    actor?: string; target?: string; dateFrom?: string; dateTo?: string; staffOnly?: boolean;
+    /** also return the distinct action names (for a filter dropdown) */
+    withActions?: boolean;
+  },
   accessToken?: string,
-): Promise<{ logs: Record<string, any>[]; total: number }> {
+): Promise<{ logs: Record<string, any>[]; total: number; actions?: string[] }> {
   const res = await dbFetch<any>("admin-activity-logs", opts, accessToken);
   return { ...res, logs: camelRows(res.logs) };
 }
@@ -527,9 +541,26 @@ export async function adminImportKeys(opts: {
   return dbFetch("admin-import-keys", opts);
 }
 
-export async function adminDeleteKeys(ids: string[]): Promise<number> {
-  const res = await dbFetch<{ deleted: number }>("admin-delete-keys", { ids });
+export async function adminDeleteKeys(ids: string[], opts: { onlyUnclaimed?: boolean; target?: string } = {}): Promise<number> {
+  const res = await dbFetch<{ deleted: number }>("admin-delete-keys", { ids, ...opts });
   return Number(res.deleted || 0);
+}
+
+export interface StockSummaryRow { productId: string; durationId: string; productName: string; durationLabel: string; available: number; sold: number }
+
+/** Available vs sold keys per product/duration, counted live. */
+export async function adminStockSummary(): Promise<StockSummaryRow[]> {
+  const res = await dbFetch<{ rows: Record<string, unknown>[] }>("admin-stock-summary", {});
+  return camelRows<Record<string, unknown>>(res.rows).map((r) => ({
+    productId: String(r.productId ?? ""), durationId: String(r.durationId ?? ""),
+    productName: String(r.productName ?? ""), durationLabel: String(r.durationLabel ?? ""),
+    available: Number(r.available) || 0, sold: Number(r.sold) || 0,
+  }));
+}
+
+/** Correct an unsold key's value (sold keys can't be edited). */
+export async function adminUpdateKey(id: string, keyValue: string): Promise<void> {
+  await dbFetch("admin-update-key", { id, keyValue });
 }
 
 export async function adminArchiveClaimedKeys(olderThanDays = 90): Promise<number> {

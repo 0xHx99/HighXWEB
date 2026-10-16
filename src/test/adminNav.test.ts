@@ -47,7 +47,7 @@ describe("what each role sees (mirrors the API's role sets)", () => {
 
   it("moderator: moderator APIs only — no settings-saving tabs", () => {
     const seen = ids("moderator");
-    expect(seen).toEqual(expect.arrayContaining(["overview", "goto-keymgmt", "goto-alltopup", "goto-activitylog", "goto-links"]));
+    expect(seen).toEqual(expect.arrayContaining(["overview", "stock", "goto-keymgmt", "goto-alltopup", "goto-activitylog", "goto-links"]));
     for (const id of ["products", "categories", "keys", "wheels", "users", "linkpages", "webhook"]) expect(seen).not.toContain(id);
   });
 

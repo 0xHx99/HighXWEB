@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { Save, Plus, Trash2, Search, Package, Clock, ArrowUp, ArrowDown, Edit3, ExternalLink, Upload, Maximize2, Minimize2 } from "lucide-react";
+import { Save, Plus, Trash2, Search, Package, Clock, ArrowUp, ArrowDown, Edit3, ExternalLink, Upload, Maximize2, Minimize2, LayoutGrid, Table2 } from "lucide-react";
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type Product, type ProductDuration } from "@/contexts/SiteSettingsContext";
 import { siteOrigin } from "@/lib/links";
@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { uploadMedia } from "@/lib/api";
 import { toast } from "sonner";
+import ProductTable from "./ProductTable";
+import { cn } from "@/lib/utils";
 
 const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const [productSearch, setProductSearch] = useState("");
@@ -20,6 +22,11 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
     catch { return 170; }
   });
   useEffect(() => { try { localStorage.setItem("admin_products_tile", String(tileSize)); } catch {} }, [tileSize]);
+  // Table (prices, cost, stock at a glance) or the image-card grid. Remembered per browser.
+  const [view, setView] = useState<"table" | "grid">(() => {
+    try { return localStorage.getItem("admin_products_view") === "grid" ? "grid" : "table"; } catch { return "table"; }
+  });
+  useEffect(() => { try { localStorage.setItem("admin_products_view", view); } catch { /* storage blocked: the view just isn't remembered */ } }, [view]);
 
   const products = form.products || [];
 
@@ -71,9 +78,32 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
           <h1 className="text-2xl font-bold text-foreground">จัดการสินค้า</h1>
           <p className="text-sm text-muted-foreground mt-1">{products.length} สินค้า</p>
         </div>
-        <button onClick={addProduct} className="btn-gradient px-4 py-2 text-sm flex items-center gap-2"><Plus size={14} /> เพิ่มสินค้า</button>
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-xl border border-border/40 overflow-hidden" role="group" aria-label="มุมมอง">
+            {([["table", "ตาราง", Table2], ["grid", "การ์ด", LayoutGrid]] as const).map(([id, label, Icon]) => (
+              <button key={id} type="button" onClick={() => setView(id)} aria-pressed={view === id}
+                className={cn("px-3 py-2 text-xs flex items-center gap-1.5", view === id ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/30")}>
+                <Icon size={13} /> {label}
+              </button>
+            ))}
+          </div>
+          <button onClick={addProduct} className="btn-gradient px-4 py-2 text-sm flex items-center gap-2"><Plus size={14} /> เพิ่มสินค้า</button>
+        </div>
       </div>
 
+      {view === "table" && (
+        <ProductTable
+          products={products}
+          categories={(form.categories || []).map((c: { id: string; name: string }) => ({ id: c.id, name: c.name }))}
+          onUpdateProduct={updateProduct}
+          onUpdateDuration={updateDuration}
+          onEdit={setExpandedProduct}
+          onDelete={setDeleteTargetId}
+          onAdd={addProduct}
+        />
+      )}
+
+      {view === "grid" && (<>
       {/* Search + tile-size slider */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
@@ -196,7 +226,11 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
             })}
           </div>
 
-          {/* ───── Edit Dialog (rendered once, controlled by expandedProduct) ───── */}
+        </>
+      )}
+      </>)}
+
+          {/* ───── Edit Dialog (rendered once, controlled by expandedProduct; both views) ───── */}
           {(() => {
             const product = products.find((p: Product) => p.id === expandedProduct);
             if (!product) return null;
@@ -651,7 +685,7 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                                 {/* กลุ่ม: ราคา */}
                                 <div className="rounded-md bg-muted/10 border border-border/30 p-2 mb-2">
                                   <p className="text-[10px] font-semibold text-muted-foreground mb-1.5 flex items-center gap-1">💰 ราคา & ระยะเวลา</p>
-                                  <div className="grid grid-cols-3 gap-2">
+                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                     <div>
                                       <label className="block text-[9px] text-muted-foreground mb-0.5">จำนวนวัน</label>
                                       <input type="number" min="1" value={dur.days} onChange={(e) => updateDuration(product.id, dur.id, { days: parseInt(e.target.value) || 1 })} className="input-glass px-2 py-1.5 text-xs text-center w-full" />
@@ -663,6 +697,10 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                                     <div>
                                       <label className="block text-[9px] text-muted-foreground mb-0.5">ราคาตัวแทน</label>
                                       <input type="number" min="0" step="0.01" value={dur.resellerPrice ?? ""} onChange={(e) => updateDuration(product.id, dur.id, { resellerPrice: e.target.value === "" ? undefined : parseFloat(e.target.value) || 0 })} className="input-glass px-2 py-1.5 text-xs text-center w-full" placeholder="-" />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[9px] text-muted-foreground mb-0.5" title="เห็นเฉพาะแอดมิน — ลูกค้าไม่เห็น">ต้นทุน ฿ 🔒</label>
+                                      <input type="number" min="0" step="0.01" value={dur.costPrice ?? ""} onChange={(e) => updateDuration(product.id, dur.id, { costPrice: e.target.value === "" ? undefined : Math.max(0, parseFloat(e.target.value) || 0) })} className="input-glass px-2 py-1.5 text-xs text-center w-full" placeholder="-" />
                                     </div>
                                   </div>
                                 </div>
@@ -730,8 +768,6 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
               </Dialog>
             );
           })()}
-        </>
-      )}
       <button onClick={handleSave} className="btn-gradient w-full py-3.5 text-sm flex items-center justify-center gap-2"><Save size={16} /> บันทึกสินค้า</button>
 
       {/* ── Confirm delete dialog ── */}

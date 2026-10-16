@@ -114,6 +114,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       // These tabs save site settings, which the API allows only for owner/admin.
       { id: "admin.tab.categories", label: "หมวดหมู่", defaultRoles: ADMIN_UP },
       { id: "admin.tab.products", label: "สินค้า", defaultRoles: ADMIN_UP },
+      { id: "admin.tab.stock", label: "สต็อก & อัปโหลดคีย์", defaultRoles: MOD_UP },
       { id: "admin.tab.keys", label: "ระบบคีย์", defaultRoles: ADMIN_UP },
       { id: "admin.tab.quicknav", label: "Quick Nav", defaultRoles: ADMIN_UP },
       { id: "admin.tab.services", label: "บริการ", defaultRoles: ADMIN_UP },

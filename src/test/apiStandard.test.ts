@@ -119,7 +119,7 @@ describe("settings visibility", () => {
     brandName: "Shop", thunderApiKey: "secret", webhookTopUp: "https://discord/x",
     bankAccounts: [{ no: "123" }], truewalletPhone: "081", bankAccountInfo: "KBank",
     discount: { enabled: true, globalPercent: 5, resellerGlobalPercent: 20 },
-    products: [{ id: "p", durations: [{ id: "d", price: 100, resellerPrice: 60 }] }],
+    products: [{ id: "p", durations: [{ id: "d", price: 100, resellerPrice: 60, costPrice: 40 }] }],
   };
 
   it("anonymous: no secrets, no payment details, no reseller pricing", () => {
@@ -140,5 +140,12 @@ describe("settings visibility", () => {
     expect((v.products as { durations: { resellerPrice?: number }[] }[])[0].durations[0].resellerPrice).toBe(60);
     expect(v).not.toHaveProperty("thunderApiKey");
     expect(publicSettings(settings)).not.toHaveProperty("webhookTopUp");
+  });
+
+  it("cost price never reaches a non-admin viewer, reseller or not", () => {
+    for (const resellerPricing of [false, true]) {
+      const v = viewerSettings(settings, { signedIn: true, resellerPricing });
+      expect((v.products as { durations: object[] }[])[0].durations[0]).not.toHaveProperty("costPrice");
+    }
   });
 });

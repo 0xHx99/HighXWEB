@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { mergeCounts, onStockChange } from "@/lib/keyCounts";
 import { useParams, Navigate, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
@@ -75,6 +76,13 @@ const ProductDetailPage = () => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [hasCooldowns]);
+
+  // Purchases and admin key changes push new counts here — no reload needed.
+  useEffect(() => onStockChange((u) => {
+    if (!product || !u.counts) return;
+    const mine = Object.fromEntries(Object.entries(u.counts).filter(([k]) => k.startsWith(`${product.id}_`)));
+    setAvailableCounts((prev) => mergeCounts(prev, mine, u.replace));
+  }), [product]);
 
   const loadCounts = useCallback(async () => {
     if (!product) return;

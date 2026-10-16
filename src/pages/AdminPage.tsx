@@ -31,7 +31,7 @@ const writeJson = (key: string, value: unknown) => {
 
 const AdminPage = () => {
   const { user, profile, loading: authLoading } = useAuth();
-  const { settings, updateSettings, loading: settingsLoading, setLivePreview } = useSiteSettings();
+  const { settings, updateSettings, loading: settingsLoading, setLivePreview, fullView } = useSiteSettings();
   const [params, setParams] = useSearchParams();
 
   const role = profile?.role || "";
@@ -87,9 +87,16 @@ const AdminPage = () => {
   const [formReady, setFormReady] = useState(false);
   const [saved, setSaved] = useState(false);
   const [livePreviewOn, setLivePreviewOn] = useState(() => readJson("admin_live_preview", false));
+  // Owners/admins edit the full settings: wait for the admin view. The first fetch can
+  // run before the session is restored and return the customer view, which lacks
+  // resellerPrice / costPrice — saving a form built from it would erase them.
+  const needsFullView = !!profile && (profile.role === "owner" || profile.role === "admin");
   useEffect(() => {
-    if (!formReady && !settingsLoading && settings) { setForm(settings); setFormReady(true); }
-  }, [settings, settingsLoading, formReady]);
+    if (formReady || settingsLoading || !settings || !profile) return;
+    if (needsFullView && !fullView) return;
+    setForm(settings);
+    setFormReady(true);
+  }, [settings, settingsLoading, formReady, profile, needsFullView, fullView]);
   useEffect(() => {
     if (!formReady) return;
     setLivePreview(livePreviewOn ? form : null);

@@ -1,5 +1,6 @@
 import { paths } from "@/lib/links";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { mergeCounts, onStockChange } from "@/lib/keyCounts";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, roleHasPermission, Product, ProductDuration } from "@/contexts/SiteSettingsContext";
@@ -63,6 +64,12 @@ const StorePage = () => {
       setSoldCounts(sold);
     } catch (err: any) { console.error("Failed to load available counts:", err?.code, err?.message, err); }
   }, []);
+
+  // Purchases and admin key changes push new counts here — no reload needed.
+  useEffect(() => onStockChange((u) => {
+    setAvailableCounts((prev) => mergeCounts(prev, u.counts, u.replace));
+    setSoldCounts((prev) => mergeCounts(prev, u.sold, u.replace));
+  }), []);
 
   const loadLastClaimTimes = useCallback(async () => {
     if (!user) return;

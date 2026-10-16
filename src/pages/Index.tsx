@@ -8,6 +8,7 @@ import logo from "@/assets/logo.png";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { getAnnouncements, toDate } from "@/lib/db";
 import { cachedQuery, invalidateCache } from "@/lib/queryCache";
+import { fetchKeyCounts, onStockChange } from "@/lib/keyCounts";
 import { countProductsByCategory } from "@/lib/productCounts";
 import TypingText from "@/components/TypingText";
 import Reveal, { RevealGroup } from "@/components/Reveal";
@@ -53,6 +54,17 @@ const Index = () => {
   const [showAnnouncementPopup, setShowAnnouncementPopup] = useState(false);
   const [popupAnnouncement, setPopupAnnouncement] = useState<Announcement | null>(null);
   const [productStock, setProductStock] = useState<Record<string, number>>({});
+  // Purchases / admin key changes: re-total per product from the updated counts.
+  useEffect(() => onStockChange(async () => {
+    invalidateCache("index-product-stock");
+    const all = await fetchKeyCounts();
+    const totals: Record<string, number> = {};
+    for (const [k, v] of Object.entries(all)) {
+      const pid = k.split("_")[0];
+      if (pid) totals[pid] = (totals[pid] || 0) + v;
+    }
+    setProductStock(totals);
+  }), []);
   // null until the first successful load, so the UI shows "—" rather than a fake 0.
   const [siteStats, setSiteStats] = useState<{ users: number; stock: number; sales: number } | null>(null);
 

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { getWallet } from "@/lib/db";
+import { onWalletChanged } from "@/lib/walletEvents";
 
 const POLL_MS = 15_000;
 
-/** Polls a user's wallet balance (admins may read any uid). `null` while loading. */
+/** Polls a user's wallet balance (admins may read any uid), and re-reads on notifyWalletChanged(). `null` while loading. */
 export function useWalletBalance(userId: string | null | undefined): number | null {
   const [balance, setBalance] = useState<number | null>(null);
 
@@ -21,7 +22,8 @@ export function useWalletBalance(userId: string | null | undefined): number | nu
     };
     load();
     const timer = setInterval(load, POLL_MS);
-    return () => { alive = false; clearInterval(timer); };
+    const off = onWalletChanged(load);
+    return () => { alive = false; clearInterval(timer); off(); };
   }, [userId]);
 
   return balance;

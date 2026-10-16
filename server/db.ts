@@ -13,8 +13,11 @@ import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
 import { preservePrivateSettings, viewerSettings } from "./_shared/settingsPrivacy.ts";
 import { roleHasPermission } from "./_shared/pricing.ts";
 import { importLegacyLinkPages, isLegacyLinkPageRow } from "./_shared/linktreeLegacy.ts";
+import { purgeStockCache } from "./_shared/stock.ts";
 
 const NOW = () => new Date().toISOString();
+/** Audit details never carry a full sellable key. */
+const maskKey = (k: string) => (k.length <= 8 ? "****" : `${k.slice(0, 4)}…${k.slice(-4)}`);
 
 // Every response goes through respond(): standard envelope + HTTP status
 // derived from the error (403 for "insufficient permissions", 401, 404, ...).
@@ -131,7 +134,47 @@ function rawDb() {
   };
 }
 
+/**
+ * Server-written audit entry for a staff action (migration 0008 adds `target`).
+ * The actor comes from the live session, never the request body. Best-effort:
+ * a failed audit write never fails the action it describes.
+ */
+async function audit(req: Request, caller: LiveCaller, action: string, target: string, details: string): Promise<void> {
+  const ip = req.headers.get("CF-Connecting-IP");
+  await insertDoc("activity_logs", {
+    id: newId(),
+    user_id: caller.uid,
+    action,
+    target: cleanLine(target, 200) || null,
+    details: cleanText(details, 4000),
+    ip: isIpAddress(ip) ? ip : null,
+    user_email: caller.email || null,
+    user_name: caller.name || null,
+    user_agent: cleanLine(req.headers.get("user-agent") || "", 500) || null,
+    created_at: NOW(),
+  }).catch((e) => console.warn("[audit] write failed:", (e as Error)?.message));
+}
+
+/** Top-up status filter groups used by the admin history table. */
+const TOPUP_STATUS_GROUPS: Record<string, string> = {
+  pending: "(th.status IN ('pending', 'failed_after_redeem') AND COALESCE(th.review_status, '') <> 'rejected')",
+  completed: "th.status IN ('success', 'approved')",
+  rejected: "(th.status NOT IN ('pending', 'success', 'approved', 'failed_after_redeem') OR th.review_status = 'rejected')",
+};
+
+/** Actions that add, remove or re-assign keys: the storefront counts must refresh. */
+const STOCK_ACTIONS = new Set([
+  "admin-import-keys", "admin-delete-keys", "admin-archive-claimed-keys", "admin-delete-import-log",
+  "admin-move-import-log", "owner-data-reset", "owner-backup-import",
+]);
+
 export default async function handler(req: Request): Promise<Response> {
+  const res = await handle(req);
+  if (res.ok && STOCK_ACTIONS.has(new URL(req.url).searchParams.get("action") || "")) await purgeStockCache();
+  return res;
+}
+
+async function handle(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const url = new URL(req.url);
@@ -193,24 +236,32 @@ export default async function handler(req: Request): Promise<Response> {
         const page = Math.max(Number(body.page) || 1, 1);
         const offset = (page - 1) * limit;
         const search = String(body.search || "").trim();
-
+        const wheres: string[] = [];
+        const params: unknown[] = [];
         if (search) {
-          const d = rawDb();
           const term = `%${search.toLowerCase()}%`;
-          const [countRow, rows] = await Promise.all([
-            d.prepare("SELECT COUNT(*) as n FROM users WHERE LOWER(email) LIKE ? OR LOWER(display_name) LIKE ?")
-              .bind(term, term).first<{ n: number }>(),
-            d.prepare(`SELECT ${USER_COLS} FROM users WHERE LOWER(email) LIKE ? OR LOWER(display_name) LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?`)
-              .bind(term, term, limit, offset).all<Record<string, unknown>>(),
-          ]);
-          return json({ success: true, users: rows.results ?? [], total: Number(countRow?.n ?? 0) });
+          wheres.push("(LOWER(u.email) LIKE ? OR LOWER(u.display_name) LIKE ? OR u.uid = ?)");
+          params.push(term, term, search);
         }
-
-        const [rows, total] = await Promise.all([
-          rawDb().prepare(`SELECT ${USER_COLS} FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(limit, offset).all<Record<string, unknown>>(),
-          countDocs("users", []),
+        if (body.role) { wheres.push("u.role = ?"); params.push(String(body.role)); }
+        if (typeof body.banned === "boolean") { wheres.push("u.banned = ?"); params.push(body.banned ? 1 : 0); }
+        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        // Sort keys map to fixed SQL; the body never reaches ORDER BY directly.
+        const ORDER: Record<string, string> = {
+          newest: "u.created_at DESC",
+          oldest: "u.created_at ASC",
+          balance: "balance DESC, u.created_at DESC",
+          role: "CASE u.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 WHEN 'reseller' THEN 3 WHEN 'hightxcrew' THEN 4 WHEN 'vip' THEN 5 ELSE 6 END, u.created_at DESC",
+        };
+        const order = ORDER[String(body.sort || "newest")] || ORDER.newest;
+        const cols = USER_COLS.split(",").map((c) => `u.${c.trim()}`).join(", ");
+        const d = rawDb();
+        const [rows, countRow] = await Promise.all([
+          d.prepare(`SELECT ${cols}, COALESCE(wl.balance, 0) AS balance FROM users u LEFT JOIN wallets wl ON wl.user_id = u.uid ${w} ORDER BY ${order} LIMIT ? OFFSET ?`)
+            .bind(...params, limit, offset).all<Record<string, unknown>>(),
+          d.prepare(`SELECT COUNT(*) as n FROM users u ${w}`).bind(...params).first<{ n: number }>(),
         ]);
-        return json({ success: true, users: rows.results ?? [], total });
+        return json({ success: true, users: rows.results ?? [], total: Number(countRow?.n ?? 0) });
       }
 
       case "ban-user": {
@@ -222,6 +273,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (String(uid) === caller.uid) return json({ success: false, code: "FORBIDDEN", error: "you cannot ban yourself" }, 403);
         if (!outranks(caller.role, String(target.role))) return json({ success: false, code: "FORBIDDEN", error: "insufficient permissions: target role is not below yours" }, 403);
         await patchDoc("users", String(uid), { banned: 1, banned_reason: cleanText(reason, 500), banned_at: NOW(), updated_at: NOW() });
+        await audit(req, caller, "user_ban", String(target.email || uid), `แบน ${target.email || uid} | เหตุผล: ${cleanText(reason, 500) || "ไม่ระบุ"}`);
         return json({ success: true });
       }
 
@@ -233,6 +285,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (!target) return json({ success: false, error: "user not found" }, 404);
         if (!outranks(caller.role, String(target.role))) return json({ success: false, code: "FORBIDDEN", error: "insufficient permissions: target role is not below yours" }, 403);
         await patchDoc("users", String(uid), { banned: 0, banned_reason: null, banned_at: null, updated_at: NOW() });
+        await audit(req, caller, "user_unban", String(target.email || uid), `ปลดแบน ${target.email || uid}`);
         return json({ success: true });
       }
 
@@ -543,14 +596,44 @@ export default async function handler(req: Request): Promise<Response> {
         const params: unknown[] = [];
         if (body.userId) { wheres.push("th.user_id = ?"); params.push(body.userId); }
         if (body.status) { wheres.push("th.status = ?"); params.push(body.status); }
+        if (body.method) {
+          const m = String(body.method);
+          wheres.push("(th.method = ? OR th.type = ? OR th.type = ?)");
+          params.push(m, m, `topup_${m}`);
+        }
+        if (body.search) {
+          const term = `%${String(body.search).toLowerCase()}%`;
+          wheres.push("(LOWER(COALESCE(th.user_email, u.email, '')) LIKE ? OR LOWER(COALESCE(th.user_name, u.display_name, '')) LIKE ? OR LOWER(COALESCE(th.ref_id, '')) LIKE ?)");
+          params.push(term, term, term);
+        }
         if (body.dateFrom) { wheres.push("th.created_at >= ?"); params.push(body.dateFrom); }
         if (body.dateTo) { wheres.push("th.created_at <= ?"); params.push(body.dateTo); }
+        // Per-group counts for the status chips, under every filter except the status group itself.
+        const baseW = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
+        const summaryQ = body.withSummary
+          ? db2.prepare(
+            `SELECT SUM(CASE WHEN ${TOPUP_STATUS_GROUPS.pending} THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN ${TOPUP_STATUS_GROUPS.completed} THEN 1 ELSE 0 END) AS completed,
+                    SUM(CASE WHEN ${TOPUP_STATUS_GROUPS.rejected} THEN 1 ELSE 0 END) AS rejected,
+                    COALESCE(SUM(CASE WHEN ${TOPUP_STATUS_GROUPS.completed} THEN th.amount ELSE 0 END), 0) AS completed_amount
+             FROM top_up_history th LEFT JOIN users u ON th.user_id=u.uid ${baseW}`,
+          ).bind(...params).first<Record<string, number>>()
+          : null;
+        const group = TOPUP_STATUS_GROUPS[String(body.statusGroup || "")];
+        if (group) wheres.push(group);
         const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
-        const [rows, countRow] = await Promise.all([
-          db2.prepare(`SELECT th.*, u.email as user_email, u.display_name as user_name FROM top_up_history th LEFT JOIN users u ON th.user_id=u.uid ${w} ORDER BY th.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
-          db2.prepare(`SELECT COUNT(*) as n FROM top_up_history th ${w}`).bind(...params).first<{ n: number }>(),
+        const [rows, countRow, summary] = await Promise.all([
+          db2.prepare(`SELECT th.*, COALESCE(th.user_email, u.email) as user_email, COALESCE(th.user_name, u.display_name) as user_name FROM top_up_history th LEFT JOIN users u ON th.user_id=u.uid ${w} ORDER BY th.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n FROM top_up_history th LEFT JOIN users u ON th.user_id=u.uid ${w}`).bind(...params).first<{ n: number }>(),
+          summaryQ,
         ]);
-        return json({ success: true, topups: rows.results, total: countRow?.n ?? 0 });
+        return json({
+          success: true, topups: rows.results, total: countRow?.n ?? 0,
+          ...(summary ? { summary: {
+            pending: Number(summary.pending) || 0, completed: Number(summary.completed) || 0,
+            rejected: Number(summary.rejected) || 0, completedAmount: Number(summary.completed_amount) || 0,
+          } } : {}),
+        });
       }
 
       // ── Wheel history (admin) ─────────────────────────────────────────────────
@@ -583,13 +666,30 @@ export default async function handler(req: Request): Promise<Response> {
         const wheres: string[] = [];
         const params: unknown[] = [];
         if (body.userId) { wheres.push("al.user_id = ?"); params.push(body.userId); }
+        // "actor": an admin's uid, or part of their email / name.
+        if (body.actor) {
+          const a = String(body.actor).trim();
+          wheres.push("(al.user_id = ? OR LOWER(COALESCE(al.user_email, u.email, '')) LIKE ? OR LOWER(COALESCE(al.user_name, u.display_name, '')) LIKE ?)");
+          params.push(a, `%${a.toLowerCase()}%`, `%${a.toLowerCase()}%`);
+        }
         if (body.action) { wheres.push("al.action = ?"); params.push(body.action); }
+        // Older client-written entries have no target column value; their details usually name it.
+        if (body.target) {
+          const t = `%${String(body.target).toLowerCase()}%`;
+          wheres.push("(LOWER(COALESCE(al.target, '')) LIKE ? OR LOWER(COALESCE(al.details, '')) LIKE ?)");
+          params.push(t, t);
+        }
+        if (body.dateFrom) { wheres.push("al.created_at >= ?"); params.push(String(body.dateFrom)); }
+        if (body.dateTo) { wheres.push("al.created_at <= ?"); params.push(String(body.dateTo)); }
+        if (body.staffOnly) { wheres.push("u.role IN ('owner', 'admin', 'moderator')"); }
         const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
-        const [rows, countRow] = await Promise.all([
-          db2.prepare(`SELECT al.*, COALESCE(al.user_email, u.email) as user_email, COALESCE(al.user_name, u.display_name) as user_name FROM activity_logs al LEFT JOIN users u ON al.user_id=u.uid ${w} ORDER BY al.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
-          db2.prepare(`SELECT COUNT(*) as n FROM activity_logs al ${w}`).bind(...params).first<{ n: number }>(),
+        const from = "FROM activity_logs al LEFT JOIN users u ON al.user_id=u.uid";
+        const [rows, countRow, actions] = await Promise.all([
+          db2.prepare(`SELECT al.*, COALESCE(al.user_email, u.email) as user_email, COALESCE(al.user_name, u.display_name) as user_name, u.role as user_role ${from} ${w} ORDER BY al.created_at DESC LIMIT ? OFFSET ?`).bind(...params, lim, off).all<Record<string, unknown>>(),
+          db2.prepare(`SELECT COUNT(*) as n ${from} ${w}`).bind(...params).first<{ n: number }>(),
+          body.withActions ? db2.prepare("SELECT DISTINCT action FROM activity_logs ORDER BY action LIMIT 300").bind().all<{ action: string }>() : null,
         ]);
-        return json({ success: true, logs: rows.results, total: countRow?.n ?? 0 });
+        return json({ success: true, logs: rows.results, total: countRow?.n ?? 0, ...(actions ? { actions: (actions.results ?? []).map((r) => r.action) } : {}) });
       }
 
       // ── Customer balances (admin) ─────────────────────────────────────────────
@@ -851,6 +951,8 @@ export default async function handler(req: Request): Promise<Response> {
           admin_note: note || `${deduct ? "ลบเครดิต" : "แอดเครดิต"}โดย ${actorName}`, admin_by: caller.uid,
           attempt_id: body.attemptId ? String(body.attemptId) : null, meta: "{}", source: "server", created_at: now,
         });
+        await audit(req, caller, deduct ? "credit_deduct" : "credit_add", String(target.email || userId),
+          `${deduct ? "หัก" : "เพิ่ม"}เครดิต ฿${Math.abs(amount).toLocaleString()} (${after - amount} → ${after})${note ? ` | เหตุผล: ${note}` : ""}`);
         return json({ success: true, balanceBefore: after - amount, balanceAfter: after, ledgerId });
       }
 
@@ -927,20 +1029,54 @@ export default async function handler(req: Request): Promise<Response> {
           id: logId, product_id: productId, duration_id: durationId, count: fresh.length,
           imported_by: caller.uid, imported_by_email: caller.email, source: String(body.source || "manual"), created_at: now,
         });
+        await audit(req, caller, "keys_import", `${productId}/${durationId}`,
+          `นำเข้าคีย์ ${fresh.length} รายการ → ${productName || productId} (${durationLabel || durationId})${duplicates ? ` | ซ้ำ ${duplicates}` : ""}`);
         return json({ success: true, added: fresh.length, duplicates, logId });
+      }
+
+      case "admin-stock-summary": {
+        // Available vs sold per product/duration, counted live from keys.
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const rows = await rawDb().prepare(
+          `SELECT product_id, duration_id, MAX(product_name) AS product_name, MAX(duration_label) AS duration_label,
+                  SUM(CASE WHEN claimed = 0 THEN 1 ELSE 0 END) AS available,
+                  SUM(CASE WHEN claimed = 1 THEN 1 ELSE 0 END) AS sold
+           FROM keys GROUP BY product_id, duration_id`,
+        ).bind().all<Record<string, unknown>>();
+        return json({ success: true, rows: rows.results ?? [] });
+      }
+
+      case "admin-update-key": {
+        // Fix a typo in a key that hasn't been sold yet. Sold keys are history: never edited.
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const id = String(body.id || "");
+        const value = cleanLine(body.keyValue, 1000);
+        if (!id || !value) return json({ success: false, error: "id and keyValue required" });
+        const d = rawDb();
+        const dup = await d.prepare("SELECT id FROM keys WHERE key_value = ? AND id <> ?").bind(value, id).first<{ id: string }>();
+        if (dup) return json({ success: false, code: "CONFLICT", error: "คีย์นี้มีอยู่แล้วในคลัง" }, 409);
+        const before = await d.prepare("SELECT key_value, product_id, duration_id FROM keys WHERE id = ? AND claimed = 0").bind(id).first<{ key_value: string; product_id: string; duration_id: string }>();
+        const res = await d.prepare("UPDATE keys SET key_value = ? WHERE id = ? AND claimed = 0").bind(value, id).run() as { meta?: { changes?: number } };
+        if (!res?.meta?.changes || !before) return json({ success: false, code: "CONFLICT", error: "คีย์นี้ถูกขายไปแล้วหรือไม่มีอยู่" }, 409);
+        await audit(req, caller, "key_edit", id, `แก้ไขคีย์ ${before.product_id}/${before.duration_id}: ${maskKey(before.key_value)} → ${maskKey(value)}`);
+        return json({ success: true });
       }
 
       case "admin-delete-keys": {
         if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const ids: string[] = Array.isArray(body.ids) ? body.ids.map(String) : [];
         if (!ids.length) return json({ success: true, deleted: 0 });
+        // onlyUnclaimed: the stock manager may only remove keys that were never sold,
+        // even if a sold key's id slips into the selection.
+        const guard = body.onlyUnclaimed ? " AND claimed = 0" : "";
         const d = rawDb();
         let deleted = 0;
         for (let i = 0; i < ids.length; i += 90) {
           const chunk = ids.slice(i, i + 90);
-          const res = await d.prepare(`DELETE FROM keys WHERE id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).run() as { meta?: { changes?: number } };
+          const res = await d.prepare(`DELETE FROM keys WHERE id IN (${chunk.map(() => "?").join(",")})${guard}`).bind(...chunk).run() as { meta?: { changes?: number } };
           deleted += Number(res?.meta?.changes ?? 0);
         }
+        if (deleted) await audit(req, caller, "keys_delete", body.target ? String(body.target) : `${ids.length} ids`, `ลบคีย์ ${deleted} รายการ${guard ? " (เฉพาะที่ยังไม่ขาย)" : ""}`);
         return json({ success: true, deleted });
       }
 
