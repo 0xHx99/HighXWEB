@@ -16,6 +16,7 @@ const handlers: Record<string, () => Promise<{ default: (req: Request, ctx: Requ
   "get-key-counts": () => import("../../server/get-key-counts"),
   "health-check": () => import("../../server/health-check"),
   "leaderboard": () => import("../../server/leaderboard"),
+  "linktree": () => import("../../server/linktree"),
   "redeem-angpao": () => import("../../server/redeem-angpao"),
   "redeem-giftcode": () => import("../../server/redeem-giftcode"),
   "send-webhook": () => import("../../server/send-webhook"),

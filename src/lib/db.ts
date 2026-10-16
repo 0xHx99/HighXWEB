@@ -337,22 +337,6 @@ export async function adminGetKeyImportLogs(
   return { ...res, logs: camelRows(res.logs) };
 }
 
-export async function adminGetLinkPages(
-  accessToken?: string,
-  limit = 100,
-): Promise<{ pages: Record<string, any>[] }> {
-  const res = await dbFetch<any>("admin-link-pages", { limit }, accessToken);
-  return { ...res, pages: camelRows(res.pages) };
-}
-
-export async function adminGetLinkClicks(
-  opts: { pageId?: string; limit?: number },
-  accessToken?: string,
-): Promise<{ clicks: Record<string, any>[] }> {
-  const res = await dbFetch<any>("admin-link-clicks", opts, accessToken);
-  return { ...res, clicks: camelRows(res.clicks) };
-}
-
 export async function adminGetReconcile(
   opts: { page?: number; limit?: number; userId?: string; type?: string; dateFrom?: string; dateTo?: string },
   accessToken?: string,
@@ -702,63 +686,6 @@ export async function adminGetActivityLogRows(limit = 500): Promise<Row[]> {
 /** keep = 0 deletes every activity log; otherwise keeps the newest `keep`. */
 export async function adminTrimActivityLogs(keep: number): Promise<number> {
   const res = await dbFetch<{ deleted: number }>("admin-trim-activity-logs", { keep });
-  return Number(res.deleted || 0);
-}
-
-// ── Link pages ────────────────────────────────────────────────────────────────
-
-/** link_pages row → the page document shape (JSON `data` flattened). */
-export function toLinkPageDoc(r: Row): Row {
-  const row = camelRow<Row>(r);
-  const data = parseMeta(row.data);
-  return {
-    ...data,
-    id: row.id,
-    slug: row.slug,
-    ownerId: row.ownerId,
-    published: !!row.published,
-    totalClicks: Number(row.totalClicks || 0),
-    clickCounts: parseMeta(row.clickCounts),
-    createdAt: toTimestamp(row.createdAt),
-    updatedAt: toTimestamp(row.updatedAt),
-  };
-}
-
-export async function getLinkPages(all = false): Promise<Row[]> {
-  const res = await dbFetch<{ pages: Row[] }>("link-pages-list", { all });
-  return (res.pages ?? []).map(toLinkPageDoc);
-}
-
-export async function getLinkPageBySlug(slug: string): Promise<Row | null> {
-  const res = await dbFetch<{ page: Row | null }>("link-page-by-slug", { slug });
-  return res.page ? toLinkPageDoc(res.page) : null;
-}
-
-/** Create (no id) or update a link page. Throws "slug taken" on a clash. */
-export async function saveLinkPage(page: Row, opts: { id?: string; ownerName?: string } = {}): Promise<string> {
-  const res = await dbFetch<{ id: string }>("link-page-save", { page, slug: page.slug, id: opts.id, ownerName: opts.ownerName });
-  return res.id;
-}
-
-export async function deleteLinkPage(id: string): Promise<void> {
-  await dbFetch("link-page-delete", { id });
-}
-
-export async function setLinkPagePublished(id: string, published: boolean): Promise<void> {
-  await dbFetch("link-page-set-published", { id, published });
-}
-
-export async function trackLinkClick(pageId: string, linkIndex: number): Promise<void> {
-  await dbFetch("link-page-click", { pageId, linkIndex });
-}
-
-export async function adminCountLinkClicks(): Promise<number> {
-  const res = await dbFetch<{ count: number }>("admin-link-clicks-count");
-  return Number(res.count || 0);
-}
-
-export async function adminClearLinkClicks(): Promise<number> {
-  const res = await dbFetch<{ deleted: number }>("admin-link-clicks-clear");
   return Number(res.deleted || 0);
 }
 

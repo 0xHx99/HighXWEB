@@ -14,12 +14,13 @@ interface AdminBackupProps {
   profile: UserProfile | null;
 }
 
-type CollectionKey = "users" | "keys" | "wallets" | "walletTransactions" | "topUpHistory" | "announcements" | "linkPages" | "archivedKeys" | "settings";
+type CollectionKey = "users" | "keys" | "wallets" | "walletTransactions" | "topUpHistory" | "announcements" | "linkPages" | "linkItems" | "archivedKeys" | "settings";
 
 const COLLECTIONS: { key: CollectionKey; label: string; icon: React.ElementType; group: string }[] = [
   { key: "settings", label: "ตั้งค่าระบบ", icon: Settings, group: "ตั้งค่าระบบ" },
   { key: "announcements", label: "ประกาศ", icon: Settings, group: "ตั้งค่าระบบ" },
-  { key: "linkPages", label: "ลิ้งค์รวม", icon: Settings, group: "ตั้งค่าระบบ" },
+  { key: "linkPages", label: "ลิ้งค์รวม (หน้า)", icon: Settings, group: "ตั้งค่าระบบ" },
+  { key: "linkItems", label: "ลิ้งค์รวม (บล็อก)", icon: Settings, group: "ตั้งค่าระบบ" },
   { key: "users", label: "ผู้ใช้", icon: Users, group: "ข้อมูลผู้ใช้/ยอดเงิน" },
   { key: "wallets", label: "กระเป๋าเงิน", icon: Users, group: "ข้อมูลผู้ใช้/ยอดเงิน" },
   { key: "keys", label: "คีย์สินค้า", icon: Package, group: "ข้อมูลสินค้า/คีย์" },
@@ -27,6 +28,14 @@ const COLLECTIONS: { key: CollectionKey; label: string; icon: React.ElementType;
   { key: "topUpHistory", label: "ประวัติเติมเงิน", icon: Receipt, group: "ประวัติธุรกรรม" },
   { key: "walletTransactions", label: "ธุรกรรมกระเป๋า", icon: Receipt, group: "ประวัติธุรกรรม" },
 ];
+
+// Export/import always run in COLLECTIONS order, so rows that reference
+// another collection (link blocks → link pages) are restored after it.
+const inOrder = (cols: Iterable<string>) => {
+  const set = new Set(cols);
+  const known = COLLECTIONS.map((c) => c.key as string).filter((k) => set.has(k));
+  return [...known, ...[...set].filter((k) => !known.includes(k))];
+};
 
 const AUTO_BACKUP_INTERVALS = [
   { value: 0, label: "ปิด" },
@@ -116,7 +125,7 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
       const backup: Record<string, any> = {
         __meta: { exportedAt: new Date().toISOString(), exportedBy: "auto-backup", version: "1.0", type: "auto" },
       };
-      for (const col of autoBackupCollections) {
+      for (const col of inOrder(autoBackupCollections)) {
         backup[col] = await fetchCollectionData(col);
       }
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
@@ -167,7 +176,7 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
     setExporting(true);
     try {
       const backup: Record<string, any> = { __meta: { exportedAt: new Date().toISOString(), exportedBy: user.email, version: "1.0" } };
-      for (const col of selectedCollections) {
+      for (const col of inOrder(selectedCollections)) {
         backup[col] = await fetchCollectionData(col);
       }
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
@@ -192,7 +201,7 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
     setExporting(true);
     try {
       const wb = XLSX.utils.book_new();
-      for (const col of selectedCollections) {
+      for (const col of inOrder(selectedCollections)) {
         const data = await fetchCollectionData(col);
         const flatData = data.map(item => {
           const flat: any = {};
@@ -248,7 +257,7 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
     setCsvModalOpen(false);
     try {
       const dateStr = new Date().toISOString().split("T")[0];
-      for (const col of selectedCollections) {
+      for (const col of inOrder(selectedCollections)) {
         const data = await fetchCollectionData(col);
         if (!data.length) continue;
         const headers = Array.from(new Set(data.flatMap(d => Object.keys(d))));
@@ -338,8 +347,8 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
     try {
       let totalDocs = 0;
       // Upsert by primary key; unknown (e.g. Firestore-era camelCase) fields are ignored.
-      for (const [colName, docs] of Object.entries(importData)) {
-        totalDocs += await ownerBackupImport(colName, docs as Record<string, any>[]);
+      for (const colName of inOrder(Object.keys(importData))) {
+        totalDocs += await ownerBackupImport(colName, importData[colName] as Record<string, any>[]);
       }
       toast.success(`Import สำเร็จ! (${totalDocs} รายการ)`);
       await logActivity(user, profile, "backup_import", `Import ${Object.keys(importData).join(", ")} (${totalDocs} docs)`);

@@ -35,7 +35,9 @@ export const api = {
   },
 };
 
-export async function uploadMedia(bucket: "product-images" | "music" | "site", file: Blob, name?: string): Promise<{ url: string; key: string }> {
+export type MediaBucket = "product-images" | "music" | "site" | "linktree";
+
+export async function uploadMedia(bucket: MediaBucket, file: Blob, name?: string): Promise<{ url: string; key: string }> {
   const form = new FormData();
   form.append("bucket", bucket);
   form.append("file", file, name || (file as File).name || "file");

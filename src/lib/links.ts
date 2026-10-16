@@ -34,6 +34,11 @@ export function absoluteUrl(pathOrUrl: string, origin: string = siteOrigin()): s
   return `${origin}${s.startsWith("/") ? "" : "/"}${s}`;
 }
 
+/** A URL for showing to people: Thai and other non-ASCII parts decoded. Never use it as an href. */
+export function displayUrl(url: string): string {
+  try { return decodeURI(url); } catch { return url; }
+}
+
 /** Canonical URL for a route: no query, no hash, no trailing slash (except "/"). */
 export function canonicalUrl(pathname: string, origin: string = siteOrigin()): string {
   let p = String(pathname || "/").split(/[?#]/)[0] || "/";

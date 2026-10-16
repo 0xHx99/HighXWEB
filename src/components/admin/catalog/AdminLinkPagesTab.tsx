@@ -1,140 +1,119 @@
-import { paths } from "@/lib/links";
-import { useState, useEffect } from "react";
-import { ExternalLink, RotateCcw, Trash2, Eye, EyeOff, Globe, MousePointerClick } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AdminTabProps } from "../shared/AdminTabProps";
-import { getLinkPages, deleteLinkPage as deleteLinkPageApi, setLinkPagePublished, adminCountLinkClicks, adminClearLinkClicks } from "@/lib/db";
 import { toast } from "sonner";
+import { BarChart3, ExternalLink, Eye, EyeOff, Globe, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { AdminTabProps } from "../shared/AdminTabProps";
+import { linktreeApi, type LinkProfileSummary } from "@/lib/linktreeApi";
+import { paths } from "@/lib/links";
+import ConfirmDialog, { type ConfirmState } from "@/components/linktree/editor/ConfirmDialog";
 
-const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
-  const [allLinkPages, setAllLinkPages] = useState<any[]>([]);
-  const [linkPagesLoading, setLinkPagesLoading] = useState(false);
-  const [linkClickCount, setLinkClickCount] = useState<number | null>(null);
-  const [cleaningLinks, setCleaningLinks] = useState(false);
+/** Admin overview of every link tree page: publish/unpublish, delete, jump to editor or stats. */
+const AdminLinkPagesTab = (_props: AdminTabProps) => {
+  const [pages, setPages] = useState<LinkProfileSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
 
-  const loadLinkPages = async () => {
-    setLinkPagesLoading(true);
+  const load = useCallback(async () => {
+    setLoading(true);
     try {
-      setAllLinkPages(await getLinkPages(true));
-      setLinkClickCount(await adminCountLinkClicks());
-    } catch (err) { console.error(err); }
-    setLinkPagesLoading(false);
-  };
+      setPages(await linktreeApi.list(true));
+    } catch (e) {
+      toast.error(`โหลดไม่สำเร็จ: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
-  useEffect(() => { loadLinkPages(); }, []);
-
-  const deleteLinkPage = async (pageId: string) => {
-    if (!confirm("ลบลิ้งค์รวมนี้?")) return;
+  const togglePublish = async (page: LinkProfileSummary) => {
     try {
-      await deleteLinkPageApi(pageId);
-      setAllLinkPages(prev => prev.filter(p => p.id !== pageId));
-      toast.success("ลบลิ้งค์รวมแล้ว");
-    } catch { toast.error("ลบไม่สำเร็จ"); }
-  };
-
-  const togglePublish = async (page: any) => {
-    try {
-      await setLinkPagePublished(page.id, !page.published);
-      setAllLinkPages(prev => prev.map(p => p.id === page.id ? { ...p, published: !p.published } : p));
+      await linktreeApi.updateProfile(page.id, { published: !page.published });
+      setPages((prev) => prev.map((p) => (p.id === page.id ? { ...p, published: !p.published } : p)));
       toast.success(page.published ? "ซ่อนลิ้งค์แล้ว" : "เผยแพร่ลิ้งค์แล้ว");
-    } catch { toast.error("อัพเดทไม่สำเร็จ"); }
+    } catch (e) {
+      toast.error(`อัปเดตไม่สำเร็จ: ${e instanceof Error ? e.message : e}`);
+    }
   };
+
+  const remove = (page: LinkProfileSummary) => setConfirm({
+    title: `ลบ "${page.name || page.slug}"?`,
+    description: `ลิงก์ /l/${page.slug} จะใช้ไม่ได้อีก บล็อกและสถิติทั้งหมดจะถูกลบถาวร`,
+    confirmLabel: "ลบถาวร",
+    danger: true,
+    onConfirm: async () => {
+      try {
+        await linktreeApi.deleteProfile(page.id);
+        setPages((prev) => prev.filter((p) => p.id !== page.id));
+        toast.success("ลบลิ้งค์รวมแล้ว");
+      } catch (e) {
+        toast.error(`ลบไม่สำเร็จ: ${e instanceof Error ? e.message : e}`);
+      }
+    },
+  });
+
+  const totalViews = pages.reduce((n, p) => n + p.viewCount, 0);
+  const totalClicks = pages.reduce((n, p) => n + p.totalClicks, 0);
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-foreground">จัดการลิ้งค์รวม</h1>
           <p className="text-sm text-muted-foreground mt-1">ดูและจัดการหน้าลิ้งค์รวมทั้งหมด</p>
         </div>
         <div className="flex gap-2">
-          <Link to="/links" className="btn-glass px-3 py-2 text-xs flex items-center gap-1.5">
-            <ExternalLink size={14} /> ไปหน้าลิ้งค์รวม
-          </Link>
-          <button onClick={loadLinkPages} className="btn-glass px-3 py-2 text-xs flex items-center gap-1.5">
-            <RotateCcw size={14} /> รีเฟรช
-          </button>
+          <Link to="/links" className="btn-glass px-3 py-2 text-xs flex items-center gap-1.5"><ExternalLink size={14} /> ตัวแก้ไข</Link>
+          <Link to="/links/analytics" className="btn-glass px-3 py-2 text-xs flex items-center gap-1.5"><BarChart3 size={14} /> สถิติ</Link>
+          <button onClick={load} className="btn-glass px-3 py-2 text-xs flex items-center gap-1.5"><RotateCcw size={14} className={loading ? "animate-spin" : ""} /> รีเฟรช</button>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <div className="glass-card !p-3 sm:p-4 text-center">
-          <p className="text-[10px] sm:text-xs text-muted-foreground">ลิ้งค์รวม</p>
-          <p className="text-base sm:text-lg font-bold text-primary">{allLinkPages.length}</p>
-        </div>
-        <div className="glass-card !p-3 sm:p-4 text-center">
-          <p className="text-[10px] sm:text-xs text-muted-foreground">เผยแพร่</p>
-          <p className="text-base sm:text-lg font-bold text-green-500">{allLinkPages.filter((p: any) => p.published).length}</p>
-        </div>
-        <div className="glass-card !p-3 sm:p-4 text-center">
-          <p className="text-[10px] sm:text-xs text-muted-foreground">คลิกรวม</p>
-          <p className="text-base sm:text-lg font-bold text-foreground">{allLinkPages.reduce((s: number, p: any) => s + (p.totalClicks || 0), 0).toLocaleString()}</p>
-        </div>
-      </div>
-
-      {linkPagesLoading ? (
-        <div className="glass-card p-8 text-center text-muted-foreground">กำลังโหลด...</div>
-      ) : (
-        <div className="glass-card p-4 space-y-3">
-          <h3 className="text-sm font-bold text-foreground">รายการลิ้งค์รวม ({allLinkPages.length})</h3>
-          <div className="space-y-2 max-h-96 overflow-y-auto">
-            {allLinkPages.length === 0 ? (
-              <p className="text-xs text-muted-foreground text-center py-4">ยังไม่มีลิ้งค์รวม</p>
-            ) : (
-              allLinkPages.map((page: any) => (
-                <div key={page.id} className="flex items-center gap-3 p-3 rounded-xl bg-muted/20 border border-border/10">
-                  <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${page.published ? "bg-green-500" : "bg-muted-foreground/30"}`} />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">{page.title || "ไม่มีชื่อ"}</p>
-                    <p className="text-[10px] text-muted-foreground">
-                      /{page.slug} · โดย {page.ownerName} · {page.links?.length || 0} ลิงก์ · {(page.totalClicks || 0).toLocaleString()} คลิก
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Link to={paths.linkPage(page.slug)} className="p-1.5 rounded-lg hover:bg-muted/50 transition-colors" title="ดู">
-                      <Globe size={14} className="text-muted-foreground" />
-                    </Link>
-                    <button onClick={() => togglePublish(page)} className="p-1.5 rounded-lg hover:bg-muted/50 transition-colors" title={page.published ? "ซ่อน" : "เผยแพร่"}>
-                      {page.published ? <Eye size={14} className="text-green-500" /> : <EyeOff size={14} className="text-muted-foreground" />}
-                    </button>
-                    <button onClick={() => deleteLinkPage(page.id)} className="p-1.5 rounded-lg hover:bg-destructive/10 transition-colors" title="ลบ">
-                      <Trash2 size={14} className="text-destructive" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+        {[
+          { label: "ลิ้งค์รวม", value: pages.length, cls: "text-primary" },
+          { label: "เผยแพร่", value: pages.filter((p) => p.published).length, cls: "text-green-500" },
+          { label: "เข้าชมรวม", value: totalViews, cls: "text-foreground" },
+          { label: "คลิกรวม", value: totalClicks, cls: "text-foreground" },
+        ].map((s) => (
+          <div key={s.label} className="glass-card !p-3 sm:p-4 text-center">
+            <p className="text-[10px] sm:text-xs text-muted-foreground">{s.label}</p>
+            <p className={`text-base sm:text-lg font-bold ${s.cls}`}>{s.value.toLocaleString()}</p>
           </div>
-        </div>
-      )}
+        ))}
+      </div>
 
       <div className="glass-card p-4 space-y-3">
-        <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-          <MousePointerClick size={16} /> จัดการข้อมูลคลิก
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          linkClicks collection: <span className="font-bold text-foreground">{linkClickCount !== null ? `${linkClickCount.toLocaleString()} รายการ` : "กำลังนับ..."}</span>
-        </p>
-        <p className="text-[10px] text-muted-foreground/60">
-          ระบบใช้ counter แทนแล้ว สามารถลบ linkClicks เก่าเพื่อเคลียร์พื้นที่ฐานข้อมูลได้อย่างปลอดภัย
-        </p>
-        <button
-          onClick={async () => {
-            if (!confirm("ลบประวัติคลิกลิงก์ (linkClicks) ทั้งหมดเพื่อเคลียร์พื้นที่?")) return;
-            setCleaningLinks(true);
-            try {
-              const count = await adminClearLinkClicks();
-              setLinkClickCount(0);
-              toast.success(`ลบ linkClicks ${count} รายการเรียบร้อย`);
-            } catch { toast.error("ลบ linkClicks ไม่สำเร็จ"); }
-            setCleaningLinks(false);
-          }}
-          disabled={cleaningLinks || linkClickCount === 0}
-          className="btn-glass w-full py-2.5 text-xs flex items-center justify-center gap-2 text-destructive hover:bg-destructive/10 disabled:opacity-50"
-        >
-          {cleaningLinks ? <RotateCcw size={14} className="animate-spin" /> : <Trash2 size={14} />} ลบ linkClicks ทั้งหมด
-        </button>
+        <h3 className="text-sm font-bold text-foreground">รายการลิ้งค์รวม ({pages.length})</h3>
+        {loading && !pages.length ? (
+          <p className="text-xs text-muted-foreground text-center py-4">กำลังโหลด...</p>
+        ) : !pages.length ? (
+          <p className="text-xs text-muted-foreground text-center py-4">ยังไม่มีลิ้งค์รวม</p>
+        ) : (
+          <div className="space-y-2 max-h-[32rem] overflow-y-auto">
+            {pages.map((page) => (
+              <div key={page.id} className="flex items-center gap-3 p-3 rounded-xl bg-muted/20 border border-border/10">
+                <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${page.published ? "bg-green-500" : "bg-muted-foreground/30"}`} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-foreground truncate">{page.name || "ไม่มีชื่อ"}</p>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    /l/{page.slug} · โดย {page.ownerName || page.ownerEmail || "?"} · {page.itemCount} บล็อก · {page.viewCount.toLocaleString()} เข้าชม · {page.totalClicks.toLocaleString()} คลิก
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <Link to={paths.linkPage(page.slug)} className="p-1.5 rounded-lg hover:bg-muted/50" title="ดูหน้า"><Globe size={14} className="text-muted-foreground" /></Link>
+                  <Link to={`/links?page=${encodeURIComponent(page.id)}`} className="p-1.5 rounded-lg hover:bg-muted/50" title="แก้ไข"><Pencil size={14} className="text-muted-foreground" /></Link>
+                  <Link to={`/links/analytics?page=${encodeURIComponent(page.id)}`} className="p-1.5 rounded-lg hover:bg-muted/50" title="สถิติ"><BarChart3 size={14} className="text-muted-foreground" /></Link>
+                  <button onClick={() => togglePublish(page)} className="p-1.5 rounded-lg hover:bg-muted/50" title={page.published ? "ซ่อน" : "เผยแพร่"}>
+                    {page.published ? <Eye size={14} className="text-green-500" /> : <EyeOff size={14} className="text-muted-foreground" />}
+                  </button>
+                  <button onClick={() => remove(page)} className="p-1.5 rounded-lg hover:bg-destructive/10" title="ลบ"><Trash2 size={14} className="text-destructive" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+      <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
 };

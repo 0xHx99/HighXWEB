@@ -8,6 +8,7 @@ import { creditWallet, topUpRow } from "./_shared/wallet.ts";
 import { getBindings } from "./_shared/runtime.ts";
 import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
 import { publicSettings, preservePrivateSettings } from "./_shared/settingsPrivacy.ts";
+import { importLegacyLinkPages, isLegacyLinkPageRow } from "./_shared/linktreeLegacy.ts";
 
 const ADMIN_ROLES = ["owner", "admin"];
 const STAFF_ROLES = ["owner", "admin", "moderator"];
@@ -65,7 +66,9 @@ const PRIVATE_SETTING_IDS = ["webhooks", "autoBackup"];
 
 // Backup collection name (Firestore-era key used by the UI) → D1 table.
 const BACKUP_TABLES: Record<string, string> = {
-  settings: "site_settings", announcements: "announcements", linkPages: "link_pages",
+  settings: "site_settings", announcements: "announcements",
+  // Link tree (migration 0005). linkItems isn't in the Backup UI list yet.
+  linkPages: "link_profiles", linkItems: "link_items",
   users: "users", wallets: "wallets", keys: "keys", archivedKeys: "archived_keys",
   topUpHistory: "top_up_history", walletTransactions: "wallet_transactions",
 };
@@ -90,15 +93,6 @@ async function readSettingsSections(includeSecrets: boolean): Promise<Record<str
     out[name] = parseSettingsData(await getDoc(table, id));
   }
   return out;
-}
-
-// Link-page targets: web links, mail/tel, site paths, or bare domains (the page adds https://).
-// Mirrors safeHref in src/lib/links.ts.
-function isSafeLinkUrl(raw: string): boolean {
-  const s = raw.trim();
-  if (/^\/(?![/\\])/.test(s)) return true;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return /^(https?:\/\/|mailto:|tel:)/i.test(s);
-  return /^[\w-]+(\.[\w-]+)+([/?#:]|$)/.test(s);
 }
 
 function deepMerge(base: Record<string, any>, patch: Record<string, any>): Record<string, any> {
@@ -627,27 +621,6 @@ export default async function handler(req: Request): Promise<Response> {
         return json({ success: true, logs: rows });
       }
 
-      // ── Link pages (admin) ────────────────────────────────────────────────────
-      case "admin-link-pages": {
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const lim = Math.min(200, Math.max(1, Number(body.limit) || 100));
-        const db2 = rawDb();
-        const rows = await db2.prepare(`SELECT lp.*, u.email as owner_email FROM link_pages lp LEFT JOIN users u ON lp.owner_id=u.uid ORDER BY lp.created_at DESC LIMIT ?`).bind(lim).all<Record<string, unknown>>();
-        return json({ success: true, pages: rows.results });
-      }
-
-      case "admin-link-clicks": {
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
-        const db2 = rawDb();
-        const wheres: string[] = [];
-        const params: unknown[] = [];
-        if (body.pageId) { wheres.push("page_id = ?"); params.push(body.pageId); }
-        const w = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
-        const rows = await db2.prepare(`SELECT * FROM link_clicks ${w} ORDER BY created_at DESC LIMIT ?`).bind(...params, lim).all<Record<string, unknown>>();
-        return json({ success: true, clicks: rows.results });
-      }
-
       // ── Reconcile (admin) — wallet_ledger with user join ─────────────────────
       case "admin-reconcile": {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
@@ -1155,91 +1128,6 @@ export default async function handler(req: Request): Promise<Response> {
         return json({ success: true, topups: topups.results ?? [], ledger: ledger.results ?? [], attempts: attempts.results ?? [] });
       }
 
-      // ── Link pages ───────────────────────────────────────────────────────────
-      case "link-pages-list": {
-        // Own pages; owners may pass all=true to list everyone's.
-        if (!caller) return json({ success: false, error: "unauthorized" });
-        const all = body.all && caller.role === "owner";
-        const rows = all
-          ? await rawDb().prepare("SELECT * FROM link_pages ORDER BY created_at DESC LIMIT 1000").bind().all<Record<string, unknown>>()
-          : await rawDb().prepare("SELECT * FROM link_pages WHERE owner_id = ? ORDER BY created_at DESC LIMIT 200").bind(caller.uid).all<Record<string, unknown>>();
-        return json({ success: true, pages: rows.results ?? [] });
-      }
-
-      case "link-page-by-slug": {
-        const slug = String(body.slug || "");
-        if (!slug) return json({ success: true, page: null });
-        const row = await rawDb().prepare("SELECT * FROM link_pages WHERE slug = ? AND published = 1").bind(slug).first<Record<string, unknown>>();
-        return json({ success: true, page: row ?? null });
-      }
-
-      case "link-page-save": {
-        if (!caller) return json({ success: false, error: "unauthorized" });
-        const page = (body.page && typeof body.page === "object") ? body.page : {};
-        const slug = String(body.slug || page.slug || "").trim();
-        if (!/^[^\s/?#%]{1,80}$/u.test(slug)) return json({ success: false, error: "invalid slug" });
-        const id = body.id ? String(body.id) : null;
-        const existing = id ? await getDoc("link_pages", id) : null;
-        if (id && !existing) return json({ success: false, error: "not found" });
-        if (existing && existing.owner_id !== caller.uid && !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const clash = await rawDb().prepare("SELECT id FROM link_pages WHERE slug = ?").bind(slug).first<{ id: string }>();
-        if (clash && clash.id !== id) return json({ success: false, error: "slug taken" });
-        const { id: _i, slug: _s, published, ownerId: _o, createdAt: _c, updatedAt: _u, clickCounts: _cc, totalClicks: _tc, ...data } = page;
-        // Public page — refuse javascript:/data: and other non-web link targets.
-        const badLink = (Array.isArray(data.links) ? data.links : []).find((l: any) => l?.url && !isSafeLinkUrl(String(l.url)));
-        if (badLink) return json({ success: false, error: `invalid link url: ${String(badLink.url).slice(0, 80)}` });
-        const now = NOW();
-        if (existing) {
-          await patchDoc("link_pages", id!, { slug, data: JSON.stringify(data), published: published ? 1 : 0, updated_at: now });
-          return json({ success: true, id });
-        }
-        const newPageId = newId();
-        await insertDoc("link_pages", {
-          id: newPageId, slug, owner_id: caller.uid,
-          data: JSON.stringify({ ...data, ownerName: String(body.ownerName || data.ownerName || "") }),
-          published: published ? 1 : 0, total_clicks: 0, click_counts: "{}", created_at: now, updated_at: now,
-        });
-        return json({ success: true, id: newPageId });
-      }
-
-      case "link-page-delete":
-      case "link-page-set-published": {
-        if (!caller) return json({ success: false, error: "unauthorized" });
-        const id = String(body.id || "");
-        const existing = id ? await getDoc("link_pages", id) : null;
-        if (!existing) return json({ success: false, error: "not found" });
-        if (existing.owner_id !== caller.uid && !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        if (action === "link-page-delete") await deleteDoc("link_pages", id);
-        else await patchDoc("link_pages", id, { published: body.published ? 1 : 0, updated_at: NOW() });
-        return json({ success: true });
-      }
-
-      case "link-page-click": {
-        // Public counter bump for one link on a published page.
-        const id = String(body.pageId || "");
-        const idx = Number(body.linkIndex);
-        if (!id || !Number.isInteger(idx) || idx < 0 || idx > 500) return json({ success: true });
-        const path = `$."${idx}"`;
-        await rawDb().prepare(
-          `UPDATE link_pages SET
-             click_counts = json_set(COALESCE(click_counts, '{}'), ?, COALESCE(json_extract(click_counts, ?), 0) + 1),
-             total_clicks = total_clicks + 1
-           WHERE id = ? AND published = 1`,
-        ).bind(path, path, id).run();
-        return json({ success: true });
-      }
-
-      case "admin-link-clicks-count":
-      case "admin-link-clicks-clear": {
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        if (action === "admin-link-clicks-clear") {
-          const res = await rawDb().prepare("DELETE FROM link_clicks").bind().run() as { meta?: { changes?: number } };
-          return json({ success: true, deleted: Number(res?.meta?.changes ?? 0) });
-        }
-        const row = await rawDb().prepare("SELECT COUNT(*) AS n FROM link_clicks").bind().first<{ n: number }>();
-        return json({ success: true, count: Number(row?.n ?? 0) });
-      }
-
       // ── Product reviews ──────────────────────────────────────────────────────
       case "product-reviews": {
         const productId = String(body.productId || "");
@@ -1408,13 +1296,23 @@ export default async function handler(req: Request): Promise<Response> {
         if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
         const table = BACKUP_TABLES[String(body.collection || "")];
         if (!table) return json({ success: false, error: "unknown collection" });
-        const rows: Record<string, unknown>[] = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+        let rows: Record<string, unknown>[] = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+        let written = 0, skipped = 0;
+        // Backups from before migration 0005 hold link pages as one JSON blob per page.
+        if (table === "link_profiles") {
+          const legacy = rows.filter(isLegacyLinkPageRow);
+          if (legacy.length) {
+            const r = await importLegacyLinkPages(legacy);
+            written += r.written;
+            skipped += r.skipped;
+            rows = rows.filter((row) => !isLegacyLinkPageRow(row));
+          }
+        }
         const d = rawDb();
         const info = await d.prepare(`PRAGMA table_info(${table})`).bind().all<{ name: string; pk: number }>();
         const known = new Set((info.results ?? []).map((c) => c.name));
         const pk = (info.results ?? []).find((c) => c.pk === 1)?.name || "id";
         known.delete("password_hash");
-        let written = 0, skipped = 0;
         for (const raw of rows) {
           const row: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(raw || {})) if (known.has(k)) row[k] = v !== null && typeof v === "object" ? JSON.stringify(v) : v;
