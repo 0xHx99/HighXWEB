@@ -5,9 +5,10 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { X, ExternalLink, ArrowRight, ChevronRight, LogIn, Megaphone, Star, Package, Navigation, Users, BoxesIcon, ShoppingCart, Wrench, ShoppingBag } from "lucide-react";
 import logo from "@/assets/logo.png";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { getAnnouncements, toDate } from "@/lib/db";
 import { cachedQuery, invalidateCache } from "@/lib/queryCache";
+import { countProductsByCategory } from "@/lib/productCounts";
 import TypingText from "@/components/TypingText";
 import Reveal, { RevealGroup } from "@/components/Reveal";
 import { useMouseParallax } from "@/hooks/useMouseParallax";
@@ -32,9 +33,14 @@ const Index = () => {
   const pageRef = useRef<HTMLDivElement>(null);
   const [showAnnouncementPopup, setShowAnnouncementPopup] = useState(false);
   const [popupAnnouncement, setPopupAnnouncement] = useState<Announcement | null>(null);
-  const [productCounts] = useState<Record<string, number>>({});
   const [productStock, setProductStock] = useState<Record<string, number>>({});
-  const [siteStats, setSiteStats] = useState({ users: 0, stock: 0, sales: 0 });
+  // null until the first successful load, so the UI shows "—" rather than a fake 0.
+  const [siteStats, setSiteStats] = useState<{ users: number; stock: number; sales: number } | null>(null);
+
+  const productCounts = useMemo(
+    () => countProductsByCategory(settings.categories || [], settings.products || []),
+    [settings.categories, settings.products],
+  );
 
   const loadStats = useCallback(async (forceRefresh = false) => {
     try {
@@ -293,10 +299,10 @@ const Index = () => {
         const pos = settings.statsPosition || "top";
         const isSide = pos === "left" || pos === "right";
         const statItems = [
-          { icon: Users, label: "ผู้ใช้งาน", value: siteStats.users.toLocaleString(), unit: "คน" },
+          { icon: Users, label: "ผู้ใช้งาน", value: siteStats ? siteStats.users.toLocaleString() : "—", unit: "คน" },
           { icon: ShoppingBag, label: "สินค้า", value: ((settings.products || []).filter(p => p.enabled !== false).length).toLocaleString(), unit: "รายการ" },
-          { icon: BoxesIcon, label: "สต็อก", value: siteStats.stock.toLocaleString(), unit: "ชิ้น" },
-          { icon: ShoppingCart, label: "ยอดขาย", value: siteStats.sales.toLocaleString(), unit: "ชิ้น" },
+          { icon: BoxesIcon, label: "สต็อก", value: siteStats ? siteStats.stock.toLocaleString() : "—", unit: "ชิ้น" },
+          { icon: ShoppingCart, label: "ยอดขาย", value: siteStats ? siteStats.sales.toLocaleString() : "—", unit: "ชิ้น" },
         ];
         return (
           <>

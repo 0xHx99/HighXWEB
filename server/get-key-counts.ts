@@ -86,6 +86,12 @@ export default async function handler(req: Request): Promise<Response> {
     let data = rawData;
     if (refresh || !docRow || !fresh) {
       data = await recount(rawData);
+    } else {
+      // Stock/sales are kept current by incrementStockSold + staff refreshes,
+      // but nothing bumps the user total on signup — count it live (one
+      // COUNT per edge-cache miss) instead of serving a snapshot up to
+      // RECOUNT_MS old.
+      data = { ...data, totals: { ...data.totals, users: await countDocs("users", []) } };
     }
 
     const counts: Record<string, number> = {};

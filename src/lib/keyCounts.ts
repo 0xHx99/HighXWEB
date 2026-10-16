@@ -52,8 +52,11 @@ export async function fetchSoldCounts(opts?: { force?: boolean }): Promise<Recor
   return r.sold;
 }
 
+// Throws if totals have never loaded, so callers can show "unknown" instead
+// of a misleading 0 (and cachedQuery won't cache the failure).
 export async function fetchSiteTotals(opts?: { force?: boolean }): Promise<SiteTotals> {
   const r = await fetchAll(opts?.force);
+  if (!r.ts) throw new Error("site totals unavailable");
   return r.totals;
 }
 
