@@ -152,7 +152,7 @@ function checkDevVars() {
   if (text === null) return;
   const vars = parseEnv(text);
   if (!vars.JWT_SECRET) err("JWT_SECRET is empty in .dev.vars — local login will fail");
-  else if (vars.JWT_SECRET.length < 32) warn("JWT_SECRET in .dev.vars is short — use 32+ random bytes");
+  else if (vars.JWT_SECRET.length < 32) err("JWT_SECRET in .dev.vars is shorter than 32 characters — the server treats it as unset");
   else ok("JWT_SECRET set");
   if (!vars.CRON_SECRET) warn("CRON_SECRET is empty in .dev.vars — cron endpoints will reject calls locally");
 }
