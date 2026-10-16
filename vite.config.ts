@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import fs from "fs";
@@ -10,12 +10,12 @@ import { componentTagger } from "lovable-tagger";
 // dynamic OG from working when product links are pasted into Facebook/Discord/LINE.
 //
 // For each product in the public site settings (read from the deployed
-// `/api/db?action=get-settings`; set VITE_SETTINGS_API to override), we emit
+// `/api/db?action=get-settings`; set VITE_SETTINGS_API in .env to override), we emit
 // `dist/product/<id>.html` and `dist/product/<id>/index.html` cloned from
 // `dist/index.html` with the OG/Twitter meta tags rewritten.
 // ----------------------------------------------------------------------------
-function prerenderProductOg(): Plugin {
-  const SITE_ORIGIN = (process.env.VITE_SITE_ORIGIN || "https://hightxclient.space").replace(/\/$/, "");
+function prerenderProductOg(env: Record<string, string>): Plugin {
+  const SITE_ORIGIN = (env.VITE_SITE_ORIGIN || "https://hightxclient.space").replace(/\/$/, "");
 
   function escapeHtml(s: string): string {
     return String(s)
@@ -71,7 +71,7 @@ function prerenderProductOg(): Plugin {
         }
         const template = fs.readFileSync(indexFile, "utf8");
 
-        const settingsUrl = process.env.VITE_SETTINGS_API || `${SITE_ORIGIN}/api/db?action=get-settings`;
+        const settingsUrl = env.VITE_SETTINGS_API || `${SITE_ORIGIN}/api/db?action=get-settings`;
         const res = await fetch(settingsUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => null);
         if (!res?.ok) {
           console.warn(`[prerender-product-og] settings fetch failed: ${res?.status ?? "network error"}`);
@@ -143,7 +143,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     mode === "development" && componentTagger(),
-    mode === "production" && prerenderProductOg(),
+    mode === "production" && prerenderProductOg(loadEnv(mode, process.cwd(), "VITE_")),
   ].filter(Boolean) as Plugin[],
   resolve: {
     alias: {

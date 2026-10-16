@@ -1,32 +1,26 @@
 # Cloudflare Pages project: static site (dist/) + API (functions/ → /api/*).
-# Created/updated by `npm run setup` (scripts/setup.mjs). Secrets are NOT
-# stored here — they are set with `wrangler pages secret put`.
+# Created/updated by `npm run provision` (scripts/provision.mjs). Secrets are
+# NOT stored here — they are set with `wrangler pages secret put` (production)
+# or in .dev.vars (local `wrangler pages dev`; see .dev.vars.example).
 name = "hightxclient"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-09-01"
 
+# R2 bucket for uploaded images / music — server/upload-media.ts (env.MEDIA)
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "hightxclient-media"
 
-# เพิ่ม Binding ชื่อ "DB" เพื่อให้ตรงกับโค้ดที่เรียก env.DB
+# D1 database — server/_shared/d1.ts (env.DB). Schema lives in migrations/.
 [[d1_databases]]
 binding = "DB"
 database_name = "hightxclient-db"
 database_id = "204779dd-e47d-4569-8965-d06fd07c2aef"
-
-# เก็บอันเดิมไว้เผื่อโค้ดส่วนอื่นเรียกใช้
-[[d1_databases]]
-binding = "hightxclient_db"
-database_name = "hightxclient-db"
-database_id = "204779dd-e47d-4569-8965-d06fd07c2aef"
+migrations_dir = "migrations"
 
 [vars]
 # Public base URL of the R2 bucket (r2.dev subdomain or a custom domain).
 MEDIA_PUBLIC_URL = "https://pub-db084d0d8c2b41feb028cf82bd2d4487.r2.dev"
-# JWT_SECRET is a secret, not a var: `npm run setup` sets it with
-# `wrangler pages secret put JWT_SECRET`. For `wrangler pages dev`, put
-# JWT_SECRET=<openssl rand -hex 32> in .dev.vars (git-ignored).
-# Same value as VITE_GOOGLE_CLIENT_ID in .env; server/auth.ts checks Google
-# ID tokens' `aud` against it (left empty = check skipped).
-# GOOGLE_CLIENT_ID = "1234567890-abc123.apps.googleusercontent.com"
+# Must equal VITE_GOOGLE_CLIENT_ID in .env. server/auth.ts rejects Google ID
+# tokens whose `aud` differs (an empty value skips the check — don't do that).
+GOOGLE_CLIENT_ID = "186347234458-8c3l2hq46ttehfdbmmds9dvpe51qivcq.apps.googleusercontent.com"

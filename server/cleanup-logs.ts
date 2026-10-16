@@ -1,11 +1,11 @@
 // Scheduled cleanup: activity_logs (90d), slip_verify_logs (60d), link_clicks (60d).
-// Invoked by cron — gate by x-cron-secret or x-cron-key header.
+// Invoked by cron — gated by the x-cron-secret header.
 
 import { queryDocs, deleteDoc } from "./_shared/d1.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-key",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
 };
 
 const RETENTION: Record<string, { days: number; col: string }> = {
@@ -37,8 +37,8 @@ async function cleanupTable(table: string, col: string, retentionDays: number): 
 export default async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
-  const secret = Deno.env.get("CRON_SECRET") || Deno.env.get("CRON_KEY") || "";
-  const provided = req.headers.get("x-cron-secret") || req.headers.get("x-cron-key") || "";
+  const secret = Deno.env.get("CRON_SECRET") || "";
+  const provided = req.headers.get("x-cron-secret") || "";
   if (!secret || provided !== secret) {
     return new Response(JSON.stringify({ ok: false, error: "forbidden" }), {
       status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },

@@ -1,0 +1,24 @@
+# Server secrets for LOCAL development with `wrangler pages dev`
+# (npm run dev:full). Copy to .dev.vars, which is git-ignored.
+#
+# In production these are Cloudflare Pages secrets, set with:
+#   npx wrangler pages secret put <NAME> --project-name hightxclient
+# (`npm run provision` sets JWT_SECRET and CRON_SECRET for you.)
+
+# Required. Signs login tokens; rotating it signs everyone out.
+# Generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+JWT_SECRET=""
+
+# Required for cron jobs (daily-summary, auto-archive-keys, cleanup-logs,
+# send-webhook). Must equal the cron Worker's CRON_SECRET.
+CRON_SECRET=""
+
+# ── Payment / slip-verification providers (all optional) ──
+# Provider keys can also be saved from the Admin page, which takes priority.
+THUNDER_API_KEY=""
+# SLIP2GO_API_KEY=""
+# RDCW_CLIENT_ID=""
+# RDCW_CLIENT_SECRET=""
+# PLERNPAY_CLIENT_ID=""
+# PLERNPAY_CLIENT_SECRET=""
+# TRUEWALLET_API_URL="https://apiparkxd.pro/api/topup"
