@@ -62,12 +62,17 @@ export const db = {
 };
 
 export async function getSettings(accessToken?: string): Promise<Record<string, any>> {
-  const res = await dbFetch<{ settings: Record<string, any>; privateSettings?: Record<string, any> }>(
+  return (await getSettingsWithAccess(accessToken)).settings;
+}
+
+/** Settings plus whether they include the admin-only fields (`full`). */
+export async function getSettingsWithAccess(accessToken?: string): Promise<{ settings: Record<string, any>; full: boolean }> {
+  const res = await dbFetch<{ settings: Record<string, any>; privateSettings?: Record<string, any>; full?: boolean }>(
     "get-settings",
     {},
     accessToken,
   );
-  return { ...(res.settings || {}), ...(res.privateSettings || {}) };
+  return { settings: { ...(res.settings || {}), ...(res.privateSettings || {}) }, full: res.full === true };
 }
 
 export async function saveSettings(

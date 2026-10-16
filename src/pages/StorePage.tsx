@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
@@ -24,15 +25,22 @@ const StorePage = () => {
   const [soldCounts, setSoldCounts] = useState<Record<string, number>>({});
   const [lastClaimTimes, setLastClaimTimes] = useState<Record<string, number>>({});
   const [countsLoading, setCountsLoading] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(paramCategoryId || searchParams.get("category"));
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(paramCategoryId || null);
   const [expandedCats, setExpandedCats] = useState<Set<string>>(new Set());
-  const [searchQuery, setSearchQuery] = useState("");
+  // ?q= pre-fills the search (the SearchAction declared in index.html).
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
   const [now, setNow] = useState(Date.now());
 
   // Sync selected category with URL param so back/forward & deep links work
   useEffect(() => {
-    setSelectedCategory(paramCategoryId || searchParams.get("category") || null);
-  }, [paramCategoryId, searchParams]);
+    setSelectedCategory(paramCategoryId || null);
+  }, [paramCategoryId]);
+
+  // Old links used /store?category=<id>; send them to the canonical /store/<id>.
+  const legacyCategory = searchParams.get("category");
+  useEffect(() => {
+    if (!paramCategoryId && legacyCategory) navigate(paths.store(legacyCategory), { replace: true });
+  }, [paramCategoryId, legacyCategory, navigate]);
 
   // Real-time countdown ticker — only active when there are cooldowns
   const hasCooldowns = Object.keys(lastClaimTimes).length > 0 && (settings.claimCooldownHours > 0 || (settings.products || []).some(p => p.durations.some(d => d.cooldownHours && d.cooldownHours > 0)));
@@ -166,7 +174,7 @@ const StorePage = () => {
       navigate('/store', { replace: true });
     } else {
       setSelectedCategory(cat.id);
-      navigate(`/store/${cat.id}`, { replace: true });
+      navigate(paths.store(cat.id), { replace: true });
     }
   };
 
@@ -313,7 +321,7 @@ const StorePage = () => {
                   <span className="text-foreground font-semibold flex items-center gap-1">{c.icon} {c.name}</span>
                 ) : (
                   <button
-                    onClick={() => { setSelectedCategory(c.id); navigate(`/store/${c.id}`, { replace: true }); }}
+                    onClick={() => { setSelectedCategory(c.id); navigate(paths.store(c.id), { replace: true }); }}
                     className="text-muted-foreground hover:text-primary transition-colors flex items-center gap-1"
                   >{c.icon} {c.name}</button>
                 )}
@@ -520,7 +528,7 @@ const StorePage = () => {
                     whileHover={{ y: -4, scale: 1.02, transition: { type: "spring", stiffness: 400, damping: 14 } }}
                     whileTap={{ scale: 0.97 }}
                     className={`glass-card-hover overflow-hidden !p-0 group ${radiusClass()} cursor-pointer relative ${isUnavailable && statusMeta ? `ring-1 ${statusMeta.ring}` : ''}`}
-                    onClick={() => navigate(`/product/${product.id}`)}
+                    onClick={() => navigate(paths.product(product.id))}
                   >
                     {product.imageUrl && layout.showProductImage !== false && (
                       <div className={`overflow-hidden relative bg-muted/20 ${layout.productImageDisplay === "ratio" ? imageRatioClass() : "h-32 sm:h-36"}`}>
@@ -587,7 +595,7 @@ const StorePage = () => {
                         </div>
                       )}
                       <motion.button
-                        onClick={(e) => { e.stopPropagation(); navigate(`/product/${product.id}`); }}
+                        onClick={(e) => { e.stopPropagation(); navigate(paths.product(product.id)); }}
                         whileHover={{ scale: 1.03 }}
                         whileTap={{ scale: 0.95 }}
                         className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 text-[11px] font-semibold text-primary hover:text-primary-foreground rounded-lg border border-primary/30 hover:bg-primary/90 hover:border-primary transition-colors"
@@ -611,7 +619,7 @@ const StorePage = () => {
                     whileHover={{ x: 3, transition: { type: "spring", stiffness: 400, damping: 14 } }}
                     whileTap={{ scale: 0.98 }}
                     className={`glass-card-hover overflow-hidden !p-2.5 group ${radiusClass()} cursor-pointer relative flex items-center gap-3 ${isUnavailable && statusMeta ? `ring-1 ${statusMeta.ring}` : ''}`}
-                    onClick={() => navigate(`/product/${product.id}`)}
+                    onClick={() => navigate(paths.product(product.id))}
                   >
                     {product.imageUrl && layout.showProductImage !== false ? (
                       <div className="relative shrink-0 w-14 h-14 rounded-lg overflow-hidden bg-gradient-to-br from-primary/15 to-accent/10">
@@ -675,7 +683,7 @@ const StorePage = () => {
                   whileHover={{ y: -4, scale: 1.02, transition: { type: "spring", stiffness: 400, damping: 14 } }}
                   whileTap={{ scale: 0.97, transition: { type: "spring", stiffness: 500, damping: 18 } }}
                   className={`glass-card-hover overflow-hidden !p-0 group ${radiusClass()} cursor-pointer relative flex flex-row ${isUnavailable && statusMeta ? `ring-1 ${statusMeta.ring}` : ''}`}
-                  onClick={() => navigate(`/product/${product.id}`)}
+                  onClick={() => navigate(paths.product(product.id))}
                 >
                   {/* LEFT: Image side (Split layout) */}
                   {product.imageUrl && layout.showProductImage !== false ? (
@@ -785,7 +793,7 @@ const StorePage = () => {
                       )}
                     </div>
                     <motion.button
-                      onClick={(e) => { e.stopPropagation(); navigate(`/product/${product.id}`); }}
+                      onClick={(e) => { e.stopPropagation(); navigate(paths.product(product.id)); }}
                       whileHover={{ scale: 1.03 }}
                       whileTap={{ scale: 0.95 }}
                       transition={{ type: "spring", stiffness: 500, damping: 15 }}

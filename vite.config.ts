@@ -12,10 +12,12 @@ import { componentTagger } from "lovable-tagger";
 // For each product in the public site settings (read from the deployed
 // `/api/db?action=get-settings`; set VITE_SETTINGS_API in .env to override), we emit
 // `dist/product/<id>.html` and `dist/product/<id>/index.html` cloned from
-// `dist/index.html` with the OG/Twitter meta tags rewritten.
+// `dist/index.html` with the OG/Twitter meta tags rewritten, and add each
+// product URL to dist/sitemap.xml.
 // ----------------------------------------------------------------------------
 function prerenderProductOg(env: Record<string, string>): Plugin {
-  const SITE_ORIGIN = (env.VITE_SITE_ORIGIN || "https://hightxclient.space").replace(/\/$/, "");
+  // Same origin as canonical/og:url in index.html and the sitemap generator.
+  const SITE_ORIGIN = (env.VITE_SITE_URL || "https://hightxclient.space").replace(/\/+$/, "");
 
   function escapeHtml(s: string): string {
     return String(s)
@@ -124,6 +126,20 @@ function prerenderProductOg(env: Record<string, string>): Plugin {
           count++;
         }
         console.log(`[prerender-product-og] emitted OG HTML for ${count} product(s)`);
+
+        // Product pages are only known at build time, so add them to the sitemap here.
+        // Same host as the rest of the sitemap (VITE_SITE_URL) — search engines
+        // ignore sitemap entries on other hosts.
+        const sitemapFile = path.join(distDir, "sitemap.xml");
+        const live = products.filter((p) => p && p.id && p.enabled !== false && p.name);
+        if (live.length && fs.existsSync(sitemapFile)) {
+          const today = new Date().toISOString().slice(0, 10);
+          const urls = live.map((p) =>
+            `  <url>\n    <loc>${escapeHtml(`${SITE_ORIGIN}/product/${encodeURIComponent(p.id)}`)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+          ).join("\n");
+          const xml = fs.readFileSync(sitemapFile, "utf8").replace("</urlset>", `${urls}\n</urlset>`);
+          fs.writeFileSync(sitemapFile, xml, "utf8");
+        }
       } catch (e) {
         console.warn("[prerender-product-og] error:", (e as Error).message);
       }

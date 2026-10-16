@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
@@ -228,7 +229,7 @@ const WheelHistoryPage = () => {
                         </td>
                         <td className="px-4 py-3 text-xs">
                           {slug ? (
-                            <Link to={`/wheel/${slug}`} className="text-primary hover:underline">{s.wheelName || slug}</Link>
+                            <Link to={paths.wheel(slug)} className="text-primary hover:underline">{s.wheelName || slug}</Link>
                           ) : (
                             <span className="text-muted-foreground">{s.wheelName || s.wheelId || "-"}</span>
                           )}
@@ -239,7 +240,7 @@ const WheelHistoryPage = () => {
                             <div className="min-w-0 flex-1">
                               <div className="font-semibold text-foreground">{s.prizeLabel}</div>
                               {s.rewardType === "product" && s.productName && (
-                                <Link to={s.productId ? `/product/${s.productId}` : "#"} className="text-[11px] text-emerald-400 hover:underline inline-flex items-center gap-1"><Package size={10} />{s.productName}{s.productDays ? ` · ${s.productDays} วัน` : ""}</Link>
+                                <Link to={s.productId ? paths.product(s.productId) : "#"} className="text-[11px] text-emerald-400 hover:underline inline-flex items-center gap-1"><Package size={10} />{s.productName}{s.productDays ? ` · ${s.productDays} วัน` : ""}</Link>
                               )}
                               {s.rewardType === "product" && s.productKey && (
                                 <div className="mt-1 flex items-center gap-1.5 max-w-md">
@@ -307,7 +308,7 @@ const WheelHistoryPage = () => {
                       )}
                     </div>
                     {s.rewardType === "product" && s.productName && (
-                      <Link to={s.productId ? `/product/${s.productId}` : "#"} className="text-[11px] text-emerald-400 hover:underline inline-flex items-center gap-1"><Package size={10} />{s.productName}{s.productDays ? ` · ${s.productDays} วัน` : ""}</Link>
+                      <Link to={s.productId ? paths.product(s.productId) : "#"} className="text-[11px] text-emerald-400 hover:underline inline-flex items-center gap-1"><Package size={10} />{s.productName}{s.productDays ? ` · ${s.productDays} วัน` : ""}</Link>
                     )}
                     {s.rewardType === "product" && s.productKey && (
                       <div className="flex items-center gap-1.5">
@@ -319,7 +320,7 @@ const WheelHistoryPage = () => {
                       </div>
                     )}
                     <div className="flex items-center gap-2 text-[10px] flex-wrap">
-                      {slug && <Link to={`/wheel/${slug}`} className="text-primary hover:underline">{s.wheelName || slug}</Link>}
+                      {slug && <Link to={paths.wheel(slug)} className="text-primary hover:underline">{s.wheelName || slug}</Link>}
                       <span className={`px-2 py-0.5 rounded-full font-bold ${s.cost > 0 ? "bg-rose-500/15 text-rose-400" : "bg-emerald-500/15 text-emerald-400"}`}>
                         {s.cost > 0 ? `-${s.cost} เครดิต` : "ฟรี"}
                       </span>

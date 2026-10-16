@@ -69,7 +69,7 @@ const GOOGLE_CLIENT_ID_RE = /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
 const KNOWN_VITE_KEYS = new Set([
   "VITE_SITE_URL", "VITE_SITE_NAME", "VITE_SITE_DESCRIPTION", "VITE_SITE_LOCALE", "VITE_TWITTER_HANDLE",
   "VITE_GSC_VERIFICATION", "VITE_MEDIA_PUBLIC_URL", "VITE_GOOGLE_CLIENT_ID",
-  "VITE_API_BASE", "VITE_SITE_ORIGIN", "VITE_SETTINGS_API",
+  "VITE_API_BASE", "VITE_SETTINGS_API",
 ]);
 
 function checkToolchain() {
@@ -121,9 +121,10 @@ function checkEnvFile() {
   for (const k of Object.keys(example)) if (!(k in env)) warn(`${k} is in .env.example but not in .env`);
 
   const site = env.VITE_SITE_URL || "";
-  if (!site) err("VITE_SITE_URL is empty", "Set it to the public site URL, e.g. https://hightxclient.pages.dev");
+  if (!site) err("VITE_SITE_URL is empty", "Set it to the public site URL, e.g. https://hightxclient.space");
   else if (!/^https:\/\/[^/\s]+\/?$/.test(site)) err(`VITE_SITE_URL must be an https origin, got "${site}"`);
   else ok(`VITE_SITE_URL = ${site}`);
+  if (env.VITE_SITE_ORIGIN) warn("VITE_SITE_ORIGIN is no longer read — VITE_SITE_URL is used everywhere now", "Delete it from .env (set VITE_SITE_URL to the same origin if it differed)");
 
   for (const k of ["VITE_SITE_NAME", "VITE_SITE_DESCRIPTION"]) if (!env[k]) warn(`${k} is empty`);
 

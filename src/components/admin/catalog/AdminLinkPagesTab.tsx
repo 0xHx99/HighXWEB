@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { useState, useEffect } from "react";
 import { ExternalLink, RotateCcw, Trash2, Eye, EyeOff, Globe, MousePointerClick } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -90,7 +91,7 @@ const AdminLinkPagesTab = ({ form }: AdminTabProps) => {
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <Link to={`/l/${page.slug}`} className="p-1.5 rounded-lg hover:bg-muted/50 transition-colors" title="ดู">
+                    <Link to={paths.linkPage(page.slug)} className="p-1.5 rounded-lg hover:bg-muted/50 transition-colors" title="ดู">
                       <Globe size={14} className="text-muted-foreground" />
                     </Link>
                     <button onClick={() => togglePublish(page)} className="p-1.5 rounded-lg hover:bg-muted/50 transition-colors" title={page.published ? "ซ่อน" : "เผยแพร่"}>

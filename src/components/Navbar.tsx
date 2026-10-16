@@ -1,3 +1,4 @@
+import { safeHref } from "@/lib/links";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
@@ -149,7 +150,7 @@ const Navbar = () => {
             {navSocialLinks.map((link) => (
               <a
                 key={link.id}
-                href={link.url}
+                href={safeHref(link.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 title={link.label}
@@ -372,7 +373,7 @@ const Navbar = () => {
                       {navSocialLinks.map((link) => (
                         <a
                           key={link.id}
-                          href={link.url}
+                          href={safeHref(link.url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className={`flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 text-[11px] font-medium text-foreground ${TRANSITION} ${FOCUS_RING}`}

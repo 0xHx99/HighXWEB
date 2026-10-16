@@ -7,6 +7,7 @@ import { newId, getDoc, setDoc, patchDoc, deleteDoc, insertDoc, queryDocs, count
 import { creditWallet, topUpRow } from "./_shared/wallet.ts";
 import { getBindings } from "./_shared/runtime.ts";
 import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
+import { publicSettings, preservePrivateSettings } from "./_shared/settingsPrivacy.ts";
 
 const ADMIN_ROLES = ["owner", "admin"];
 const STAFF_ROLES = ["owner", "admin", "moderator"];
@@ -91,6 +92,15 @@ async function readSettingsSections(includeSecrets: boolean): Promise<Record<str
   return out;
 }
 
+// Link-page targets: web links, mail/tel, site paths, or bare domains (the page adds https://).
+// Mirrors safeHref in src/lib/links.ts.
+function isSafeLinkUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (/^\/(?![/\\])/.test(s)) return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return /^(https?:\/\/|mailto:|tel:)/i.test(s);
+  return /^[\w-]+(\.[\w-]+)+([/?#:]|$)/.test(s);
+}
+
 function deepMerge(base: Record<string, any>, patch: Record<string, any>): Record<string, any> {
   const out: Record<string, any> = { ...base };
   for (const [k, v] of Object.entries(patch)) {
@@ -136,18 +146,18 @@ export default async function handler(req: Request): Promise<Response> {
       case "get-settings": {
         const row = await getDoc("site_settings", "site");
         const settings = parseSettingsData(row);
-        let privateSettings: Record<string, unknown> | undefined;
-        if (caller && ADMIN_ROLES.includes(caller.role)) {
-          const priv = await getDoc("site_settings_private", "commerce");
-          if (priv) privateSettings = parseSettingsData(priv);
-        }
-        return json({ success: true, settings, ...(privateSettings ? { privateSettings } : {}) });
+        // `full` tells the client it holds the private fields and may save them back.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: true, settings: publicSettings(settings), full: false });
+        const priv = await getDoc("site_settings_private", "commerce");
+        return json({ success: true, settings, full: true, ...(priv ? { privateSettings: parseSettingsData(priv) } : {}) });
       }
 
       case "save-settings": {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const settings = body.settings || {};
-        const { _private, ...pub } = settings;
+        const { _private, ...incoming } = settings;
+        // Private fields the client didn't send keep their stored values.
+        const pub = preservePrivateSettings(await siteSettings(), incoming);
         await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(pub), updated_at: NOW() });
         if (_private && typeof _private === "object") {
           await setDoc("site_settings_private", "commerce", { id: "commerce", data: JSON.stringify(_private), updated_at: NOW() });
@@ -779,7 +789,8 @@ export default async function handler(req: Request): Promise<Response> {
           type: String(body.type || "info").slice(0, 32),
           title: String(body.title || "").slice(0, 200),
           message: String(body.message || "").slice(0, 2000),
-          link: body.link ? String(body.link).slice(0, 500) : null,
+          // In-app paths only ("/wallet"), never other sites or javascript:.
+          link: /^\/(?![/\\])/.test(String(body.link || "")) ? String(body.link).slice(0, 500) : null,
           read: 0, created_at: NOW(),
         });
         return json({ success: true, id });
@@ -1174,6 +1185,9 @@ export default async function handler(req: Request): Promise<Response> {
         const clash = await rawDb().prepare("SELECT id FROM link_pages WHERE slug = ?").bind(slug).first<{ id: string }>();
         if (clash && clash.id !== id) return json({ success: false, error: "slug taken" });
         const { id: _i, slug: _s, published, ownerId: _o, createdAt: _c, updatedAt: _u, clickCounts: _cc, totalClicks: _tc, ...data } = page;
+        // Public page — refuse javascript:/data: and other non-web link targets.
+        const badLink = (Array.isArray(data.links) ? data.links : []).find((l: any) => l?.url && !isSafeLinkUrl(String(l.url)));
+        if (badLink) return json({ success: false, error: `invalid link url: ${String(badLink.url).slice(0, 80)}` });
         const now = NOW();
         if (existing) {
           await patchDoc("link_pages", id!, { slug, data: JSON.stringify(data), published: published ? 1 : 0, updated_at: now });

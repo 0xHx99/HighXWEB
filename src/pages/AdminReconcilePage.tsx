@@ -9,6 +9,7 @@ import { adminGetReviewQueue, adminReviewTopUp } from "@/lib/db";
 import { logActivity } from "@/lib/activityLogger";
 import { toast } from "sonner";
 import { AlertTriangle, Check, X, RefreshCw, Search, ShieldCheck, Wallet } from "lucide-react";
+import { safeHref } from "@/lib/links";
 
 interface ReviewRecord {
   id: string;
@@ -160,7 +161,7 @@ const AdminReconcilePage = () => {
                         <p className="text-[11px] text-destructive mt-1.5">{r.errorMessage || r.error}</p>
                       )}
                       {r.voucherUrl && (
-                        <a href={r.voucherUrl} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline break-all">{r.voucherUrl}</a>
+                        <a href={safeHref(r.voucherUrl)} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline break-all">{r.voucherUrl}</a>
                       )}
                       {resolved && (
                         <p className="text-[10px] mt-1 text-muted-foreground">

@@ -4,6 +4,7 @@ import { type TopUpSettings, type GiftCode } from "@/contexts/SiteSettingsContex
 import { toast } from "sonner";
 import AdminTopUpProviders from "./AdminTopUpProviders";
 import SlipQuotaLive from "@/components/topup/SlipQuotaLive";
+import { absoluteUrl, siteOrigin } from "@/lib/links";
 
 interface BankAccountEntry {
   id: string;
@@ -226,7 +227,7 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
               <div className="text-[11px] text-muted-foreground bg-muted/20 border border-border/40 rounded-lg p-3 space-y-1">
                 <p className="flex items-center gap-1.5"><Info size={12} /> <strong>Webhook URL (ตั้งใน Provider):</strong></p>
                 <code className="block text-[10px] font-mono bg-background/60 border border-border/30 rounded p-2 break-all select-all">
-                  {`${window.location.origin}/api/topup-qr?action=webhook`}
+                  {absoluteUrl("/api/topup-qr?action=webhook", siteOrigin(form.ogSiteUrl))}
                 </code>
                 <p className="text-[10px]">Provider ส่ง POST พร้อม body <code>{`{ reference, status: "paid" }`}</code> เพื่อ confirm การชำระ</p>
               </div>

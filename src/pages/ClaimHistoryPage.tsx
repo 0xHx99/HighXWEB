@@ -7,6 +7,7 @@ import { History, Copy, Package, Clock, Search, ShoppingCart, MessageSquare, Che
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
+import { safeHref } from "@/lib/links";
 
 interface ClaimRecord {
   key: string;
@@ -84,7 +85,7 @@ const ClaimHistoryPage = () => {
         {buttons.map((b, i) => (
           <a
             key={i}
-            href={b.url}
+            href={safeHref(b.url)}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-medium bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition-colors"

@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
@@ -59,7 +60,7 @@ const WheelHubPage = () => {
                   transition={{ delay: idx * 0.06 }}
                 >
                   <Link
-                    to={`/wheel/${w.slug}`}
+                    to={paths.wheel(w.slug)}
                     className="group glass-card !p-0 overflow-hidden block hover:border-primary/60 transition-all hover:-translate-y-1"
                   >
                     <div

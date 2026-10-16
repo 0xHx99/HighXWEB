@@ -12,6 +12,8 @@ import { uploadMedia, deleteMedia } from "@/lib/api";
 import { getLinkPages, saveLinkPage, deleteLinkPage } from "@/lib/db";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
+import { absoluteUrl, mediaKeyFromUrl, paths } from "@/lib/links";
+import { useSiteOrigin } from "@/hooks/useSiteOrigin";
 
 interface LinkItem {
   title: string;
@@ -196,13 +198,13 @@ const LinkTreePage = () => {
   const [showThemePanel, setShowThemePanel] = useState(false);
 
   const isHightXCrew = hasPermission("hightxcrew");
+  const origin = useSiteOrigin();
 
   // Helper: delete old music file from our R2 storage (ignores external URLs)
   const deleteOldMusicFile = async (url: string) => {
     if (!url) return;
     try {
-      const base = String(import.meta.env.VITE_MEDIA_PUBLIC_URL || "").replace(/\/+$/, "");
-      if (!base || !url.startsWith(`${base}/music/`)) return; // not one of our uploads
+      if (!mediaKeyFromUrl(url)?.startsWith("music/")) return; // not one of our uploads
       await deleteMedia(url);
     } catch (err) {
       console.error("Failed to delete old music file:", err);
@@ -368,7 +370,7 @@ const LinkTreePage = () => {
         fields: [
           { name: "📄 ชื่อหน้า", value: title, inline: true },
           { name: "👤 โดย", value: profile?.displayName || profile?.email || "Unknown", inline: true },
-          { name: "🔗 ลิงก์", value: `${window.location.origin}/l/${slug}`, inline: false },
+          { name: "🔗 ลิงก์", value: absoluteUrl(paths.linkPage(slug), origin), inline: false },
           { name: "📊 จำนวนลิงก์", value: `${linkCount} รายการ`, inline: true },
         ],
         footer: { text: settings.brandName || "HightX" },
@@ -458,7 +460,7 @@ const LinkTreePage = () => {
   };
 
   const copyLink = (slug: string, pageId: string) => {
-    const url = `${window.location.origin}/l/${slug}`;
+    const url = absoluteUrl(paths.linkPage(slug), origin);
     navigator.clipboard.writeText(url);
     setCopiedId(pageId);
     toast.success("คัดลอกลิงก์แล้ว!");
@@ -1231,7 +1233,7 @@ const LinkTreePage = () => {
                               <div className="p-2">
                                 <p className="font-bold text-xs text-foreground truncate">{formOgTitle || formTitle || "ชื่อหน้า"}</p>
                                 <p className="text-[10px] text-muted-foreground mt-0.5 line-clamp-2">{formOgDescription || formDesc || "คำอธิบาย"}</p>
-                                <p className="text-[9px] text-muted-foreground/50 mt-0.5">{window.location.origin}/l/{formSlug || "slug"}</p>
+                                <p className="text-[9px] text-muted-foreground/50 mt-0.5">{origin}/l/{formSlug || "slug"}</p>
                               </div>
                             </div>
                           )}
@@ -1521,7 +1523,7 @@ const LinkTreePage = () => {
                           {copiedId === page.id ? <Check size={16} className="text-primary" /> : <Copy size={16} />}
                         </button>
                         <a
-                          href={`/l/${page.slug}`}
+                          href={paths.linkPage(page.slug)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn-glass p-2 text-sm"

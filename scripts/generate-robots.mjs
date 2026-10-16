@@ -18,7 +18,8 @@ function loadEnv() {
   return out;
 }
 const env = { ...loadEnv(), ...process.env };
-const BASE_URL = (env.VITE_SITE_URL || "https://dev-hightx.web.app").replace(/\/+$/, "");
+// Same default as vite.config.ts; set VITE_SITE_URL in .env to override.
+const BASE_URL = (env.VITE_SITE_URL || "https://hightxclient.space").replace(/\/+$/, "");
 
 const disallow = [
   "/admin", "/admin/",
@@ -27,8 +28,9 @@ const disallow = [
   "/all-claims", "/all-topup", "/all-wheel", "/all-history", "/history",
   "/wallet", "/topup", "/customer-balances", "/banned-users",
   "/wheel-history", "/attempt-status", "/product-status",
-  "/referral", "/setup-guide",
-  "/l/", "/links/analytics",
+  // "$" = exact match; a bare "/referral" would also block /referral-leaderboard.
+  "/referral$",
+  "/l/", "/links",
 ];
 
 const socialBots = ["Twitterbot", "facebookexternalhit", "LinkedInBot", "Slackbot", "Discordbot"];

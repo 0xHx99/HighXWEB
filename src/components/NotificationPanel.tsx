@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, createContext, useContext } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
+import { isInternalPath } from "@/lib/links";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, X, CheckCircle, AlertTriangle, Info, ShoppingCart, CreditCard, Shield, Megaphone, Trash2 } from "lucide-react";
 import { getNotifications, markNotificationRead, clearNotifications, addNotification as addNotification_, toDate } from "@/lib/db";
@@ -148,6 +150,7 @@ const typeConfig = {
 const NotificationPanel = () => {
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearAll } = useNotifications();
   const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     const handler = () => setOpen((prev) => !prev);
@@ -225,7 +228,7 @@ const NotificationPanel = () => {
                         key={n.id}
                         onClick={() => {
                           markAsRead(n.id);
-                          if (n.link) window.location.href = n.link;
+                          if (n.link && isInternalPath(n.link)) { setOpen(false); navigate(n.link); }
                         }}
                         className={`w-full text-left px-4 py-3 border-b border-border/20 transition-colors ${
                           n.read ? "opacity-60" : "bg-accent/5"

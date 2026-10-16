@@ -48,13 +48,13 @@ Vite reads it when building. Only `VITE_*` keys reach the browser bundle, so **n
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `VITE_SITE_URL` | ✅ | Public site origin. Used for the sitemap, robots.txt, canonical URL and og:url |
+| `VITE_SITE_URL` | ✅ | Public site origin, e.g. `https://hightxclient.space`. Every absolute link is built from it (`src/lib/links.ts`): canonical, og:url, og:image, sitemap, robots.txt, product OG prerender, share links. The admin **Site URL** setting overrides it at runtime |
 | `VITE_SITE_NAME`, `VITE_SITE_DESCRIPTION`, `VITE_SITE_LOCALE`, `VITE_TWITTER_HANDLE` | ✅ | SEO / social meta in `index.html` |
 | `VITE_GOOGLE_CLIENT_ID` | ✅ | Google OAuth **Web** client ID. Must equal `GOOGLE_CLIENT_ID` in `wrangler.toml` |
 | `VITE_MEDIA_PUBLIC_URL` | ✅ | Public URL of the R2 bucket. Must equal `MEDIA_PUBLIC_URL` in `wrangler.toml` |
 | `VITE_GSC_VERIFICATION` | optional | Google Search Console meta verification token |
 | `VITE_API_BASE` | optional | API base path, default `/api` |
-| `VITE_SITE_ORIGIN` / `VITE_SETTINGS_API` | optional | Where the build-time product OG prerender fetches settings from (default `https://hightxclient.space`) |
+| `VITE_SETTINGS_API` | optional | Where the build-time product OG prerender fetches settings from (default `<VITE_SITE_URL>/api/db?action=get-settings`) |
 
 ### 2. Server secrets: Pages secrets in production, `.dev.vars` locally (template: [`.dev.vars.example`](.dev.vars.example))
 

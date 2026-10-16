@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
@@ -93,7 +94,7 @@ const CommandPalette = () => {
           label: p.name,
           sub: "สินค้า",
           group: "product",
-          action: () => navigate(`/product/${p.id}`),
+          action: () => navigate(paths.product(p.id)),
         });
       }
     });

@@ -11,11 +11,14 @@ import { ReviewForm, ReviewList } from "@/components/ProductReview";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
+import { absoluteUrl, openLink, paths, safeHref } from "@/lib/links";
+import { useSiteOrigin } from "@/hooks/useSiteOrigin";
 
 const ProductDetailPage = () => {
   const { productId } = useParams<{ productId: string }>();
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const origin = useSiteOrigin();
   const { radiusClass, maxWidthClass } = useLayoutConfig();
   const { balance: walletBalance } = useWallet();
   const { addToCart: cartAddToCart, getCartCountForProduct } = useCart();
@@ -128,8 +131,8 @@ const ProductDetailPage = () => {
     const brandName = settings.brandName || "HightXClient";
     const title = `${product.name} — ${brandName}`;
     const description = product.description || `สินค้า ${product.name} จาก ${brandName}`;
-    const image = product.imageUrl || "";
-    const url = window.location.href;
+    const image = absoluteUrl(product.imageUrl || "", origin);
+    // og:url / canonical are set for every route by <RouteCanonical />.
 
     document.title = title;
 
@@ -147,7 +150,6 @@ const ProductDetailPage = () => {
     setMeta("og:title", title);
     setMeta("og:description", description);
     setMeta("og:image", image);
-    setMeta("og:url", url);
     setMeta("og:type", "product");
     setMeta("twitter:title", title, true);
     setMeta("twitter:description", description, true);
@@ -161,11 +163,11 @@ const ProductDetailPage = () => {
       document.title = `${brand} — Beyond ur limits`;
       setMeta("og:title", `${brand} — Beyond ur limits`);
       setMeta("og:description", defaultDesc);
-      setMeta("og:image", settings.ogImage || "");
+      setMeta("og:image", absoluteUrl(settings.ogImage || "", origin));
       setMeta("og:type", "website");
       setMeta("description", defaultDesc, true);
     };
-  }, [product, settings]);
+  }, [product, settings, origin]);
 
   if (!product) return <Navigate to="/store" replace />;
 
@@ -204,10 +206,7 @@ const ProductDetailPage = () => {
   const handleAddToCart = (dur: ProductDuration) => {
     // 🔗 Link-mode duration: เปิดลิงก์ทันที ไม่หักเครดิต ไม่บันทึกประวัติ
     if (dur.linkMode && dur.redirectUrl?.trim()) {
-      const url = dur.redirectUrl.trim();
-      const newTab = dur.redirectOpenInNewTab !== false;
-      if (newTab) window.open(url, "_blank", "noopener,noreferrer");
-      else window.location.href = url;
+      if (!openLink(dur.redirectUrl, dur.redirectOpenInNewTab !== false)) toast.error("ลิงก์ปลายทางไม่ถูกต้อง");
       return;
     }
     if (!user || !profile) {
@@ -247,7 +246,7 @@ const ProductDetailPage = () => {
       <PageBreadcrumb
         items={[
           { label: "ร้านกดคีย์", path: "/store" },
-          ...(category ? [{ label: category.name, path: `/store/${category.id}` }] : []),
+          ...(category ? [{ label: category.name, path: paths.store(category.id) }] : []),
           { label: product.name },
         ]}
         title={product.name}
@@ -262,10 +261,8 @@ const ProductDetailPage = () => {
           </button>
           <button
             onClick={async () => {
-              const origin = window.location.origin;
-              // ใช้ลิงก์ตรง /product/<id> ที่ถูก prerender OG ไว้ตอน build
-              // (Supabase edge function ไม่สามารถส่ง text/html ให้ crawler อ่านได้)
-              const shareUrl = `${origin}/product/${product.id}`;
+              // /product/<id> is prerendered with OG tags at build time, so crawlers get a preview.
+              const shareUrl = absoluteUrl(paths.product(product.id), origin);
               const shareData = { title: product.name, text: product.description || product.name, url: shareUrl };
               try {
                 if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
@@ -359,7 +356,7 @@ const ProductDetailPage = () => {
             {/* Video / Tutorial button */}
             {product.videoUrl && (
               <a
-                href={product.videoUrl}
+                href={safeHref(product.videoUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`glass-card ${radiusClass()} flex items-center gap-3 group hover:border-primary/40 hover:bg-primary/5 transition-colors`}
@@ -408,7 +405,7 @@ const ProductDetailPage = () => {
                               {others.map(p => (
                                 <button
                                   key={p.id}
-                                  onClick={() => navigate(`/product/${p.id}`)}
+                                  onClick={() => navigate(paths.product(p.id))}
                                   className="px-2 py-1 rounded-md bg-card/60 border border-border/30 hover:border-amber-400/50 hover:bg-amber-500/10 transition-colors text-[10px] font-medium text-foreground"
                                 >
                                   {p.name}
@@ -602,9 +599,7 @@ const ProductDetailPage = () => {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const url = dur.redirectUrl!.trim();
-                                if (dur.redirectOpenInNewTab !== false) window.open(url, "_blank", "noopener,noreferrer");
-                                else window.location.href = url;
+                                if (!openLink(dur.redirectUrl, dur.redirectOpenInNewTab !== false)) toast.error("ลิงก์ปลายทางไม่ถูกต้อง");
                               }}
                               className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-gradient-to-r from-blue-500 to-indigo-500 text-white hover:opacity-90 active:scale-95 shadow-sm shrink-0"
                             >

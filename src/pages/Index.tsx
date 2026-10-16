@@ -14,6 +14,7 @@ import Reveal, { RevealGroup } from "@/components/Reveal";
 import { useMouseParallax } from "@/hooks/useMouseParallax";
 import { useScrollFadeItems } from "@/hooks/useScrollFadeItems";
 import HomeV2Hero from "@/components/v2/HomeV2Hero";
+import { safeHref, paths } from "@/lib/links";
 
 interface Announcement {
   id: string;
@@ -24,6 +25,24 @@ interface Announcement {
   createdByName: string;
   createdAt: any;
 }
+
+// The popup stays hidden after "close" until a newer announcement is posted.
+// Earlier builds wrote this key but read "dismissed-announcement", so it
+// reappeared on every visit; the old key is still honoured.
+const DISMISSED_ANNOUNCEMENT_KEY = "hx-dismissed-announcement";
+const readDismissedAnnouncement = (): string | null => {
+  try {
+    return localStorage.getItem(DISMISSED_ANNOUNCEMENT_KEY) ?? localStorage.getItem("dismissed-announcement");
+  } catch {
+    return null;
+  }
+};
+const writeDismissedAnnouncement = (id: string) => {
+  try {
+    localStorage.setItem(DISMISSED_ANNOUNCEMENT_KEY, id);
+    localStorage.removeItem("dismissed-announcement");
+  } catch { /* storage blocked — popup will just show again */ }
+};
 
 const Index = () => {
   const { settings } = useSiteSettings();
@@ -88,8 +107,7 @@ const Index = () => {
         }, 5 * 60 * 1000);
         if (loaded.length > 0 && settings.ticker?.popupEnabled !== false) {
           const latest = loaded[0];
-          const dismissedId = localStorage.getItem("dismissed-announcement");
-          if (latest.id !== dismissedId) {
+          if (latest.id !== readDismissedAnnouncement()) {
             setPopupAnnouncement(latest);
             setShowAnnouncementPopup(true);
           }
@@ -125,7 +143,7 @@ const Index = () => {
 
   const dismissPopup = () => {
     setShowAnnouncementPopup(false);
-    if (popupAnnouncement) localStorage.setItem("hx-dismissed-announcement", popupAnnouncement.id);
+    if (popupAnnouncement) writeDismissedAnnouncement(popupAnnouncement.id);
   };
 
   const socialLinks = settings.socialLinks?.filter(l => l.showOnHome !== false) || [];
@@ -413,7 +431,7 @@ const Index = () => {
                 return (
                   <motion.div key={cat.id} data-scroll-fade {...cardHover} className="h-full">
                     <Link
-                      to={`/store/${cat.id}`}
+                      to={paths.store(cat.id)}
                       className={`group block relative overflow-hidden border border-border/30 hover:border-primary/20 transition-all duration-300 h-full ${radiusClass()}`}
                     >
                       {cat.bannerUrl ? (
@@ -443,7 +461,7 @@ const Index = () => {
               {(settings.categories || []).filter(c => c.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((cat) => (
                 <motion.div key={cat.id} data-scroll-fade {...cardHover}>
                   <Link
-                    to={`/store/${cat.id}`}
+                    to={paths.store(cat.id)}
                     className={`group relative glass-card-hover !p-0 overflow-hidden block ${radiusClass()}`}
                   >
                     <span aria-hidden className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 rotate-12 bg-gradient-to-r from-transparent via-white/15 to-transparent opacity-0 group-hover:opacity-100 group-hover:translate-x-[380%] transition-all duration-700 ease-out z-10" />
@@ -598,7 +616,7 @@ const Index = () => {
           </motion.div>
           <motion.div data-scroll-fade className="flex flex-wrap gap-2 sm:gap-2.5">
             {socialLinks.map((link) => (
-              <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer"
+              <a key={link.id} href={safeHref(link.url)} target="_blank" rel="noopener noreferrer"
                 className={`group glass-card-hover flex items-center gap-2 sm:gap-2.5 !p-2.5 sm:!p-3 ${radiusClass()}`}>
                 <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-primary/10 to-accent/10 border border-primary/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
                   {link.iconUrl ? (

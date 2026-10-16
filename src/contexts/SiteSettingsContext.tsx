@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { getSettings, saveSettings } from "@/lib/db";
+import { getSettingsWithAccess, saveSettings } from "@/lib/db";
+import { isPrivateSettingKey, withoutPrivateSettings } from "../../server/_shared/settingsPrivacy";
 import { getAccessToken } from "@/lib/api";
 import { TENANT_BRAND, TENANT_THEME, TENANT_HERO, TENANT_DEFAULT_CATEGORIES, TENANT_URLS } from "@/lib/tenantConfig";
 
@@ -884,17 +885,14 @@ const loadGoogleFont = (fontName: string) => {
 
 // SECURITY: never persist these to localStorage (webhooks, API keys, bank info, etc.)
 // Source of truth = D1 site_settings; UI re-hydrates on load.
+// Admin-only keys (isPrivateSettingKey) plus payment details we'd rather not leave on disk.
 const SENSITIVE_KEYS = new Set<string>([
-  "discordWebhookUrl", "thunderApiKey",
-  "bankAccountInfo", "bankAccounts",
-  "matchReceiverAccount", "matchReceiverAccounts", "matchReceiverName",
-  "truewalletPhone", "giftCodes", "coupons",
-  "topUp", "referral",
+  "bankAccountInfo", "bankAccounts", "truewalletPhone", "topUp", "referral",
 ]);
 const sanitizeForStorage = (s: SiteSettings): Partial<SiteSettings> => {
   const out: any = { ...s };
   for (const k of Object.keys(out)) {
-    if (SENSITIVE_KEYS.has(k) || /^webhook/i.test(k)) delete out[k];
+    if (SENSITIVE_KEYS.has(k) || isPrivateSettingKey(k)) delete out[k];
   }
   return out;
 };
@@ -936,10 +934,15 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const { profile } = useAuth();
   const fetchedForUidRef = useRef<string | null | undefined>(undefined);
 
+  // True once get-settings returned the admin view (incl. webhooks, codes, keys).
+  const hasPrivateRef = useRef(false);
+
   const fetchAndApplySettings = async () => {
     try {
       const token = getAccessToken() || undefined;
-      const raw = await getSettings(token) as Partial<SiteSettings>;
+      const { settings: fetched, full } = await getSettingsWithAccess(token);
+      const raw = fetched as Partial<SiteSettings>;
+      hasPrivateRef.current = full;
       setSettings((prev) => ({
         ...prev,
         ...raw,
@@ -1071,6 +1074,14 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setMeta("description", ogDesc);
   }, [settings.ogTitle, settings.ogDescription, settings.ogImage, settings.ogType, settings.brandName, settings.subtitle]);
 
+  // Admin-set favicon (Branding tab); index.html's bundled logo is the fallback.
+  useEffect(() => {
+    const href = settings.faviconUrl?.trim();
+    if (!href) return;
+    const el = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (el) { el.removeAttribute("type"); el.href = href; }
+  }, [settings.faviconUrl]);
+
   const updateSettings = async (newSettings: Partial<SiteSettings>) => {
     const merged = {
       ...baseSettings,
@@ -1082,7 +1093,10 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     try {
       const token = getAccessToken();
       if (!token) throw new Error("not authenticated");
-      await saveSettings(merged as Record<string, any>, token);
+      // Without the admin view we never received the private fields — leave them out
+      // so the server keeps its stored values instead of our defaults.
+      const payload = hasPrivateRef.current ? merged : withoutPrivateSettings(merged as Record<string, unknown>);
+      await saveSettings(payload as Record<string, any>, token);
     } catch (err) {
       console.error("Failed to save settings:", err);
     }

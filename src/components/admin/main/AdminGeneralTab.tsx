@@ -39,7 +39,7 @@ const AdminGeneralTab = ({ form, setForm, handleSave }: AdminTabProps) => (
             value={form.ogSiteUrl || ""}
             onChange={(e) => setForm({ ...form, ogSiteUrl: e.target.value })}
             className="input-glass w-full px-4 py-3 text-sm"
-            placeholder="https://hightxclient.com"
+            placeholder="https://hightxclient.space"
           />
           <p className="text-[11px] text-muted-foreground mt-1.5">ใช้เป็น og:url, canonical และโดเมนที่โชว์ตอนแชร์ลิงก์ (ต้องขึ้นต้นด้วย https://)</p>
         </div>

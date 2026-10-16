@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -541,7 +542,7 @@ const WheelPage = () => {
                       <Wallet size={16} /> ดูกระเป๋าเงิน
                     </Link>
                   ) : result.rewardType === "product" && result.productId ? (
-                    <Link to={`/product/${result.productId}`} className="btn-gradient flex-1 py-3 text-sm font-bold inline-flex items-center justify-center gap-2">
+                    <Link to={paths.product(result.productId)} className="btn-gradient flex-1 py-3 text-sm font-bold inline-flex items-center justify-center gap-2">
                       <ShoppingBag size={16} /> ดูสินค้า
                     </Link>
                   ) : result.rewardType === "custom" ? (

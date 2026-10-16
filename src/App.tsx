@@ -32,6 +32,8 @@ import { usePerformanceMode } from "@/hooks/usePerformanceMode";
 import Index from "./pages/Index";
 import LoginPage from "./pages/LoginPage";
 import StorePage from "./pages/StorePage";
+import { canonicalUrl } from "@/lib/links";
+import { useSiteOrigin } from "@/hooks/useSiteOrigin";
 
 // Lazy loaded (less frequently used)
 const AdminPage = lazy(() => import("./pages/AdminPage"));
@@ -60,7 +62,6 @@ const CustomerBalancesPage = lazy(() => import("./pages/CustomerBalancesPage"));
 const LeaderboardPage = lazy(() => import("./pages/LeaderboardPage"));
 const BannedUsersPage = lazy(() => import("./pages/BannedUsersPage"));
 
-const SetupGuidePage = lazy(() => import("./pages/SetupGuidePage"));
 const StatusPage = lazy(() => import("./pages/StatusPage"));
 const ProductStatusPage = lazy(() => import("./pages/ProductStatusPage"));
 const ReferralDashboardPage = lazy(() => import("./pages/ReferralDashboardPage"));
@@ -92,6 +93,24 @@ const CartCleaner = () => {
       setShowCart(false);
     }
   }, [pathname, clearCart, setShowCart]);
+  return null;
+};
+
+/** Points <link rel="canonical"> and og:url at the public origin + current path (no query/hash). */
+const RouteCanonical = () => {
+  const { pathname } = useLocation();
+  const origin = useSiteOrigin();
+  useEffect(() => {
+    const url = canonicalUrl(pathname, origin);
+    let link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "canonical";
+      document.head.appendChild(link);
+    }
+    link.href = url;
+    document.querySelector('meta[property="og:url"]')?.setAttribute("content", url);
+  }, [pathname, origin]);
   return null;
 };
 
@@ -160,8 +179,6 @@ const AnimatedRoutes = () => {
             <Route path="/customer-balances" element={<PageTransition><CustomerBalancesPage /></PageTransition>} />
             <Route path="/leaderboard" element={<PageTransition><LeaderboardPage /></PageTransition>} />
             <Route path="/banned-users" element={<PageTransition><BannedUsersPage /></PageTransition>} />
-            
-            <Route path="/setup-guide" element={<PageTransition><SetupGuidePage /></PageTransition>} />
             <Route path="/status" element={<PageTransition><StatusPage /></PageTransition>} />
             <Route path="/product-status" element={<PageTransition><ProductStatusPage /></PageTransition>} />
             <Route path="/referral" element={<PageTransition><ReferralDashboardPage /></PageTransition>} />
@@ -197,6 +214,7 @@ const App = () => (
               <Sonner />
                 <BrowserRouter>
                   <ScrollToTop />
+                  <RouteCanonical />
                   <CartCleaner />
                   <NotificationAuthBridge />
                    <PerformanceBackdrops />

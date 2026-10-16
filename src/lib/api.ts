@@ -1,4 +1,6 @@
-const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
+import { mediaKeyFromUrl } from "@/lib/links";
+
+const API_BASE =(import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
 
 let _accessToken: string | null = null;
 export function setAccessToken(token: string | null): void { _accessToken = token; }
@@ -44,8 +46,9 @@ export async function uploadMedia(bucket: "product-images" | "music" | "site", f
   return { url: data.url, key: data.key };
 }
 
+/** Delete one of our R2 uploads (by key or public URL). URLs on other hosts are ignored. */
 export async function deleteMedia(keyOrUrl: string): Promise<void> {
-  const base = String(import.meta.env.VITE_MEDIA_PUBLIC_URL || "").replace(/\/+$/, "");
-  const key = base && keyOrUrl.startsWith(base) ? keyOrUrl.slice(base.length + 1) : keyOrUrl;
+  const key = mediaKeyFromUrl(keyOrUrl);
+  if (!key) return;
   await api.functions.invoke("upload-media", { body: { action: "delete", key } });
 }

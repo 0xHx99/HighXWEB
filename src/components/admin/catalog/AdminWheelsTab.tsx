@@ -1,3 +1,4 @@
+import { paths } from "@/lib/links";
 import { Save, Plus, Trash2, MoveUp, MoveDown, CircleDot, ExternalLink } from "lucide-react";
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import type { WheelConfig, WheelPrize } from "@/contexts/SiteSettingsContext";
@@ -93,7 +94,7 @@ const AdminWheelsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                     <CircleDot size={16} className="text-primary shrink-0" />
                     <h3 className="text-sm font-bold text-foreground truncate">{w.name || "วงล้อ"}</h3>
                     {!w.enabled && <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground">ซ่อน</span>}
-                    <a href={`/wheel/${w.slug}`} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline inline-flex items-center gap-1">
+                    <a href={paths.wheel(w.slug)} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline inline-flex items-center gap-1">
                       /wheel/{w.slug} <ExternalLink size={11} />
                     </a>
                   </div>

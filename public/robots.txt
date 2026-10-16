@@ -1,4 +1,4 @@
-# robots.txt — https://hightxclient.pages.dev
+# robots.txt — https://hightxclient.space
 # Allow all crawlers on public pages, block admin/account/internal routes.
 
 User-agent: *
@@ -25,10 +25,9 @@ Disallow: /banned-users
 Disallow: /wheel-history
 Disallow: /attempt-status
 Disallow: /product-status
-Disallow: /referral
-Disallow: /setup-guide
+Disallow: /referral$
 Disallow: /l/
-Disallow: /links/analytics
+Disallow: /links
 
 # Social preview crawlers — allow everything (needed for og:image scraping)
 User-agent: Twitterbot
@@ -46,4 +45,4 @@ Allow: /
 User-agent: Discordbot
 Allow: /
 
-Sitemap: https://hightxclient.pages.dev/sitemap.xml
+Sitemap: https://hightxclient.space/sitemap.xml

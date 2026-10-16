@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { ExternalLink, ArrowLeft, Play, Pause, Volume2, VolumeX, ChevronDown } from "lucide-react";
 import { getLinkPageBySlug, trackLinkClick } from "@/lib/db";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { safeHref } from "@/lib/links";
 
 interface LinkItem {
   title: string;
@@ -524,7 +525,6 @@ const LinkViewPage = () => {
     setMeta("og:title", ogTitle);
     setMeta("og:description", ogDesc);
     setMeta("og:type", "website");
-    setMeta("og:url", window.location.href);
     if (ogImage) {
       setMeta("og:image", ogImage);
       setMeta("twitter:image", ogImage);
@@ -756,7 +756,7 @@ const LinkViewPage = () => {
           {activeLinks.map((link, idx) => (
             <motion.a
               key={idx}
-              href={link.url}
+              href={safeHref(link.url)}
               onClick={() => trackClick(link.originalIndex, link.title, link.url)}
               target="_blank"
               rel="noopener noreferrer"

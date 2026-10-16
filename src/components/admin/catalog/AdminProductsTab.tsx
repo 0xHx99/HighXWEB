@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from "react";
 import { Save, Plus, Trash2, Search, Package, Clock, ArrowUp, ArrowDown, Edit3, ExternalLink, Upload, Maximize2, Minimize2 } from "lucide-react";
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type Product, type ProductDuration } from "@/contexts/SiteSettingsContext";
-import { TENANT_URLS } from "@/lib/tenantConfig";
+import { siteOrigin } from "@/lib/links";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { uploadMedia } from "@/lib/api";
@@ -490,9 +490,7 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                               const brand = form.brandName || "HightXClient";
                               const previewTitle = (product.ogTitle || "").trim() || `${product.name || "ชื่อสินค้า"} — ${brand}`;
                               const previewDesc = (product.ogDescription || "").trim() || product.description || `สินค้า ${product.name || ""} จาก ${brand}`;
-                              const rawOrigin = (form.ogSiteUrl || TENANT_URLS.siteUrl || "https://hightxclient.com").replace(/\/$/, "");
-                              let host = "hightxclient.com";
-                              try { host = new URL(rawOrigin).host.replace(/^www\./, ""); } catch { host = rawOrigin.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]; }
+                              const host = siteOrigin(form.ogSiteUrl).replace(/^https?:\/\//, "").replace(/^www\./, "");
                               return (
                                 <div className="pt-2 space-y-1.5">
                                   <p className="text-[10px] text-muted-foreground/70 flex items-center gap-1">

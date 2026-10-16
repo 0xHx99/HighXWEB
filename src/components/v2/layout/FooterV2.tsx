@@ -3,6 +3,7 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { TENANT_BRAND } from "@/lib/tenantConfig";
 import { Shield, FileText, ExternalLink, Zap } from "lucide-react";
 import logo from "@/assets/logo.png";
+import { safeHref } from "@/lib/links";
 
 /**
  * FooterV2 — Tactical footer: 3 cols on desktop, brand + links + socials.
@@ -64,7 +65,7 @@ const FooterV2 = () => {
                 {socials.map((link) => (
                   <a
                     key={link.id}
-                    href={link.url}
+                    href={safeHref(link.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="v2-footer-social"

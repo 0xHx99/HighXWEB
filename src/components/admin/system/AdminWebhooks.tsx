@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { getWebhookLog, clearWebhookLog, type WebhookLogEntry } from "@/lib/webhookLogger";
 import { downloadCSV } from "@/lib/csvExport";
 import { getPrivateSettings, mergePrivateSettings } from "@/lib/db";
+import { absoluteUrl, paths } from "@/lib/links";
 import {
   topUpSuccessEmbed,
   slipVerifyEmbed,
@@ -281,7 +282,7 @@ const testWebhook = async (url: string, type: string, brandName: string) => {
           fields: [
             { name: "📄 ชื่อหน้า", value: "Test Page", inline: true },
             { name: "👤 โดย", value: sampleUser, inline: true },
-            { name: "🔗 ลิงก์", value: `${window.location.origin}/l/test-page`, inline: false },
+            { name: "🔗 ลิงก์", value: absoluteUrl(paths.linkPage("test-page")), inline: false },
             { name: "📊 จำนวนลิงก์", value: "5 รายการ", inline: true },
           ],
           timestamp: now,

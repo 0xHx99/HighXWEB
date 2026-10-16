@@ -1,3 +1,4 @@
+import { safeHref } from "@/lib/links";
 import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -125,7 +126,7 @@ const NavbarV2 = () => {
             {navSocialLinks.slice(0, 3).map((link) => (
               <a
                 key={link.id}
-                href={link.url}
+                href={safeHref(link.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 title={link.label}
@@ -300,7 +301,7 @@ const NavbarV2 = () => {
                     <div className="v2-mobile-divider" />
                     <div className="flex flex-wrap gap-1.5 px-2 pb-1">
                       {navSocialLinks.map((link) => (
-                        <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer" className="v2-mobile-social">
+                        <a key={link.id} href={safeHref(link.url)} target="_blank" rel="noopener noreferrer" className="v2-mobile-social">
                           {link.iconUrl ? (
                             <img src={link.iconUrl} alt={link.label} className="w-3.5 h-3.5 object-contain rounded-sm" />
                           ) : (

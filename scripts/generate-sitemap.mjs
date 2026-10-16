@@ -19,7 +19,8 @@ function loadEnv() {
   return out;
 }
 const env = { ...loadEnv(), ...process.env };
-const BASE_URL = (env.VITE_SITE_URL || "https://dev-hightx.web.app").replace(/\/+$/, "");
+// Same default as vite.config.ts; set VITE_SITE_URL in .env to override.
+const BASE_URL = (env.VITE_SITE_URL || "https://hightxclient.space").replace(/\/+$/, "");
 
 /** @type {{ path: string; changefreq?: string; priority?: string }[]} */
 const entries = [
@@ -30,7 +31,6 @@ const entries = [
   { path: "/leaderboard",          changefreq: "daily",   priority: "0.6" },
   { path: "/referral-leaderboard", changefreq: "daily",   priority: "0.6" },
   { path: "/announcements",        changefreq: "weekly",  priority: "0.5" },
-  { path: "/links",                changefreq: "weekly",  priority: "0.5" },
   { path: "/status",               changefreq: "hourly",  priority: "0.4" },
   { path: "/terms",                changefreq: "monthly", priority: "0.3" },
   { path: "/login",                changefreq: "monthly", priority: "0.3" },
