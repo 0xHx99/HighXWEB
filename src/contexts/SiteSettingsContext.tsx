@@ -848,6 +848,9 @@ const defaultSettings: SiteSettings = {
   cooldownEnabled: true,
 };
 
+/** Built-in defaults — what a settings backup is diffed against. */
+export const SITE_SETTINGS_DEFAULTS = defaultSettings;
+
 const SiteSettingsContext = createContext<SiteSettingsContextType>({
   settings: defaultSettings,
   updateSettings: () => {},

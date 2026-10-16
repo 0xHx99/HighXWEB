@@ -7,6 +7,7 @@ import { logActivity } from "@/lib/activityLogger";
 import * as XLSX from "xlsx";
 import type { AuthUser as User } from "@/lib/auth";
 import type { UserProfile } from "@/contexts/AuthContext";
+import SettingsBackupCard from "./SettingsBackupCard";
 
 interface AdminBackupProps {
   user: User;
@@ -374,6 +375,8 @@ const AdminBackup = ({ user, profile }: AdminBackupProps) => {
         </h2>
         <p className="text-xs text-muted-foreground mt-1">Export และ Import ข้อมูลระบบทั้งหมด เพื่อสำรองข้อมูลหรือย้ายระบบ</p>
       </div>
+
+      <SettingsBackupCard user={user} profile={profile} />
 
       {/* Auto Backup Section */}
       <div className="glass-card !p-4 space-y-4">

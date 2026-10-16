@@ -6,6 +6,7 @@ import { verifyJwtRequest, corsHeaders, authErrorResponse, AuthError } from "./_
 import { newId, getDoc, setDoc, patchDoc, deleteDoc, insertDoc, queryDocs, countDocs } from "./_shared/d1.ts";
 import { creditWallet, topUpRow } from "./_shared/wallet.ts";
 import { getBindings } from "./_shared/runtime.ts";
+import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
 
 const ADMIN_ROLES = ["owner", "admin"];
 const STAFF_ROLES = ["owner", "admin", "moderator"];
@@ -67,6 +68,28 @@ const BACKUP_TABLES: Record<string, string> = {
   users: "users", wallets: "wallets", keys: "keys", archivedKeys: "archived_keys",
   topUpHistory: "top_up_history", walletTransactions: "wallet_transactions",
 };
+
+// Settings backup section → [table, row id]. Mirrors src/lib/settingsBackup.ts.
+const SETTINGS_SECTION_TARGETS: Record<string, [string, string]> = {
+  site: ["site_settings", "site"],
+  commerce: ["site_settings_private", "commerce"],
+  webhooks: ["site_settings_private", "webhooks"],
+  autoBackup: ["site_settings_private", "autoBackup"],
+  providers: ["secure_config", "topupProviders"],
+};
+const RESTORE_POINT_ID = "settingsRestorePoint";
+
+async function readSettingsSections(includeSecrets: boolean): Promise<Record<string, Record<string, unknown>>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [name, [table, id]] of Object.entries(SETTINGS_SECTION_TARGETS)) {
+    if (name === "providers") {
+      if (includeSecrets) out[name] = (await loadStoredProviderConfig()) as Record<string, unknown>;
+      continue;
+    }
+    out[name] = parseSettingsData(await getDoc(table, id));
+  }
+  return out;
+}
 
 function deepMerge(base: Record<string, any>, patch: Record<string, any>): Record<string, any> {
   const out: Record<string, any> = { ...base };
@@ -1392,6 +1415,54 @@ export default async function handler(req: Request): Promise<Response> {
           written++;
         }
         return json({ success: true, written, skipped });
+      }
+
+      // ── Settings backup (diffing against defaults happens in the browser) ────
+      case "owner-settings-snapshot": {
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        const sections = await readSettingsSections(body.includeSecrets === true);
+        const rp = await getDoc("secure_config", RESTORE_POINT_ID);
+        const restorePointAt = rp ? (parseSettingsData(rp).takenAt as string | undefined) ?? null : null;
+        return json({ success: true, sections, restorePointAt });
+      }
+
+      case "owner-settings-restore":
+      case "owner-settings-undo-restore": {
+        if (!caller || caller.role !== "owner") return json({ success: false, error: "insufficient permissions" });
+        let incoming: Record<string, Record<string, unknown>>;
+        if (action === "owner-settings-undo-restore") {
+          const rp = await getDoc("secure_config", RESTORE_POINT_ID);
+          if (!rp) return json({ success: false, error: "no restore point" });
+          incoming = (parseSettingsData(rp).sections || {}) as Record<string, Record<string, unknown>>;
+        } else {
+          incoming = body.sections && typeof body.sections === "object" ? body.sections : {};
+        }
+        const names = Object.keys(incoming);
+        if (!names.length) return json({ success: false, error: "no sections" });
+        for (const n of names) {
+          if (!SETTINGS_SECTION_TARGETS[n]) return json({ success: false, error: `unknown section: ${n}` });
+          const v = incoming[n];
+          if (!v || typeof v !== "object" || Array.isArray(v)) return json({ success: false, error: `${n} must be an object` });
+          if (JSON.stringify(v).length > 4_000_000) return json({ success: false, error: `${n} too large` });
+        }
+        // Keep what's about to be overwritten so the restore can be undone.
+        const before = await readSettingsSections(names.includes("providers"));
+        const restorePoint = { takenAt: NOW(), by: caller.uid, sections: Object.fromEntries(names.map((n) => [n, before[n] ?? {}])) };
+        const db1 = (getBindings() as any).DB as { prepare(s: string): { bind(...v: unknown[]): unknown }; batch(s: unknown[]): Promise<unknown> };
+        const upsert = (table: string, id: string, data: unknown) =>
+          db1.prepare(`INSERT INTO ${table} (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`)
+            .bind(id, JSON.stringify(data), NOW());
+        const stmts = names.map((n) => {
+          const [table, id] = SETTINGS_SECTION_TARGETS[n];
+          // Provider creds are stored wrapped, as saveStoredProviderConfig writes them.
+          return upsert(table, id, n === "providers" ? { config: incoming[n], updatedByUid: caller!.uid } : incoming[n]);
+        });
+        // Undo consumes the restore point; a restore replaces it. Same batch = all or nothing.
+        stmts.push(action === "owner-settings-undo-restore"
+          ? db1.prepare("DELETE FROM secure_config WHERE id = ?").bind(RESTORE_POINT_ID)
+          : upsert("secure_config", RESTORE_POINT_ID, restorePoint));
+        await db1.batch(stmts);
+        return json({ success: true, sections: names, restorePointAt: action === "owner-settings-restore" ? restorePoint.takenAt : null });
       }
 
       default:

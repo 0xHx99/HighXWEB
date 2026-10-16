@@ -828,3 +828,27 @@ export async function ownerBackupImport(collection: string, rows: Row[]): Promis
   }
   return written;
 }
+
+// ── Settings backup (owner) ───────────────────────────────────────────────────
+
+type SettingsSections = Record<string, Row>;
+
+/** Raw settings rows per backup section; provider API keys only when asked for. */
+export async function ownerSettingsSnapshot(includeSecrets = false): Promise<{ sections: SettingsSections; restorePointAt: string | null }> {
+  const res = await dbFetch<{ success: boolean; sections: SettingsSections; restorePointAt: string | null }>("owner-settings-snapshot", { includeSecrets });
+  if (!res.success) throw new Error("snapshot failed");
+  return { sections: res.sections ?? {}, restorePointAt: res.restorePointAt ?? null };
+}
+
+/** Write full section objects atomically; the previous values become the restore point. */
+export async function ownerSettingsRestore(sections: SettingsSections): Promise<{ restorePointAt: string | null }> {
+  const res = await dbFetch<{ success: boolean; restorePointAt: string | null }>("owner-settings-restore", { sections });
+  if (!res.success) throw new Error("restore failed");
+  return { restorePointAt: res.restorePointAt ?? null };
+}
+
+/** Put back what the last restore overwrote. */
+export async function ownerSettingsUndoRestore(): Promise<void> {
+  const res = await dbFetch<{ success: boolean }>("owner-settings-undo-restore", {});
+  if (!res.success) throw new Error("undo failed");
+}
