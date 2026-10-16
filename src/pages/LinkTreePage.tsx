@@ -6,9 +6,8 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import {
-  Link2, Plus, Trash2, Copy, ExternalLink, GripVertical,
-  Eye, EyeOff, Pencil, Globe, Share2, Check, Search, User, Palette, Image, BarChart3, MousePointerClick, Music, Upload, Loader2
-} from "lucide-react";
+  Plus, Trash2, Copy, ExternalLink, 
+  Eye, EyeOff, Pencil, Globe, Share2, Check, User, Palette, Image, BarChart3, MousePointerClick, Music, Upload} from "lucide-react";
 import { uploadMedia, deleteMedia } from "@/lib/api";
 import { getLinkPages, saveLinkPage, deleteLinkPage } from "@/lib/db";
 import { toast } from "sonner";
@@ -146,7 +145,6 @@ const ICON_PRESETS: { category: string; icons: { emoji: string; label: string }[
   },
 ];
 
-const ALL_PRESET_EMOJIS = ICON_PRESETS.flatMap((g) => g.icons.map((i) => i.emoji));
 
 const LinkTreePage = () => {
   const { user, profile, hasPermission } = useAuth();

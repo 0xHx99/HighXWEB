@@ -1,14 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import { Send, Plus, Trash2, Clock, Save, FileDown, RotateCcw, CheckCircle, XCircle, ScrollText, ChevronDown, Globe, Users, ShoppingCart, Wallet, BarChart3, CircleDot, Power, PowerOff, Lock } from "lucide-react";
+import { Send, Plus, Trash2, Clock, Save, FileDown, RotateCcw, CheckCircle, XCircle, ScrollText, ChevronDown, Globe, Users, ShoppingCart, Wallet, BarChart3, Power, PowerOff, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { getWebhookLog, clearWebhookLog, type WebhookLogEntry } from "@/lib/webhookLogger";
 import { downloadCSV } from "@/lib/csvExport";
 import { getPrivateSettings, mergePrivateSettings } from "@/lib/db";
 import {
   topUpSuccessEmbed,
-  topUpTrueWalletSuccessEmbed,
-  duplicateSlipEmbed,
-  wrongAccountBankEmbed,
   slipVerifyEmbed,
   loginEmbed,
   signupEmbed,

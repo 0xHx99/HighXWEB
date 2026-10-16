@@ -40,7 +40,7 @@ const sourceMeta: Record<string, { label: string; color: string; Icon: any }> = 
 };
 
 const AttemptStatusPage = () => {
-  const { user, profile, hasPermission, loading: authLoading } = useAuth();
+  const { user, hasPermission, loading: authLoading } = useAuth();
   const { maxWidthClass } = useLayoutConfig();
   const [params, setParams] = useSearchParams();
   const initial = params.get("id") || "";

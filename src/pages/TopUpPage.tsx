@@ -3,9 +3,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
-import { Navigate, Link } from "react-router-dom";
+import { Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { Wallet, Upload, CheckCircle, XCircle, History, X, CreditCard, ArrowRight, AlertTriangle, Ban, Copy, Check, Smartphone, Gift, Info, CircleCheck, Megaphone, Bell } from "lucide-react";
+import { Wallet, Upload, CheckCircle, XCircle, History, CreditCard, AlertTriangle, Ban, Copy, Check, Smartphone, Gift, Info, CircleCheck, Megaphone, Bell } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import TopUpBankSlip from "@/components/topup/TopUpBankSlip";
 import TopUpTrueWallet from "@/components/topup/TopUpTrueWallet";
@@ -34,9 +34,9 @@ import {
 
 // Hooks
 import { useSlipFile } from "@/hooks/useSlipFile";
-import { useTopUpWallet, type TopUpRecord } from "@/hooks/useTopUpWallet";
+import { useTopUpWallet } from "@/hooks/useTopUpWallet";
 import { useTopUpHelpers } from "@/hooks/useTopUpHelpers";
-import { safeAddTopUpHistory, flushTopUpHistoryQueue } from "@/lib/topUpHistory";
+import { safeAddTopUpHistory } from "@/lib/topUpHistory";
 
 interface SlipData {
   transRef: string;
@@ -105,11 +105,8 @@ const TopUpPage = () => {
   });
 
   // Phase 5: Only Thunder + PlernPay are supported. Legacy provider settings are ignored.
-  const activeSlipProvider = 'thunder' as const;
-  const activeTrueWalletProvider = 'thunder' as const;
   const slip2goMode = false;
   const bankIsQr = false;
-  const providerLabel = (p: string) => (({ thunder: 'Thunder', plernpay: 'PlernPay' } as Record<string,string>)[p] || p);
 
   if (!user) return <RedirectToLogin />;
   if (!topUpSettings.enabled) return (

@@ -1,4 +1,4 @@
-import { Save, Tag, Crown, Eye, Percent, Package, Plus, Trash2, UserCog } from "lucide-react";
+import { Save, Tag, Crown, Eye, Package, Plus, Trash2, UserCog } from "lucide-react";
 import { useEffect, useState, useMemo } from "react";
 import { getAllUsers } from "@/lib/db";
 import { AdminTabProps } from "../shared/AdminTabProps";

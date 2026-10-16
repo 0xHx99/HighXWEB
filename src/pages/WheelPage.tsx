@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { CircleDot, Sparkles, Zap, ArrowLeft, Coins, Trophy, Loader2, X, Wallet, ShoppingBag, Gift, RotateCw, PartyPopper } from "lucide-react";
 import { useSiteSettings, type WheelConfig, type WheelPrize } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { safeAddHistory, generateAttemptId, recordLedgerOnly } from "@/lib/walletLedger";
+import { safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
 import { useWallet } from "@/hooks/useWallet";
 import { getWheelState, toMillis } from "@/lib/db";
 import { toast } from "sonner";

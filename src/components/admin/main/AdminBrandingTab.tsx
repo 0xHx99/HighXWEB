@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
-import { Save, Image, Eye, Trash2, Plus, LayoutGrid, Volume2, Sparkles } from "lucide-react";
+import { Save, Image, Eye, Trash2, Plus, LayoutGrid, Volume2 } from "lucide-react";
 import AdminSection from "../shared/AdminSection";
 import { AdminTabProps } from "../shared/AdminTabProps";
 import ImageUploadField from "../shared/ImageUploadField";
-import { type HeroBannerConfig, type TickerConfig } from "@/contexts/SiteSettingsContext";
+import { type HeroBannerConfig } from "@/contexts/SiteSettingsContext";
 import { getAnnouncements } from "@/lib/db";
 
 const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {

@@ -1,16 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
-import { Navigate, Link } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import {
   BarChart3, MousePointerClick, Globe, Filter
 } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { getLinkPages } from "@/lib/db";
-import {
-  ResponsiveContainer, PieChart, Pie, Cell
-} from "recharts";
 
 interface LinkPage {
   id: string;

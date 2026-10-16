@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, ArrowDownRight, Minus, ShoppingCart, TrendingUp, CalendarDays, Calendar, BarChart3, PieChart } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, Minus, TrendingUp, CalendarDays, Calendar, BarChart3, PieChart } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart as RePieChart, Pie, Cell } from "recharts";
 import { toThaiDateKey, thaiNow } from "@/lib/utils";
 

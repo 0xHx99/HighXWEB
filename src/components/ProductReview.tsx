@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Star, Send, User, ThumbsUp, MoreVertical, Trash2 } from "lucide-react";
+import { useState, useEffect } from "react";
+import { motion } from "framer-motion";
+import { Star, Send, User, Trash2 } from "lucide-react";
 import { getProductReviews, addReview, deleteReview, getProductRatings } from "@/lib/db";
 
 // Reviews have no live listener on D1; components refresh on this event.

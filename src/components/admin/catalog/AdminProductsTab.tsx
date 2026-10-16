@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from "react";
-import { Save, Plus, Trash2, Search, ChevronDown, ChevronUp, Package, Clock, ArrowUp, ArrowDown, GripVertical, Edit3, X, ExternalLink, Upload, Maximize2, Minimize2 } from "lucide-react";
+import { useState, useCallback, useEffect } from "react";
+import { Save, Plus, Trash2, Search, Package, Clock, ArrowUp, ArrowDown, Edit3, ExternalLink, Upload, Maximize2, Minimize2 } from "lucide-react";
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type Product, type ProductDuration } from "@/contexts/SiteSettingsContext";
 import { TENANT_URLS } from "@/lib/tenantConfig";
@@ -20,8 +20,6 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
     catch { return 170; }
   });
   useEffect(() => { try { localStorage.setItem("admin_products_tile", String(tileSize)); } catch {} }, [tileSize]);
-  const touchStartY = useRef<number>(0);
-  const touchDragIdx = useRef<number | null>(null);
 
   const products = form.products || [];
 

@@ -14,7 +14,7 @@ import * as XLSX from "xlsx";
 import KeyImportLog from "@/components/admin/catalog/KeyImportLog";
 import { sendWebhook } from "@/lib/webhookSender";
 import { refreshStockCounts } from "@/lib/keyCounts";
-import { keyStockActivityEmbed, keyImportEmbed, keyDeleteEmbed } from "@/lib/webhookTemplates";
+import { keyImportEmbed, keyDeleteEmbed } from "@/lib/webhookTemplates";
 
 interface KeyRecord {
   id: string;
@@ -46,7 +46,6 @@ const KeyManagementPage = () => {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showLowStock, setShowLowStock] = useState(false);
-  const [showAddSection] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [importSource, setImportSource] = useState<"manual" | "bulk" | "csv" | "excel">("manual");
   const csvInputRef = useRef<HTMLInputElement>(null);

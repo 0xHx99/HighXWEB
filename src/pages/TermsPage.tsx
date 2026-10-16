@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Shield, FileText, Globe } from "lucide-react";
+import { Shield, FileText } from "lucide-react";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 

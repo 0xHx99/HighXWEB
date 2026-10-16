@@ -11,7 +11,7 @@ import { invalidateCache } from "@/lib/queryCache";
 import { api } from "@/lib/api";
 import { toThaiDateKey, thaiNow } from "@/lib/utils";
 import { classifyClaim } from "@/lib/claimClassifier";
-import { Users, Key, TrendingUp, Clock, Shield, AlertTriangle, Package, Lock, Minimize2, Maximize2, Send, DollarSign, CalendarDays, ArrowUpRight, ArrowDownRight, Wallet, Gift, CreditCard, Banknote, Smartphone, BarChart3, Download, ListChecks, ShoppingCart, Zap, RefreshCw, Settings, RotateCcw } from "lucide-react";
+import { TrendingUp, Clock, Shield, AlertTriangle, Package, Lock, Minimize2, Maximize2, Send, Wallet, BarChart3, Download, ListChecks, ShoppingCart, Zap, RefreshCw, Settings, RotateCcw } from "lucide-react";
 const DailyClaimBreakdown = lazy(() => import("@/components/dashboard/DailyClaimBreakdown"));
 const PurchaseAnalytics = lazy(() => import("@/components/dashboard/PurchaseAnalytics"));
 const TodaySalesSummary = lazy(() => import("@/components/dashboard/TodaySalesSummary"));

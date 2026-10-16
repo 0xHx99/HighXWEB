@@ -14,15 +14,14 @@ import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
 import { invalidateCache } from "@/lib/queryCache";
 import { useNotifications } from "@/components/NotificationPanel";
-import { applyLedger, safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
-import { logError } from "@/lib/errorLogger";
+import { safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
 import { freeClaimEmbed, keyStockActivityEmbed } from "@/lib/webhookTemplates";
 
 const GlobalCartPanel = () => {
   const { user, profile } = useAuth();
-  const { settings, updateSettings } = useSiteSettings();
+  const { settings } = useSiteSettings();
   const { balance: walletBalance } = useWallet();
-  const { cart, showCart, setShowCart, removeFromCart, updateCartQuantity: cartUpdateQuantity, updateCartNote, clearCart, totalCartItems } = useCart();
+  const { cart, showCart, setShowCart, removeFromCart, updateCartQuantity: cartUpdateQuantity, clearCart, totalCartItems } = useCart();
   const { addNotification } = useNotifications();
   const navigate = useNavigate();
 

@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate, Link, useLocation } from "react-router-dom";
 import logo from "@/assets/logo.png";
-import { LogIn, UserPlus, ArrowLeft, Mail, KeyRound, RefreshCw, CheckCircle, AlertTriangle, Gift, Link2, Shield, FileText, ScrollText } from "lucide-react";
+import { LogIn, UserPlus, ArrowLeft, Mail, KeyRound, RefreshCw, CheckCircle, Gift, Link2, ScrollText } from "lucide-react";
 import { checkRateLimit, formatRetryTime, resetRateLimit } from "@/lib/rateLimiter";
 import { applyReferral } from "@/lib/db";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";

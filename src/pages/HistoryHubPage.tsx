@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Wallet, ShoppingBag, Users, Sparkles, ArrowLeft, ArrowRight, History as HistoryIcon, Search } from "lucide-react";
+import { Wallet, ShoppingBag, Sparkles, ArrowLeft, ArrowRight, History as HistoryIcon, Search } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const categories = [

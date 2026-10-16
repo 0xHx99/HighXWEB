@@ -3,7 +3,7 @@
 // access token in body.idToken.
 
 import { verifyIdToken, requestToken, getCallerRole } from "./_shared/jwtAuth.ts";
-import { queryDocs, insertDoc, deleteDoc, newId, runTransaction } from "./_shared/d1.ts";
+import { queryDocs, insertDoc, newId, runTransaction } from "./_shared/d1.ts";
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 

@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useAuth, UserRole, ROLE_HIERARCHY, ROLE_LABELS } from "@/contexts/AuthContext";
-import { useSiteSettings, Product, ProductDuration, ProductCategory, DEFAULT_PERMISSIONS_LIST, DEFAULT_ROLE_PERMISSIONS_MAP, type PermissionItem, type RolePermissions, type SocialLink, type ParticlesConfig, type BannerLayout, type LayoutConfig, type HeroBannerConfig, type QuickNavItem, type TickerConfig, type ServiceItem, type TopUpSettings, type GiftCode, type DiscountSettings, type BgMusicConfig, type LeaderboardSettings } from "@/contexts/SiteSettingsContext";
+import { useAuth, UserRole, ROLE_LABELS } from "@/contexts/AuthContext";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { Save, Settings, Users, Palette, Key, Image, Plus, Trash2, Package, Eye, Sparkles, Search, Clock, Shield, CheckCircle, XCircle, ArrowUpDown, Filter, Crown, ChevronDown, ChevronUp, Megaphone, ExternalLink, GripVertical, RotateCcw, FolderOpen, LayoutGrid, Columns, Rows, MoveUp, MoveDown, Monitor, Wallet, Navigation, DollarSign, CreditCard, Receipt, Volume2, Link2, Globe, EyeOff, MousePointerClick, Wrench, Percent, Gift, Tag, Copy, Music, FileText, Upload, Ban, ShieldOff, Ticket, UserPlus, Star, AlertTriangle, Trophy, DatabaseZap, Database, Rocket, Power, AlertCircle, RefreshCw, Bell, FileDown, ClipboardList, CircleDot, Zap, Pin, PinOff, TrendingUp, LayoutDashboard, BarChart3, Share2, KeyRound, ScrollText, Archive, ShieldBan, History } from "lucide-react";
+import { Save, Settings, Users, Palette, Key, Image, Package, Sparkles, Search, Shield, CheckCircle, XCircle, ChevronDown, Megaphone, ExternalLink, LayoutGrid, Monitor, Wallet, Navigation, Receipt, Link2, Wrench, Percent, Music, FileText, Ticket, UserPlus, Star, Trophy, DatabaseZap, Database, RefreshCw, Bell, ClipboardList, CircleDot, Pin, PinOff, TrendingUp, LayoutDashboard, BarChart3, Share2, KeyRound, ScrollText, Archive, ShieldBan, History } from "lucide-react";
 import ErrorBoundary from "@/components/ErrorBoundary";
 // Lazy-load every admin tab so one broken tab doesn't block AdminPage from mounting,
 // and initial JS shrinks dramatically for admins who only use a few tabs.
@@ -35,15 +35,11 @@ const AdminDiscountTab = lazy(() => import("@/components/admin/finance/AdminDisc
 const AdminTransactionsTab = lazy(() => import("@/components/admin/finance/AdminTransactionsTab"));
 const AdminLinkPagesTab = lazy(() => import("@/components/admin/catalog/AdminLinkPagesTab"));
 const AdminAuditLogTab = lazy(() => import("@/components/admin/system/AdminAuditLogTab"));
-const AdminPermissionsTab = lazy(() => import("@/components/admin/users/AdminPermissionsTab"));
 const AdminRoleAccessTab = lazy(() => import("@/components/admin/users/AdminRoleAccessTab"));
 const AdminEffectsTab = lazy(() => import("@/components/admin/main/AdminEffectsTab"));
 
 
-import PageBreadcrumb from "@/components/PageBreadcrumb";
-import PermIcon from "@/components/PermIcon";
 import { getAllUsers } from "@/lib/db";
-import { useWalletBalance } from "@/hooks/useWalletBalance";
 import { toast } from "sonner";
 import { sendDailySummary, useDailySummaryScheduler } from "@/hooks/useDailySummaryScheduler";
 import { useSwipeNavigation } from "@/hooks/useSwipeNavigation";
@@ -58,19 +54,13 @@ interface AdminUser {
   bannedAt?: string;
 }
 
-const generateId = () => Math.random().toString(36).substring(2, 10);
 
 // sendDailySummary moved to src/hooks/useDailySummaryScheduler.ts
 
-const CreditDisplay = ({ userId }: { userId: string }) => {
-  const bal = useWalletBalance(userId);
-  if (bal === null) return <span className="text-xs text-muted-foreground">กำลังโหลด...</span>;
-  return <span className="font-bold text-foreground">฿{bal.toLocaleString()}</span>;
-};
 
 const AdminPage = () => {
   const { user, profile, loading: authLoading, hasPermission } = useAuth();
-  const { settings, updateSettings, loading: settingsLoading, setLivePreview, isLivePreviewing } = useSiteSettings();
+  const { settings, updateSettings, loading: settingsLoading, setLivePreview } = useSiteSettings();
   const [livePreviewOn, setLivePreviewOn] = useState<boolean>(() => {
     try { return localStorage.getItem("admin_live_preview") === "1"; } catch { return false; }
   });

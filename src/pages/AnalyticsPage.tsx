@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import {
   Chart as ChartJS,
@@ -34,7 +34,6 @@ const AnalyticsPage = () => {
   const [results, setResults] = useState<Record<string, ProductData> | null>(null);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [viewMode, setViewMode] = useState<"summary" | "detailed">("summary");
 
   const parseThaiDate = (dateStr: string): Date | null => {
     const months: Record<string, number> = {

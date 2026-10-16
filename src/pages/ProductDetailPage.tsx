@@ -1,15 +1,14 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Navigate, useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, roleHasPermission, ProductDuration } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { useWallet } from "@/hooks/useWallet";
 import { useCart } from "@/contexts/CartContext";
 import { Clock, ArrowLeft, ShoppingCart, ShoppingBag, Package, PackageX, CheckCircle, ChevronDown, ChevronUp, Timer, MessageSquare, Cog, Ban, Share2, LogIn, PlayCircle, ExternalLink, Coins } from "lucide-react";
-import { ReviewForm, ReviewList, StarDisplay } from "@/components/ProductReview";
+import { ReviewForm, ReviewList } from "@/components/ProductReview";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import { Progress } from "@/components/ui/progress";
 import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
 
@@ -54,13 +53,6 @@ const ProductDetailPage = () => {
     return remaining > 0 ? remaining : 0;
   };
 
-  const getCooldownProgress = (productId: string, dur: ProductDuration) => {
-    const cdMs = getCooldownMs(dur);
-    if (cdMs <= 0) return 100;
-    const remaining = getCooldownRemaining(productId, dur);
-    if (remaining <= 0) return 100;
-    return Math.round(((cdMs - remaining) / cdMs) * 100);
-  };
 
   const formatCooldown = (ms: number) => {
     if (ms <= 0) return "";
@@ -553,7 +545,6 @@ const ProductDetailPage = () => {
                   const inCart = getCartCountForProduct(product.id, dur.id);
                   const maxPU = dur.maxPerUser && dur.maxPerUser > 0 ? dur.maxPerUser : settings.maxKeysPerUser;
                   const cdRemaining = getCooldownRemaining(product.id, dur);
-                  const cdProgress = getCooldownProgress(product.id, dur);
                   const isCoolingDown = cdRemaining > 0;
                   const isLink = !!(dur.linkMode && dur.redirectUrl?.trim());
                   const canAdd = !isProductUnavailable && !isCoolingDown && avail > inCart && (maxPU <= 0 || used + inCart < maxPU);

@@ -10,13 +10,10 @@ import {
   requireRole,
   signAccessToken,
   signRefreshToken,
-  verifyIdToken,
   verifyJwtRequest,
   verifyPassword,
 } from "./_shared/jwtAuth.ts";
 import {
-  countDocs,
-  deleteDoc,
   getDoc,
   insertDoc,
   newId,
@@ -317,7 +314,6 @@ export default async function handler(req: Request): Promise<Response> {
       const target = await getDoc("users", String(uid));
       if (!target) throw new AuthError("user not found", 404);
       // Short-lived 5-min token with role of target
-      const token = await signAccessToken(String(target.uid), String(target.email), String(target.role));
       // Override exp to 5 min — re-sign with custom payload
       const shortToken = await (async () => {
         const JWT_SECRET_VAL = Deno.env.get("JWT_SECRET") || "";

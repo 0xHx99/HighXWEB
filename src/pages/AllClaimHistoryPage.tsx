@@ -2,9 +2,9 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { Navigate, Link } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { History, Search, Filter, Copy, ArrowLeft, RefreshCw, Banknote, ShoppingCart, Gift, Download } from "lucide-react";
+import { History, Search, Copy, RefreshCw, Banknote, ShoppingCart, Gift, Download } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { adminGetClaimHistory, claimToKeyDoc } from "@/lib/db";
 

@@ -5,10 +5,6 @@ import { creditWallet } from "./_shared/wallet.ts";
 import { getDoc, setDoc, patchDoc } from "./_shared/d1.ts";
 import { loadStoredProviderConfig, saveStoredProviderConfig, type ProviderCreds } from "./_shared/providerConfig.ts";
 
-const cleanEnv = (value: string | undefined | null) => {
-  const v = (value || '').trim();
-  return !v || v === 'PLACEHOLDER_VALUE_TO_BE_REPLACED' ? '' : v;
-};
 
 // Provider credentials live in D1 secure_config (was Supabase Postgres).
 const loadConfigFromPg = loadStoredProviderConfig;

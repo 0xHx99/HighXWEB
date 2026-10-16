@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { Ban, CheckCircle, Search, Shield, RefreshCw, AlertTriangle } from "lucide-react";
+import { Ban, CheckCircle, Search, RefreshCw, AlertTriangle } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { getAllUsers, unbanUser } from "@/lib/db";
 import { toast } from "sonner";

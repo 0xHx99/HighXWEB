@@ -1,10 +1,9 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { useAuth, ROLE_LABELS, type UserRole } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { ScrollText, RefreshCw, Search, Trash2, Key, PlusCircle, Trash, Crown, Settings, UserPlus, LogIn, Megaphone, ClipboardList, Globe, ExternalLink } from "lucide-react";
+import { ScrollText, RefreshCw, Search, Trash2, Globe, ExternalLink } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { adminGetActivityLogRows, adminTrimActivityLogs } from "@/lib/db";
 import { useCollapsible } from "@/hooks/useCollapsible";
@@ -69,16 +68,6 @@ interface ActivityLog {
   timestamp: any;
 }
 
-const ACTION_ICONS: Record<string, any> = {
-  key_claim: Key,
-  key_add: PlusCircle,
-  key_delete: Trash,
-  role_change: Crown,
-  settings_update: Settings,
-  user_register: UserPlus,
-  user_login: LogIn,
-  announcement_create: Megaphone,
-};
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   key_claim: { label: "กดคีย์", color: "text-emerald-400" },

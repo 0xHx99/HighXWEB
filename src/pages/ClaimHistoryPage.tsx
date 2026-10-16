@@ -2,9 +2,8 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { History, Copy, ArrowLeft, Package, Clock, Search, ShoppingCart, MessageSquare, ChevronDown, ChevronUp, CalendarDays, Banknote, ExternalLink } from "lucide-react";
+import { History, Copy, Package, Clock, Search, ShoppingCart, MessageSquare, ChevronDown, ChevronUp, CalendarDays, Banknote, ExternalLink } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
@@ -30,7 +29,7 @@ interface BatchGroup {
 }
 
 const ClaimHistoryPage = () => {
-  const { user, profile, loading: authLoading, hasPermission } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { settings } = useSiteSettings();
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -174,7 +173,6 @@ const ClaimHistoryPage = () => {
   const safeCurrentPage = Math.min(currentPage, totalPages);
 
   // Paginate the combined list
-  const allItems: { type: "batch"; data: BatchGroup }[] | { type: "single"; data: ClaimRecord }[] = [];
   const combinedItems = [
     ...batchGroups.map(b => ({ type: "batch" as const, data: b, time: b.claimedAt?.seconds || 0 })),
     ...noBatchClaims.map(c => ({ type: "single" as const, data: c, time: c.claimedAt?.seconds || 0 })),

@@ -1,12 +1,11 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { Link } from "react-router-dom";
 import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { History, Search, Filter, Download, CheckCircle, XCircle, AlertTriangle, RefreshCw, CreditCard, Smartphone, Gift, Banknote } from "lucide-react";
+import { History, Search, Download, CheckCircle, XCircle, AlertTriangle, RefreshCw, Smartphone, Gift, Banknote } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { adminGetTopUpHistory, toTopUpDoc } from "@/lib/db";
 import * as XLSX from "xlsx";
@@ -30,7 +29,6 @@ interface TopUpRecord {
 
 const AllTopUpHistoryPage = () => {
   const { user, profile, hasPermission } = useAuth();
-  const { settings } = useSiteSettings();
   const { maxWidthClass } = useLayoutConfig();
 
   const [records, setRecords] = useState<TopUpRecord[]>([]);

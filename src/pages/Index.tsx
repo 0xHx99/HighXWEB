@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
-import { X, ExternalLink, ArrowRight, ChevronRight, Volume2, LogIn, Megaphone, Star, Package, Wallet, Navigation, Users, BoxesIcon, ShoppingCart, Wrench, RefreshCw, ShoppingBag } from "lucide-react";
+import { X, ExternalLink, ArrowRight, ChevronRight, LogIn, Megaphone, Star, Package, Navigation, Users, BoxesIcon, ShoppingCart, Wrench, ShoppingBag } from "lucide-react";
 import logo from "@/assets/logo.png";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getAnnouncements, toDate } from "@/lib/db";
@@ -26,17 +26,15 @@ interface Announcement {
 
 const Index = () => {
   const { settings } = useSiteSettings();
-  const { user, hasPermission } = useAuth();
+  const { user } = useAuth();
   const { layout, colsToStyle, spacingClass, gapClass, radiusClass, maxWidthClass, imageRatioClass, cardPaddingClass } = useLayoutConfig();
   const heroRef = useMouseParallax<HTMLElement>();
   const pageRef = useRef<HTMLDivElement>(null);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [showAnnouncementPopup, setShowAnnouncementPopup] = useState(false);
   const [popupAnnouncement, setPopupAnnouncement] = useState<Announcement | null>(null);
-  const [productCounts, setProductCounts] = useState<Record<string, number>>({});
+  const [productCounts] = useState<Record<string, number>>({});
   const [productStock, setProductStock] = useState<Record<string, number>>({});
   const [siteStats, setSiteStats] = useState({ users: 0, stock: 0, sales: 0 });
-  const [statsRefreshing, setStatsRefreshing] = useState(false);
 
   const loadStats = useCallback(async (forceRefresh = false) => {
     try {
@@ -75,11 +73,6 @@ const Index = () => {
   }, [settings.products]);
 
 
-  const handleRefreshStats = useCallback(async () => {
-    setStatsRefreshing(true);
-    await loadStats(true);
-    setStatsRefreshing(false);
-  }, [loadStats]);
 
   useEffect(() => {
     const load = async () => {
@@ -87,7 +80,6 @@ const Index = () => {
         const loaded = await cachedQuery("index-announcements", async () => {
           return (await getAnnouncements(5)) as Announcement[];
         }, 5 * 60 * 1000);
-        setAnnouncements(loaded);
         if (loaded.length > 0 && settings.ticker?.popupEnabled !== false) {
           const latest = loaded[0];
           const dismissedId = localStorage.getItem("dismissed-announcement");
@@ -367,7 +359,7 @@ const Index = () => {
           </motion.div>
 
           <div className={`dynamic-grid ${gapClass()}`} style={colsToStyle(layout.categoryCols)}>
-            {(settings.quickNavItems || []).filter(n => n.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((nav, i) => {
+            {(settings.quickNavItems || []).filter(n => n.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((nav) => {
               const isExternal = nav.url.startsWith("http");
               const Wrapper = isExternal ? "a" : Link;
               const wrapperProps = isExternal 
@@ -411,7 +403,7 @@ const Index = () => {
                 ? `grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-${settings.categoryBannerColumns || 2} ${gapClass()}`
                 : `flex flex-col ${gapClass()}`
             }>
-              {(settings.categories || []).filter(c => c.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((cat, i) => {
+              {(settings.categories || []).filter(c => c.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((cat) => {
                 return (
                   <motion.div key={cat.id} data-scroll-fade {...cardHover} className="h-full">
                     <Link
@@ -442,7 +434,7 @@ const Index = () => {
             </div>
           ) : (
             <div className={`dynamic-grid ${gapClass()}`} style={colsToStyle(layout.categoryCols)}>
-              {(settings.categories || []).filter(c => c.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((cat, i) => (
+              {(settings.categories || []).filter(c => c.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((cat) => (
                 <motion.div key={cat.id} data-scroll-fade {...cardHover}>
                   <Link
                     to={`/store/${cat.id}`}
@@ -505,7 +497,7 @@ const Index = () => {
             </Link>
           </motion.div>
           <div className={`dynamic-grid ${gapClass()}`} style={colsToStyle(layout.featuredCols)}>
-            {enabledProducts.slice(0, settings.featuredCount || 8).map((product, i) => (
+            {enabledProducts.slice(0, settings.featuredCount || 8).map((product) => (
               <motion.div key={product.id} data-scroll-fade {...cardHover}>
                 <Link to="/store" className={`group relative glass-card-hover !p-0 overflow-hidden block ${radiusClass()}`}>
                   <span aria-hidden className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 rotate-12 bg-gradient-to-r from-transparent via-white/20 to-transparent opacity-0 group-hover:opacity-100 group-hover:translate-x-[380%] transition-all duration-700 ease-out z-10" />
@@ -551,7 +543,7 @@ const Index = () => {
             <div className="flex-1 h-px bg-gradient-to-r from-border/30 to-transparent ml-3" />
           </motion.div>
           <div className={`dynamic-grid ${gapClass()}`} style={colsToStyle(layout.categoryCols)}>
-            {(settings.serviceItems || []).filter(s => s.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((service, i) => {
+            {(settings.serviceItems || []).filter(s => s.enabled).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((service) => {
               const isExternal = service.url?.startsWith("http");
               const Wrapper = isExternal ? "a" : Link;
               const wrapperProps = isExternal

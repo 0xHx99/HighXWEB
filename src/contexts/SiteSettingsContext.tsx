@@ -895,12 +895,6 @@ const sanitizeForStorage = (s: SiteSettings): Partial<SiteSettings> => {
   }
   return out;
 };
-const PRIVATE_COMMERCE_KEYS = ["giftCodes", "coupons"] as const;
-const pickPrivate = (s: Partial<SiteSettings>): Partial<SiteSettings> => {
-  const out: any = {};
-  for (const k of PRIVATE_COMMERCE_KEYS) if ((s as any)[k] !== undefined) out[k] = (s as any)[k];
-  return out;
-};
 
 // One-time purge of legacy cache (which contained webhooks/keys in plaintext)
 const LEGACY_PURGE_FLAG = "hx-site-settings-purged-v1";

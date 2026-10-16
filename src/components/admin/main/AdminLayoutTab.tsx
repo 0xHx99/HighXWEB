@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Save, Columns, LayoutGrid, Eye, Monitor, Sparkles, Search, History, Layout } from "lucide-react";
+import { Save, Columns, LayoutGrid, Eye, Sparkles, Search, History, Layout } from "lucide-react";
 import { AdminTabProps } from "../shared/AdminTabProps";
 import type { LayoutConfig } from "@/contexts/SiteSettingsContext";
 import AdminCardPreview from "../shared/AdminCardPreview";

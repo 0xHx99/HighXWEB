@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useParams, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { ExternalLink, ArrowLeft, Play, Pause, Volume2, VolumeX, ChevronDown, Music } from "lucide-react";
+import { ExternalLink, ArrowLeft, Play, Pause, Volume2, VolumeX, ChevronDown } from "lucide-react";
 import { getLinkPageBySlug, trackLinkClick } from "@/lib/db";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 

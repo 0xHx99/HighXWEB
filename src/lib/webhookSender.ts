@@ -58,26 +58,6 @@ export interface SendOptions {
   attachments?: WebhookAttachment[];
 }
 
-const keyMap: Record<WebhookType, string> = {
-  fallback: "discordWebhookUrl",
-  keyClaim: "webhookKeyClaim",
-  lowStock: "webhookLowStock",
-  dailySummary: "webhookDailySummary",
-  linkPage: "webhookLinkPage",
-  topUp: "webhookTopUp",
-  purchase: "webhookPurchase",
-  slipVerify: "webhookSlipVerify",
-  
-  signup: "webhookSignup",
-  login: "webhookLogin",
-  wheelSpin: "webhookWheelSpin",
-  wheelKey: "webhookWheelKey",
-  topUpQR: "webhookTopUpQR",
-  giftCode: "webhookGiftCode",
-  keyImport: "webhookKeyImport",
-  keyDelete: "webhookKeyDelete",
-  freeClaim: "webhookFreeClaim",
-};
 
 /**
  * Get all webhook URLs for a given type from settings.

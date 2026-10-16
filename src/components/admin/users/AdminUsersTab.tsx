@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
-import { Search, ArrowUpDown, Crown, Wallet, Key, DollarSign, Ban, ShieldOff, Trash2, Timer, Package, History } from "lucide-react";
-import { useAuth, UserRole, UserProfile, ROLE_HIERARCHY, ROLE_LABELS } from "@/contexts/AuthContext";
+import { useState } from "react";
+import { Search, ArrowUpDown, Crown, Wallet, Key, DollarSign, Ban, ShieldOff, Timer, History } from "lucide-react";
+import { UserRole, UserProfile, ROLE_HIERARCHY, ROLE_LABELS } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { generateAttemptId } from "@/lib/walletLedger";
 import { api, getAccessToken } from "@/lib/api";
@@ -167,7 +167,7 @@ const LegacySpendSection = ({ user, profile, users }: { user: AuthUser; profile:
 const AdminUsersTab = ({ form, setForm, handleSave, user, profile, users, loadUsers, isOwner, isAdmin }: AdminTabWithUsersProps) => {
   const [userSearch, setUserSearch] = useState("");
   const [userDisplayLimit, setUserDisplayLimit] = useState(10);
-  const [userSortBy, setUserSortBy] = useState<"name" | "role" | "email">("role");
+  const [userSortBy] = useState<"name" | "role" | "email">("role");
   const [userSortAsc, setUserSortAsc] = useState(true);
   const [userFilterRole, setUserFilterRole] = useState<string>("all");
   const [creditUserId, setCreditUserId] = useState("");

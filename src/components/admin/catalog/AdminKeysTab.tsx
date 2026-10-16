@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Save, Key, FolderOpen, Eye } from "lucide-react";
+import { Save, FolderOpen, Eye } from "lucide-react";
 import { Link } from "react-router-dom";
 import { AdminTabProps } from "../shared/AdminTabProps";
 import { adminArchiveClaimedKeys } from "@/lib/db";

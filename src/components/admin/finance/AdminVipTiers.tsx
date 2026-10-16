@@ -91,7 +91,7 @@ const AdminVipTiers = ({ vipTiers, onUpdate, onSave }: Props) => {
                 <p className="text-sm text-muted-foreground">ยังไม่มี Tier กดปุ่ม "เพิ่ม Tier"</p>
               </div>
             ) : (
-              sortedTiers.map((tier, i) => (
+              sortedTiers.map((tier) => (
                 <div key={tier.id} className="glass-card !p-3 sm:!p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0">

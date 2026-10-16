@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, ChevronUp, Trash2, ArrowRightLeft, Package, Clock, RefreshCw } from "lucide-react";
 import { adminGetKeyImportLogs, adminDeleteImportLog, adminMoveImportLog } from "@/lib/db";
 import { toast } from "sonner";

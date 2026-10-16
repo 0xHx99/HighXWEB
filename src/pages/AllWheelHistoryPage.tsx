@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { CircleDot, Search, Filter, ArrowLeft, RefreshCw, Download, Copy, Key, Trophy, Coins } from "lucide-react";
+import { CircleDot, Search, RefreshCw, Download, Copy, Key, Trophy, Coins } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { adminGetWheelClaims } from "@/lib/db";
 import { toast } from "sonner";
@@ -45,7 +45,7 @@ const fmt = (v: any) => {
 };
 
 const AllWheelHistoryPage = () => {
-  const { user, profile, loading: authLoading, hasPermission } = useAuth();
+  const { user, loading: authLoading, hasPermission } = useAuth();
   const [rows, setRows] = useState<WheelClaim[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");

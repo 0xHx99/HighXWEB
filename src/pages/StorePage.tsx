@@ -4,36 +4,28 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, roleHasPermission, Product, ProductDuration } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { useScrollFadeItems } from "@/hooks/useScrollFadeItems";
-import { useWallet } from "@/hooks/useWallet";
-import { useCart } from "@/contexts/CartContext";
 import { Navigate, Link, useSearchParams, useNavigate, useParams } from "react-router-dom";
-import { ShoppingBag, Clock, History, ShoppingCart, Plus, Package, PackageX, Search, Timer, ChevronDown as ChevronDownIcon, Cog, Ban, Layers, Coins, ExternalLink, ChevronRight, LayoutGrid } from "lucide-react";
+import { ShoppingBag, History, ShoppingCart, Package, PackageX, Search, Timer, ChevronDown as ChevronDownIcon, Cog, Ban, Layers, Coins, ExternalLink, ChevronRight, LayoutGrid } from "lucide-react";
 import { StarDisplay, useProductRatings } from "@/components/ProductReview";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import StoreSkeleton from "@/components/StoreSkeleton";
-import { Progress } from "@/components/ui/progress";
 import { getMyClaims } from "@/lib/db";
-import { toast } from "sonner";
-import { cachedQuery, invalidateCache } from "@/lib/queryCache";
+import { cachedQuery } from "@/lib/queryCache";
 
 const StorePage = () => {
-  const { user, profile, hasPermission } = useAuth();
+  const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
   const { layout, colsToStyle, gapClass, radiusClass, imageRatioClass, cardPaddingClass, maxWidthClass } = useLayoutConfig();
   const pageRef = useRef<HTMLDivElement>(null);
-  const { balance: walletBalance } = useWallet();
-  const { cart, totalCartItems, getCartCountForProduct, addToCart: cartAddToCart } = useCart();
   const [searchParams] = useSearchParams();
   const { categoryId: paramCategoryId } = useParams<{ categoryId: string }>();
   const navigate = useNavigate();
-  const [claimedCount, setClaimedCount] = useState<Record<string, number>>({});
   const [availableCounts, setAvailableCounts] = useState<Record<string, number>>({});
   const [soldCounts, setSoldCounts] = useState<Record<string, number>>({});
   const [lastClaimTimes, setLastClaimTimes] = useState<Record<string, number>>({});
   const [countsLoading, setCountsLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(paramCategoryId || searchParams.get("category"));
   const [expandedCats, setExpandedCats] = useState<Set<string>>(new Set());
-  const [expandedOptions, setExpandedOptions] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [now, setNow] = useState(Date.now());
 
@@ -53,19 +45,6 @@ const StorePage = () => {
   const isFreeClaimRole = profile ? ["hightxcrew", "moderator", "admin", "owner"].includes(profile.role) : false;
   const canFreeClaim = isFreeClaimRole && (profile ? roleHasPermission(settings, profile.role, "store_free_claim") : false);
   const isReseller = profile ? roleHasPermission(settings, profile.role, "store_reseller_price") : false;
-  const canAttachClaimExtras = isFreeClaimRole;
-
-  const loadClaimedCounts = useCallback(async () => {
-    if (!user) return;
-    try {
-      const claims = await cachedQuery(`store-claims-${user.uid}`, () => getMyClaims(), 2 * 60 * 1000);
-      const counts: Record<string, number> = {};
-      claims.forEach((data) => {
-        counts[`${data.productId}_${data.durationId}`] = (counts[`${data.productId}_${data.durationId}`] || 0) + 1;
-      });
-      setClaimedCount(counts);
-    } catch (err) { console.error("Failed to load claimed counts:", err); }
-  }, [user]);
 
   const loadAvailableCounts = useCallback(async () => {
     try {
@@ -97,12 +76,12 @@ const StorePage = () => {
     if (!settings.keySystemEnabled) { setCountsLoading(false); return; }
     setCountsLoading(true);
     if (user) {
-      Promise.all([loadClaimedCounts(), loadAvailableCounts(), loadLastClaimTimes()]).finally(() => setCountsLoading(false));
+      Promise.all([loadAvailableCounts(), loadLastClaimTimes()]).finally(() => setCountsLoading(false));
     } else {
       // Guest mode: only public available counts
       loadAvailableCounts().finally(() => setCountsLoading(false));
     }
-  }, [user, settings.keySystemEnabled, loadClaimedCounts, loadAvailableCounts, loadLastClaimTimes]);
+  }, [user, settings.keySystemEnabled, loadAvailableCounts, loadLastClaimTimes]);
 
   const allCategoriesRaw = settings.categories || [];
   const allEnabledCategories = allCategoriesRaw.filter(c => c.enabled);
@@ -191,7 +170,6 @@ const StorePage = () => {
     }
   };
 
-  const getDurationMaxPerUser = (dur: ProductDuration) => dur.maxPerUser && dur.maxPerUser > 0 ? dur.maxPerUser : settings.maxKeysPerUser;
 
   const isAdminOrOwner = profile ? ["hightxcrew", "moderator", "admin", "owner"].includes(profile.role) : false;
 
@@ -213,58 +191,7 @@ const StorePage = () => {
     return remaining > 0 ? remaining : 0;
   };
 
-  const formatCooldown = (ms: number) => {
-    if (ms <= 0) return "";
-    const totalSec = Math.ceil(ms / 1000);
-    if (totalSec < 60) return `${totalSec} วินาที`;
-    const totalMin = Math.ceil(totalSec / 60);
-    if (totalMin < 60) return `${totalMin} นาที`;
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    return m > 0 ? `${h} ชม. ${m} น.` : `${h} ชม.`;
-  };
 
-  const addToCart = (product: Product, duration: ProductDuration) => {
-    // 🔗 Link-mode duration: เปิดลิงก์ทันที ไม่หักเครดิต ไม่บันทึกประวัติ
-    if (duration.linkMode && duration.redirectUrl?.trim()) {
-      const url = duration.redirectUrl.trim();
-      const newTab = duration.redirectOpenInNewTab !== false;
-      if (newTab) window.open(url, "_blank", "noopener,noreferrer");
-      else window.location.href = url;
-      return;
-    }
-    if (!user || !profile) {
-      toast.error("กรุณาเข้าสู่ระบบก่อนซื้อสินค้า");
-      navigate("/login", { state: { from: { pathname: window.location.pathname } } });
-      return;
-    }
-    const av = product.availability || "available";
-    if (av !== "available") {
-      toast.error(product.availabilityMessage || (av === "updating" ? "🔧 สินค้านี้กำลังอัพเดท" : "⛔ สินค้าไม่พร้อมขาย"));
-      return;
-    }
-    const ck = `${product.id}_${duration.id}`;
-    const used = claimedCount[ck] || 0;
-    const avail = availableCounts[ck] || 0;
-    const inCart = getCartCountForProduct(product.id, duration.id);
-    const maxPU = getDurationMaxPerUser(duration);
-    const cdRemaining = getCooldownRemaining(product.id, duration);
-    if (cdRemaining > 0) { toast.error(`⏳ ต้องรออีก ${formatCooldown(cdRemaining)} ก่อนกดตัวเลือกนี้ได้อีก`); return; }
-    if (maxPU > 0 && used + inCart >= maxPU) { toast.error(`กดคีย์ตัวเลือกนี้ครบจำนวนสูงสุดแล้ว (${maxPU} คีย์/คน)`); return; }
-    if (avail <= inCart) { toast.error("คีย์สินค้านี้หมดแล้ว"); return; }
-    const maxPC = duration.maxPerClaim && duration.maxPerClaim > 0 ? duration.maxPerClaim : settings.maxKeysPerClaim;
-    if (maxPC > 0 && inCart >= maxPC) { toast.error(`เพิ่มได้สูงสุด ${maxPC} คีย์ต่อรอบ`); return; }
-    const res = cartAddToCart(product, duration, maxPC, maxPU, availableCounts, claimedCount);
-    if (res.ok) {
-      toast.success(`เพิ่ม ${product.name} (${duration.label}) ลงตะกร้า`);
-    } else if (res.reason === "maxPerClaim") {
-      toast.error(`เพิ่มได้สูงสุด ${maxPC} คีย์ต่อรอบ`);
-    } else if (res.reason === "maxPerUser") {
-      toast.error(`กดคีย์ตัวเลือกนี้ครบจำนวนสูงสุดแล้ว (${maxPU} คีย์/คน)`);
-    } else if (res.reason === "outOfStock") {
-      toast.error("คีย์สินค้านี้หมดแล้ว");
-    }
-  };
 
 
   const getEffectivePrice = (dur: ProductDuration, product?: Product) => {
@@ -539,11 +466,6 @@ const StorePage = () => {
               // Find worst cooldown among durations for card-level indicator
               const activeDurations = product.durations.filter(dur => dur.enabled !== false);
               const hasCooldownActive = activeDurations.some(dur => getCooldownRemaining(product.id, dur) > 0);
-              const collapseAfter = layout.productOptionsCollapseAfter ?? 4;
-              const isExpanded = expandedOptions.has(product.id);
-              const shouldCollapse = collapseAfter > 0 && activeDurations.length > collapseAfter;
-              const visibleDurations = shouldCollapse && !isExpanded ? activeDurations.slice(0, collapseAfter) : activeDurations;
-              const hiddenCount = activeDurations.length - visibleDurations.length;
               const prices = activeDurations.filter(d => !d.linkMode).map(d => getEffectivePrice(d, product)).filter(p => p >= 0);
               const minPrice = prices.length ? Math.min(...prices) : 0;
               const maxPrice = prices.length ? Math.max(...prices) : 0;

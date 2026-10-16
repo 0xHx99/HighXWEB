@@ -8,6 +8,7 @@
     "noEmit": true,
     "strict": false,
     "strictNullChecks": true,
+    "noUnusedLocals": true,
     "skipLibCheck": true,
     "types": []
   },

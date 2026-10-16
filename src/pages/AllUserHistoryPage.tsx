@@ -1,9 +1,9 @@
 import { useState, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
-import { Navigate, Link } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { History, Search, RefreshCw, Download, User as UserIcon, Wallet, ShoppingBag, CircleDot, ScrollText, ReceiptText, Loader2, Copy } from "lucide-react";
+import { History, Search, Download, User as UserIcon, Wallet, ShoppingBag, CircleDot, ScrollText, ReceiptText, Loader2, Copy } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { findUser, adminGetClaimHistory, adminGetTopUpHistory, adminGetWheelHistory, adminGetReconcile, adminGetActivityLogs, toDate } from "@/lib/db";
 import { toast } from "sonner";
@@ -34,7 +34,7 @@ const SOURCE_META: Record<Activity["source"], { label: string; cls: string; Icon
 };
 
 const AllUserHistoryPage = () => {
-  const { user, profile, loading: authLoading, hasPermission } = useAuth();
+  const { user, loading: authLoading, hasPermission } = useAuth();
   const [input, setInput] = useState("");
   const [target, setTarget] = useState<{ uid?: string; email?: string; name?: string } | null>(null);
   const [items, setItems] = useState<Activity[]>([]);

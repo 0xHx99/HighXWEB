@@ -23,7 +23,7 @@ interface ArchivedKey {
 }
 
 const ArchivedKeysPage = () => {
-  const { user, profile, hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { settings } = useSiteSettings();
   const isAdmin = hasPermission("admin");
 

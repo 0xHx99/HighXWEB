@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
 import { motion } from "framer-motion";
 import { Trophy, ArrowLeft, Coins, Gift, ShoppingBag, Sparkles, CircleDot, Loader2, Clock, CheckCircle2, MinusCircle, Package, Filter, X, Key, Copy } from "lucide-react";

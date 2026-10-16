@@ -6,10 +6,10 @@ import { useAuth, ROLE_LABELS } from "@/contexts/AuthContext";
 import { useSiteSettings, DEFAULT_PERMISSIONS_LIST, DEFAULT_ROLE_PERMISSIONS_MAP } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import {
-  BarChart3, Package, LayoutDashboard, Settings, KeyRound,
-  History, Users, Shield, CheckCircle, XCircle, ScrollText, Megaphone,
-  User, Share2, ChevronRight, TrendingUp, Sparkles,
-  Wallet, Archive, Trophy, ShieldBan, Search, Activity, UserCog, ClipboardList,
+  Settings, 
+  History, Shield, CheckCircle, XCircle, Megaphone,
+  User, ChevronRight, TrendingUp, Sparkles,
+  Wallet, Trophy, Activity,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { getClaimHistory } from "@/lib/db";
@@ -25,8 +25,6 @@ const HubPage = () => {
 
   const isHightXCrew = user && hasPermission("hightxcrew");
   const isMod = user && hasPermission("moderator");
-  const isAdmin = user && hasPermission("admin");
-  const isOwner = profile?.role === "owner";
 
   useEffect(() => {
     if (!user) return;

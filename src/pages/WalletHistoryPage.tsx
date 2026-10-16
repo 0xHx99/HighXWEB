@@ -1,12 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { useWallet } from "@/hooks/useWallet";
-import { Navigate } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { Wallet, ArrowUpRight, ArrowDownRight, Clock, Search, Filter, Copy, Check } from "lucide-react";
+import { Wallet, ArrowUpRight, ArrowDownRight, Clock, Search, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { getMyTopUps, getMyWalletTransactions } from "@/lib/db";
@@ -29,8 +27,7 @@ const methodLabel = (m?: string) => ({
 }[m || ""] || "เติมเงิน");
 
 const WalletHistoryPage = () => {
-  const { user, profile } = useAuth();
-  const { settings } = useSiteSettings();
+  const { user } = useAuth();
   const { maxWidthClass } = useLayoutConfig();
   const { balance } = useWallet();
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
