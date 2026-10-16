@@ -284,12 +284,18 @@ const TopUpPage = () => {
         body: { voucherCode, mobile: truewalletPhone, uid: user!.uid },
       });
       if (error) throw new Error(error.message);
+      if (data?.success && data.alreadyCredited) {
+        // A retry of a voucher the server already credited — nothing new to log.
+        wallet.loadBalance(); invalidateCache(); wallet.loadHistory();
+        toast.success(data.message || "ซองนี้เติมเข้ากระเป๋าของคุณแล้ว");
+        return;
+      }
       if (!data?.success) {
         const errMsg = data?.message || "ไม่สามารถรับซองอั่งเปาได้";
         setVerifyError(errMsg); toast.error(errMsg);
         await safeAddHistory({ userId: user!.uid, userEmail: user!.email, userName: userDisplay, amount: 0, transRef: voucherCode, status: "failed", method: "voucher", error: errMsg, errorMessage: errMsg, voucherUrl: voucherUrl.trim() });
         await logSlipVerification({ method: "truewallet", result: "failed", amount: 0, transRef: voucherCode, errorMessage: `[ซองอั่งเปา] ${errMsg}` });
-        wallet.loadHistory(); return;
+        wallet.loadBalance(); wallet.loadHistory(); return;
       }
 
       const amount = Number(data.amount) || 0;
@@ -329,7 +335,8 @@ const TopUpPage = () => {
       // Always log the attempt — this fixes the bug where envelope top-ups vanish on errors
       await safeAddHistory({ userId: user!.uid, userEmail: user!.email, userName: userDisplay, amount: 0, transRef: voucherCode, status: "failed", method: "voucher", error: errMsg, errorMessage: errMsg, voucherUrl: voucherUrl.trim() });
       await logSlipVerification({ method: "truewallet", result: "failed", amount: 0, transRef: voucherCode, errorMessage: `[ซองอั่งเปา] ${errMsg}` });
-      wallet.loadHistory();
+      // The server keeps going if our connection drops, so the credit may still have landed.
+      wallet.loadBalance(); wallet.loadHistory();
     } finally {
       verifyLockRef.current = false;
       setVerifying(false);
