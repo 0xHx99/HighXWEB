@@ -1,190 +1,223 @@
 #!/usr/bin/env node
-// HightXClient Auto Setup — one command to provision and deploy everything.
+// HightXClient local setup — checks the toolchain, creates local env files
+// and validates project config. It never talks to Cloudflare; for that,
+// run `npm run provision` afterwards.
 //
-//   npm run setup            full setup (safe to re-run; skips what exists)
-//   npm run deploy           just build + deploy the site/API
+//   npm run setup              check + install deps + create .env / .dev.vars
+//   npm run setup -- --check   read-only: report problems, change nothing
 //
-// What it does:
-//   Cloudflare: D1 database + migrations, R2 bucket (+ public URL),
-//               Pages project, secrets (JWT_SECRET, CRON_SECRET),
-//               build + deploy site & API, deploy the cron Worker
-//
-// Answers are saved to setup.config.json (git-ignored) so re-runs don't ask
-// again. Secrets (JWT secret, API keys) are never written to disk by
-// this script — they go straight to Cloudflare.
+// Exits 1 if anything is broken (errors), 0 if only warnings remain.
+// Uses Node built-ins only, so it works before `npm install`.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CONFIG_FILE = path.join(ROOT, "setup.config.json");
-const DEPLOY_ONLY = process.argv.includes("--deploy-only");
+const CHECK_ONLY = process.argv.includes("--check");
+const MIN_NODE_MAJOR = 22; // wrangler 4 requires Node >= 22
 
-const c = { g: (s) => `\x1b[32m${s}\x1b[0m`, y: (s) => `\x1b[33m${s}\x1b[0m`, r: (s) => `\x1b[31m${s}\x1b[0m`, b: (s) => `\x1b[1m${s}\x1b[0m` };
+const c = { g: (s) => `\x1b[32m${s}\x1b[0m`, y: (s) => `\x1b[33m${s}\x1b[0m`, r: (s) => `\x1b[31m${s}\x1b[0m`, b: (s) => `\x1b[1m${s}\x1b[0m`, d: (s) => `\x1b[2m${s}\x1b[0m` };
+let errors = 0;
+let warnings = 0;
 const step = (n, s) => console.log(`\n${c.b(`[${n}]`)} ${s}`);
 const ok = (s) => console.log(`  ${c.g("✔")} ${s}`);
-const warn = (s) => console.log(`  ${c.y("!")} ${s}`);
-const fail = (s) => { console.error(`\n${c.r("✘")} ${s}`); process.exit(1); };
+const warn = (s, hint) => { warnings++; console.log(`  ${c.y("!")} ${s}${hint ? `\n    ${c.d(hint)}` : ""}`); };
+const err = (s, hint) => { errors++; console.log(`  ${c.r("✘")} ${s}${hint ? `\n    ${c.d(hint)}` : ""}`); };
 
-/** Runs a command; returns { code, out }. `input` is piped to stdin. */
-function run(cmd, { input, quiet = false, allowFail = false } = {}) {
-  // stdin is never shared with child processes: our own prompts own the terminal.
-  const r = spawnSync(cmd, { cwd: ROOT, shell: true, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
-  const out = `${r.stdout || ""}${r.stderr || ""}`;
-  if (!quiet && out.trim()) console.log(out.trim().split("\n").map((l) => `    ${l}`).join("\n"));
-  if (r.status !== 0 && !allowFail) fail(`คำสั่งล้มเหลว: ${cmd}`);
-  return { code: r.status ?? 1, out, stdout: r.stdout || "" };
-}
-/** Runs an interactive command (login flows) attached to this terminal. */
-function runInteractive(cmd) {
-  const r = spawnSync(cmd, { cwd: ROOT, shell: true, stdio: "inherit" });
-  if (r.status !== 0) fail(`คำสั่งล้มเหลว: ${cmd}`);
-}
+const file = (p) => path.join(ROOT, p);
+const read = (p) => (fs.existsSync(file(p)) ? fs.readFileSync(file(p), "utf8").replace(/^﻿/, "") : null);
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-async function ask(cfg, key, question, { def = "", required = true } = {}) {
-  if (cfg[key]) return cfg[key];
-  for (;;) {
-    const a = (await rl.question(`  ${question}${def ? ` [${def}]` : ""}: `)).trim() || def;
-    if (a || !required) { cfg[key] = a; return a; }
+/** Parses KEY="value" lines (dotenv / .dev.vars style). Comments are skipped. */
+function parseEnv(text) {
+  const out = {};
+  for (const line of (text || "").split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/i);
+    if (!m) continue;
+    let v = m[2];
+    if (/^(["']).*\1$/.test(v)) v = v.slice(1, -1);
+    out[m[1]] = v;
   }
+  return out;
 }
 
-function upsertEnvFile(file, values) {
-  const lines = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split(/\r?\n/) : [];
-  for (const [k, v] of Object.entries(values)) {
-    const i = lines.findIndex((l) => l.startsWith(`${k}=`));
-    const line = `${k}="${v}"`;
-    if (i >= 0) lines[i] = line; else lines.push(line);
+/** Minimal TOML reader: top-level keys, [tables] and [[arrays of tables]] of flat string keys. */
+function parseToml(text) {
+  const doc = { _: {} };
+  let cur = doc._;
+  for (const raw of (text || "").split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, "").trim();
+    if (!line || line.startsWith("#")) continue;
+    let m;
+    if ((m = line.match(/^\[\[\s*([\w.-]+)\s*\]\]$/))) { (doc[m[1]] ||= []).push((cur = {})); continue; }
+    if ((m = line.match(/^\[\s*([\w.-]+)\s*\]$/))) { cur = doc[m[1]] ||= {}; continue; }
+    if ((m = line.match(/^([\w-]+)\s*=\s*"(.*)"$/))) cur[m[1]] = m[2];
+    else if ((m = line.match(/^([\w-]+)\s*=\s*(.+)$/))) cur[m[1]] = m[2];
   }
-  fs.writeFileSync(file, lines.join("\n").replace(/\n+$/, "") + "\n");
+  return doc;
 }
 
-function setTomlVar(file, key, value) {
-  let t = fs.readFileSync(file, "utf8");
-  const re = new RegExp(`^${key}\\s*=.*$`, "m");
-  t = re.test(t) ? t.replace(re, `${key} = "${value}"`) : t.replace(/\[vars\]\s*\n/, `[vars]\n${key} = "${value}"\n`);
-  fs.writeFileSync(file, t);
+function run(cmd) {
+  const r = spawnSync(cmd, { cwd: ROOT, shell: true, encoding: "utf8" });
+  return { code: r.status ?? 1, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
 }
 
-const WRANGLER = "npx wrangler";
+const GOOGLE_CLIENT_ID_RE = /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
+// Keys the code reads at build time. Anything else VITE_* in .env is leftover.
+const KNOWN_VITE_KEYS = new Set([
+  "VITE_SITE_URL", "VITE_SITE_NAME", "VITE_SITE_DESCRIPTION", "VITE_SITE_LOCALE", "VITE_TWITTER_HANDLE",
+  "VITE_GSC_VERIFICATION", "VITE_MEDIA_PUBLIC_URL", "VITE_GOOGLE_CLIENT_ID",
+  "VITE_API_BASE", "VITE_SITE_ORIGIN", "VITE_SETTINGS_API",
+]);
 
-async function main() {
-  // replace() strips a BOM left by Windows editors / PowerShell, which JSON.parse rejects
-  const cfg = fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, "")) : {};
-  const save = () => fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
-
-  console.log(c.b("\n🚀 HightXClient Auto Setup") + (DEPLOY_ONLY ? " (deploy only)" : ""));
-
-  // ── 1. Logins ──
-  step(1, "ตรวจการล็อกอิน Cloudflare");
-  if (run(`${WRANGLER} whoami`, { quiet: true, allowFail: true }).out.includes("You are not authenticated")) {
-    warn("ยังไม่ได้ล็อกอิน Cloudflare — จะเปิดเบราว์เซอร์ให้ล็อกอิน");
-    runInteractive(`${WRANGLER} login`);
-  }
-  ok("Cloudflare พร้อม");
-  if (!DEPLOY_ONLY) {
-  }
-
-  // ── 2. Answers ──
-  step(2, "ข้อมูลโปรเจกต์ (ถามครั้งเดียว เก็บไว้ใน setup.config.json)");
-  const pagesProject = await ask(cfg, "pagesProject", "ชื่อโปรเจกต์ Cloudflare Pages", { def: "hightxclient" });
-  const bucket = await ask(cfg, "r2Bucket", "ชื่อ R2 bucket สำหรับรูป/เพลง", { def: `${pagesProject}-media` });
-  const siteUrl = await ask(cfg, "siteUrl", "URL เว็บจริง (เช่น https://hightxclient.space หรือเว้นว่างใช้ pages.dev)", { def: `https://${pagesProject}.pages.dev` });
-  save();
-
-  if (!DEPLOY_ONLY) {
-    // ── 3. Cloudflare D1 ──
-    const dbName = "hightxclient-db";
-    step(3, `Cloudflare D1: ฐานข้อมูล ${dbName} + migrations`);
-    const tomlPath = path.join(ROOT, "wrangler.toml");
-    if (/database_id\s*=\s*"placeholder/.test(fs.readFileSync(tomlPath, "utf8"))) {
-      const created = run(`${WRANGLER} d1 create ${dbName}`, { quiet: true, allowFail: true });
-      const id = created.out.match(/database_id\s*=\s*"([0-9a-f-]{36})"/i)?.[1]
-        || run(`${WRANGLER} d1 info ${dbName} --json`, { quiet: true, allowFail: true }).out.match(/"uuid"\s*:\s*"([0-9a-f-]{36})"/i)?.[1];
-      if (!id) fail(`สร้าง/อ่าน D1 ${dbName} ไม่ได้ — ลอง npx wrangler d1 create ${dbName} เอง`);
-      setTomlVar(tomlPath, "database_id", id);
-      ok(`D1 database_id = ${id}`);
-    }
-    run(`${WRANGLER} d1 migrations apply ${dbName} --remote`, { input: "y\n" });
-    ok("migrations ขึ้นครบแล้ว");
-    upsertEnvFile(path.join(ROOT, ".env"), { VITE_SITE_URL: siteUrl });
-
-    // ── 4. Cloudflare R2 ──
-    step(4, `Cloudflare R2: bucket ${bucket}`);
-    const created = run(`${WRANGLER} r2 bucket create ${bucket}`, { quiet: true, allowFail: true });
-    ok(/already exists/i.test(created.out) ? "มี bucket อยู่แล้ว" : "สร้าง bucket แล้ว");
-    if (!cfg.mediaPublicUrl) {
-      const dev = run(`${WRANGLER} r2 bucket dev-url enable ${bucket} -y`, { quiet: true, allowFail: true });
-      const m = dev.out.match(/https:\/\/pub-[a-z0-9]+\.r2\.dev/i);
-      cfg.mediaPublicUrl = m ? m[0] : await ask(cfg, "mediaPublicUrl", "Public URL ของ bucket (R2 → Settings → Public access)");
-      save();
-    }
-    setTomlVar(path.join(ROOT, "wrangler.toml"), "bucket_name", bucket);
-    setTomlVar(path.join(ROOT, "wrangler.toml"), "MEDIA_PUBLIC_URL", cfg.mediaPublicUrl);
-    setTomlVar(path.join(ROOT, "wrangler.toml"), "name", pagesProject);
-    upsertEnvFile(path.join(ROOT, ".env"), { VITE_MEDIA_PUBLIC_URL: cfg.mediaPublicUrl });
-    ok(`ไฟล์สาธารณะอยู่ที่ ${cfg.mediaPublicUrl}`);
-
-    // ── 5. Cloudflare Pages project + secrets ──
-    step(5, `Cloudflare Pages: โปรเจกต์ ${pagesProject} + secrets`);
-    const pc = run(`${WRANGLER} pages project create ${pagesProject} --production-branch main`, { quiet: true, allowFail: true });
-    ok(/already exists|A project with this name already exists/i.test(pc.out) ? "มีโปรเจกต์อยู่แล้ว" : "สร้างโปรเจกต์แล้ว");
-
-    if (!cfg.cronSecretSet) {
-      const cronSecret = crypto.randomBytes(32).toString("hex");
-      run(`${WRANGLER} pages secret put CRON_SECRET --project-name ${pagesProject}`, { input: cronSecret, quiet: true });
-      // Kept (git-ignored) only until step 7 hands it to the cron Worker.
-      cfg._cronSecretForWorker = cronSecret;
-      cfg.cronSecretSet = true; save();
-    }
-
-    if (!cfg.jwtSecretSet) {
-      // Signs every login token. Rotating it signs everyone out.
-      run(`${WRANGLER} pages secret put JWT_SECRET --project-name ${pagesProject}`, { input: crypto.randomBytes(32).toString("hex"), quiet: true });
-      cfg.jwtSecretSet = true; save();
-      ok("ตั้ง JWT_SECRET แล้ว");
-    }
-    for (const [key, label] of [["THUNDER_API_KEY", "Thunder API key"]]) {
-      if (cfg[`${key}_asked`]) continue;
-      const v = (await rl.question(`  ${label} (เว้นว่างได้ ตั้งทีหลังในหน้า Admin ได้): `)).trim();
-      if (v) run(`${WRANGLER} pages secret put ${key} --project-name ${pagesProject}`, { input: v, quiet: true });
-      cfg[`${key}_asked`] = true; save();
-    }
-    ok("ตั้ง secrets เรียบร้อย");
-  }
-
-  // ── 6. Build + deploy ──
-  step(DEPLOY_ONLY ? 3 : 6, "Build + deploy เว็บและ API");
-  run("npm run build");
-  run(`${WRANGLER} pages deploy dist --project-name ${pagesProject} --branch main --commit-dirty=true`);
-  ok("deploy เสร็จ");
-
-  // ── 7. Cron Worker ──
-  if (!DEPLOY_ONLY) {
-    step(7, "Cron Worker (สรุปรายวัน, archive คีย์, ล้าง log)");
-    const cronToml = path.join(ROOT, "workers", "cron", "wrangler.toml");
-    setTomlVar(cronToml, "name", `${pagesProject}-cron`);
-    setTomlVar(cronToml, "SITE_URL", siteUrl);
-    run(`${WRANGLER} deploy -c workers/cron/wrangler.toml`);
-    if (cfg._cronSecretForWorker) {
-      run(`${WRANGLER} secret put CRON_SECRET -c workers/cron/wrangler.toml`, { input: cfg._cronSecretForWorker, quiet: true });
-      delete cfg._cronSecretForWorker; save();
-    }
-    ok("cron พร้อม");
-  }
-
-  rl.close();
-  console.log(`\n${c.g(c.b("✅ เสร็จแล้ว"))}  เว็บ: ${siteUrl}`);
-  if (!DEPLOY_ONLY) {
-    console.log(`\nสิ่งที่ต้องทำเองใน Console (ครั้งเดียว):`);
-    console.log(`  • Cloudflare Pages → ${pagesProject} → Custom domains → เพิ่มโดเมนของคุณ`);
-    console.log(`  • (แนะนำ) App Check: ใส่ VITE_RECAPTCHA_V3_SITE_KEY ใน .env แล้ว npm run deploy`);
-  }
+function checkToolchain() {
+  step(1, "Node.js / npm");
+  const major = Number(process.versions.node.split(".")[0]);
+  if (major >= MIN_NODE_MAJOR) ok(`Node.js ${process.versions.node}`);
+  else err(`Node.js ${process.versions.node} is too old — need ${MIN_NODE_MAJOR}+`, "Install the current LTS from https://nodejs.org");
+  const npm = run("npm -v");
+  if (npm.code === 0) ok(`npm ${npm.out}`);
+  else err("npm not found on PATH");
 }
 
-main().catch((e) => { rl.close(); fail(e?.stack || String(e)); });
+function checkDependencies() {
+  step(2, "Dependencies");
+  const pkg = JSON.parse(read("package.json"));
+  const names = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  const missing = () => names.filter((n) => !fs.existsSync(file(`node_modules/${n}/package.json`)));
+  let miss = missing();
+  if (miss.length && !CHECK_ONLY) {
+    console.log(`  ${miss.length} package(s) missing — running npm install…`);
+    const r = spawnSync("npm install --no-audit --no-fund", { cwd: ROOT, shell: true, stdio: "inherit" });
+    if (r.status !== 0) { err("npm install failed"); return; }
+    miss = missing();
+  }
+  if (!miss.length) ok(`${names.length} packages installed`);
+  else err(`${miss.length} package(s) not installed: ${miss.slice(0, 5).join(", ")}${miss.length > 5 ? ", …" : ""}`, "Run: npm install");
+}
+
+/** Creates `target` from `template` if missing. Returns the target's text. */
+function ensureFromTemplate(target, template, transform = (t) => t) {
+  const existing = read(target);
+  if (existing !== null) { ok(`${target} exists`); return existing; }
+  const tpl = read(template);
+  if (tpl === null) { err(`${template} is missing — cannot create ${target}`); return null; }
+  if (CHECK_ONLY) { err(`${target} does not exist`, "Run: npm run setup"); return null; }
+  const text = transform(tpl);
+  fs.writeFileSync(file(target), text);
+  ok(`Created ${target} from ${template}`);
+  return text;
+}
+
+function checkEnvFile() {
+  step(3, ".env (build-time config)");
+  const text = ensureFromTemplate(".env", ".env.example");
+  if (text === null) return {};
+  const env = parseEnv(text);
+  const example = parseEnv(read(".env.example"));
+
+  for (const k of Object.keys(example)) if (!(k in env)) warn(`${k} is in .env.example but not in .env`);
+
+  const site = env.VITE_SITE_URL || "";
+  if (!site) err("VITE_SITE_URL is empty", "Set it to the public site URL, e.g. https://hightxclient.pages.dev");
+  else if (!/^https:\/\/[^/\s]+\/?$/.test(site)) err(`VITE_SITE_URL must be an https origin, got "${site}"`);
+  else ok(`VITE_SITE_URL = ${site}`);
+
+  for (const k of ["VITE_SITE_NAME", "VITE_SITE_DESCRIPTION"]) if (!env[k]) warn(`${k} is empty`);
+
+  const gid = env.VITE_GOOGLE_CLIENT_ID || "";
+  if (!gid) err("VITE_GOOGLE_CLIENT_ID is empty — Google sign-in will not work", "See README → Google OAuth setup");
+  else if (!GOOGLE_CLIENT_ID_RE.test(gid)) err(`VITE_GOOGLE_CLIENT_ID doesn't look like a Web client ID: "${gid}"`, "Expected 1234567890-abc123.apps.googleusercontent.com");
+  else ok("VITE_GOOGLE_CLIENT_ID looks valid");
+
+  const media = env.VITE_MEDIA_PUBLIC_URL || "";
+  if (!media || /x{8,}/.test(media)) warn("VITE_MEDIA_PUBLIC_URL is not set — uploaded images/music won't load", "`npm run provision` fills it in, or copy the R2 bucket's public URL");
+  else if (!/^https:\/\//.test(media)) err(`VITE_MEDIA_PUBLIC_URL must start with https://, got "${media}"`);
+  else ok("VITE_MEDIA_PUBLIC_URL set");
+
+  for (const k of Object.keys(env)) {
+    if (k.startsWith("VITE_") && !KNOWN_VITE_KEYS.has(k)) warn(`${k} is not used by the code — safe to delete from .env`);
+    else if (!k.startsWith("VITE_")) warn(`${k} in .env is never read (only VITE_* are)`, k.endsWith("SECRET") || k.endsWith("KEY") ? "Server secrets belong in .dev.vars (local) or wrangler pages secrets" : undefined);
+  }
+  return env;
+}
+
+function checkDevVars() {
+  step(4, ".dev.vars (local server secrets for wrangler pages dev)");
+  // A fresh .dev.vars gets random local-only secrets so `npm run dev:full` works out of the box.
+  const fill = (t) => t.replace(/^(JWT_SECRET|CRON_SECRET)=""/gm, (_, k) => `${k}="${crypto.randomBytes(32).toString("hex")}"`);
+  const text = ensureFromTemplate(".dev.vars", ".dev.vars.example", fill);
+  if (text === null) return;
+  const vars = parseEnv(text);
+  if (!vars.JWT_SECRET) err("JWT_SECRET is empty in .dev.vars — local login will fail");
+  else if (vars.JWT_SECRET.length < 32) warn("JWT_SECRET in .dev.vars is short — use 32+ random bytes");
+  else ok("JWT_SECRET set");
+  if (!vars.CRON_SECRET) warn("CRON_SECRET is empty in .dev.vars — cron endpoints will reject calls locally");
+}
+
+function checkWrangler(env) {
+  step(5, "wrangler.toml (Pages project + bindings)");
+  const text = read("wrangler.toml");
+  if (text === null) { err("wrangler.toml not found"); return; }
+  const t = parseToml(text);
+  if (t._.name) ok(`Pages project: ${t._.name}`); else err("wrangler.toml has no `name`");
+  if (t._.pages_build_output_dir !== "dist") err(`pages_build_output_dir should be "dist", got "${t._.pages_build_output_dir ?? ""}"`);
+
+  const db = (t.d1_databases || []).find((d) => d.binding === "DB");
+  if (!db) err("No D1 binding named DB", "The server reads env.DB — see README → Cloudflare setup");
+  else if (!/^[0-9a-f-]{36}$/i.test(db.database_id || "")) err(`D1 database_id is not set (got "${db.database_id ?? ""}")`, "Run: npm run provision");
+  else ok(`D1 binding DB → ${db.database_name}`);
+  for (const d of t.d1_databases || []) if (d.binding !== "DB") warn(`D1 binding "${d.binding}" is not used by the code`);
+
+  const r2 = (t.r2_buckets || []).find((b) => b.binding === "MEDIA");
+  if (!r2) err("No R2 binding named MEDIA", "Uploads (server/upload-media.ts) need it");
+  else ok(`R2 binding MEDIA → ${r2.bucket_name}`);
+
+  const vars = t.vars || {};
+  if (env.VITE_MEDIA_PUBLIC_URL && vars.MEDIA_PUBLIC_URL && vars.MEDIA_PUBLIC_URL !== env.VITE_MEDIA_PUBLIC_URL && !/x{8,}/.test(env.VITE_MEDIA_PUBLIC_URL)) {
+    warn("MEDIA_PUBLIC_URL (wrangler.toml) differs from VITE_MEDIA_PUBLIC_URL (.env)");
+  }
+  if (!vars.GOOGLE_CLIENT_ID) warn("GOOGLE_CLIENT_ID is not set in wrangler.toml [vars] — Google token audience is not checked");
+  else if (!env.VITE_GOOGLE_CLIENT_ID) ok("GOOGLE_CLIENT_ID set (copy the same value into VITE_GOOGLE_CLIENT_ID in .env)");
+  else if (vars.GOOGLE_CLIENT_ID !== env.VITE_GOOGLE_CLIENT_ID) err("GOOGLE_CLIENT_ID (wrangler.toml) differs from VITE_GOOGLE_CLIENT_ID (.env) — every Google login will be rejected");
+  else ok("GOOGLE_CLIENT_ID matches .env");
+
+  const cron = parseToml(read("workers/cron/wrangler.toml"));
+  const cronUrl = cron.vars?.SITE_URL;
+  if (!cronUrl) warn("workers/cron/wrangler.toml has no SITE_URL");
+  else if (env.VITE_SITE_URL && cronUrl.replace(/\/+$/, "") !== env.VITE_SITE_URL.replace(/\/+$/, "")) warn(`Cron Worker SITE_URL (${cronUrl}) differs from VITE_SITE_URL (${env.VITE_SITE_URL})`, "The cron Worker calls SITE_URL/api/*; `npm run provision` keeps them in sync");
+  else ok(`Cron Worker → ${cronUrl}`);
+
+  const migrations = fs.existsSync(file("migrations")) ? fs.readdirSync(file("migrations")).filter((f) => f.endsWith(".sql")) : [];
+  if (migrations.length) ok(`${migrations.length} D1 migration(s) in migrations/`); else err("No SQL files in migrations/");
+}
+
+function checkStrayFiles() {
+  step(6, "Stray local files");
+  let clean = true;
+  for (const f of fs.readdirSync(ROOT)) {
+    if (/-firebase-adminsdk-.*\.json$|^service-account\.json$/.test(f)) {
+      clean = false;
+      warn(`${f} holds a Firebase private key and nothing uses Firebase any more`, "Revoke the key in Google Cloud Console → IAM → Service Accounts, then delete the file");
+    }
+  }
+  if (clean) ok("Nothing found");
+}
+
+console.log(c.b("\n🔧 HightXClient Setup") + (CHECK_ONLY ? " (check only)" : ""));
+checkToolchain();
+checkDependencies();
+const env = checkEnvFile();
+checkDevVars();
+checkWrangler(env);
+checkStrayFiles();
+
+console.log("");
+if (errors) {
+  console.log(c.r(c.b(`✘ ${errors} error(s), ${warnings} warning(s) — fix the errors above and re-run npm run setup`)));
+  process.exit(1);
+}
+console.log(c.g(c.b(`✅ Ready${warnings ? ` (${warnings} warning(s))` : ""}`)));
+console.log(`\nNext:\n  npm run dev         frontend only (Vite, http://localhost:8080)\n  npm run dev:full    site + API via wrangler pages dev\n  npm run provision   create Cloudflare resources and deploy (first time)\n  npm run deploy      build + deploy`);

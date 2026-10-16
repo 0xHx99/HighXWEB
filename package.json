@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "predev": "node scripts/generate-sitemap.mjs && node scripts/generate-robots.mjs",
     "dev": "vite",
@@ -16,7 +19,8 @@
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.server.json",
     "typecheck:server": "tsc -p tsconfig.server.json",
     "setup": "node scripts/setup.mjs",
-    "deploy": "node scripts/setup.mjs --deploy-only",
+    "provision": "node scripts/provision.mjs",
+    "deploy": "node scripts/provision.mjs --deploy-only",
     "dev:full": "npm run build && wrangler pages dev dist"
   },
   "dependencies": {
