@@ -1,4 +1,4 @@
-import { getAccessToken } from "@/lib/api";
+import { fromEnvelope, getAccessToken } from "@/lib/api";
 
 const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
 
@@ -50,7 +50,7 @@ async function dbFetch<T>(action: string, body?: unknown, accessToken?: string):
     credentials: "include",
     body: JSON.stringify(body ?? {}),
   });
-  const data = await res.json().catch(() => ({}));
+  const data = fromEnvelope(await res.json().catch(() => ({})));
   if (!data?.success && data?.error) throw new Error(data.error);
   return data as T;
 }

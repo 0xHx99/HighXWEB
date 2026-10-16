@@ -7,7 +7,7 @@
  */
 
 import { addWebhookLog } from "@/lib/webhookLogger";
-import { apiUrl } from "@/lib/api";
+import { apiUrl, fromEnvelope } from "@/lib/api";
 
 export interface WebhookEmbed {
   title: string;
@@ -146,7 +146,7 @@ export const sendWebhook = async (
       },
       body: JSON.stringify({ type, embeds, dedupeKey, attachments: opts.attachments || [] }),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = fromEnvelope(await res.json().catch(() => ({})));
     if (data?.status === "delivered") {
       addWebhookLog({ type, url: "edge", status: "success", httpStatus: 200, embedTitle, attempts: 1 });
     } else if (data?.status === "skipped") {

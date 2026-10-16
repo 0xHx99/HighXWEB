@@ -11,8 +11,10 @@ import {
   signAccessToken,
   signRefreshToken,
   verifyJwtRequest,
+  verifyLiveCaller,
   verifyPassword,
 } from "./_shared/jwtAuth.ts";
+import { cleanLine } from "./_shared/sanitize.ts";
 import {
   getDoc,
   insertDoc,
@@ -22,6 +24,13 @@ import {
   runTransaction,
   setDoc,
 } from "./_shared/d1.ts";
+
+/** Caller with role/ban from D1; banned callers are refused outright. */
+async function liveStaff(req: Request) {
+  const caller = await verifyLiveCaller(req);
+  if (caller.banned) throw new AuthError("account suspended", 403);
+  return caller;
+}
 
 const VALID_ROLES = ["owner", "admin", "moderator", "reseller", "hightxcrew", "vip", "user"] as const;
 type UserRole = typeof VALID_ROLES[number];
@@ -114,7 +123,7 @@ export default async function handler(req: Request): Promise<Response> {
         uid,
         email: String(email).toLowerCase(),
         password_hash: hash,
-        display_name: String(displayName),
+        display_name: cleanLine(displayName, 100) || String(email).split("@")[0],
         role: "user",
         banned: 0,
         email_verified: 0,
@@ -191,7 +200,9 @@ export default async function handler(req: Request): Promise<Response> {
       const { uid } = await verifyJwtRequest(req);
       const { displayName } = await req.json();
       if (!displayName) throw new AuthError("displayName required", 400);
-      await patchDoc("users", uid, { display_name: String(displayName), updated_at: NOW_ISO() });
+      const name = cleanLine(displayName, 100);
+      if (!name) throw new AuthError("displayName required", 400);
+      await patchDoc("users", uid, { display_name: name, updated_at: NOW_ISO() });
       const user = await getDoc("users", uid);
       return json(req, { success: true, user: userPayload(user!) });
     }
@@ -307,7 +318,7 @@ export default async function handler(req: Request): Promise<Response> {
 
     // ── impersonate ───────────────────────────────────────────────────────────
     if (action === "impersonate") {
-      const caller = await verifyJwtRequest(req);
+      const caller = await liveStaff(req);
       if (caller.role !== "owner") throw new AuthError("owner only", 403);
       const { uid } = await req.json();
       if (!uid) throw new AuthError("uid required", 400);
@@ -332,7 +343,7 @@ export default async function handler(req: Request): Promise<Response> {
 
     // ── admin-set-role ────────────────────────────────────────────────────────
     if (action === "admin-set-role") {
-      const caller = await verifyJwtRequest(req);
+      const caller = await liveStaff(req);
       requireRole(caller.role, ["owner", "admin"]);
       const { uid, role } = await req.json();
       if (!uid || !role) throw new AuthError("uid and role required", 400);
@@ -340,6 +351,8 @@ export default async function handler(req: Request): Promise<Response> {
       // Only owners may grant owner/admin or change an existing owner/admin.
       const target = await getDoc("users", String(uid));
       if (!target) throw new AuthError("user not found", 404);
+      // Changing your own role could lock the shop out of its last owner/admin.
+      if (String(uid) === caller.uid) throw new AuthError("you cannot change your own role", 403);
       const privileged = ["owner", "admin"];
       if (caller.role !== "owner" && (privileged.includes(String(role)) || privileged.includes(String(target.role)))) {
         throw new AuthError("only owner can assign or change owner/admin roles", 403);
@@ -373,7 +386,7 @@ export default async function handler(req: Request): Promise<Response> {
 
     // ── admin-reset-password ──────────────────────────────────────────────────
     if (action === "admin-reset-password") {
-      const caller = await verifyJwtRequest(req);
+      const caller = await liveStaff(req);
       requireRole(caller.role, ["owner", "admin"]);
       const { uid, newPassword } = await req.json();
       if (!uid || !newPassword) throw new AuthError("uid and newPassword required", 400);
@@ -381,7 +394,10 @@ export default async function handler(req: Request): Promise<Response> {
 
       const target = await getDoc("users", String(uid));
       if (!target) throw new AuthError("user not found", 404);
-      if (target.role === "owner" && caller.role !== "owner") throw new AuthError("cannot reset owner password", 403);
+      // Admins may reset only users below them (not another admin or the owner).
+      if (caller.role !== "owner" && ["owner", "admin"].includes(String(target.role))) {
+        throw new AuthError("only the owner can reset an owner/admin password", 403);
+      }
 
       const hash = await hashPassword(String(newPassword));
       await patchDoc("users", String(uid), { password_hash: hash, updated_at: NOW_ISO() });

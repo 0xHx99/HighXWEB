@@ -1,3 +1,5 @@
+import { apiErrorMessage, fromEnvelope } from "@/lib/api";
+
 const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
 
 export interface AuthUser {
@@ -24,8 +26,8 @@ async function authPost<T>(action: string, body?: unknown, token?: string): Prom
     credentials: "include",
     body: JSON.stringify(body ?? {}),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!data?.success) throw new Error(data?.error || `auth/${action} failed`);
+  const data = fromEnvelope(await res.json().catch(() => ({})));
+  if (!data?.success) throw new Error(apiErrorMessage(data, `auth/${action} failed`));
   return data as T;
 }
 

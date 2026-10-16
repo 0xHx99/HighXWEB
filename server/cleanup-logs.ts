@@ -1,4 +1,4 @@
-// Scheduled cleanup: activity_logs (90d), slip_verify_logs (60d), link_clicks (60d).
+// Scheduled cleanup: activity_logs (90d), slip_verify_logs (60d).
 // Invoked by cron — gated by the x-cron-secret header.
 
 import { queryDocs, deleteDoc } from "./_shared/d1.ts";
@@ -11,7 +11,6 @@ const corsHeaders = {
 const RETENTION: Record<string, { days: number; col: string }> = {
   activity_logs: { days: 90, col: "created_at" },
   slip_verify_logs: { days: 60, col: "created_at" },
-  link_clicks: { days: 60, col: "created_at" },
 };
 
 interface CleanupResult {
@@ -54,8 +53,9 @@ export default async function handler(req: Request): Promise<Response> {
       status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
-    return new Response(JSON.stringify({ ok: false, error: String(e) }), {
-      status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    console.error("cleanup-logs error:", e);
+    return new Response(JSON.stringify({ success: false, code: "INTERNAL_ERROR", error: "internal error" }), {
+      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 }

@@ -8,17 +8,9 @@ import type {
 
 // ─── Roles ───────────────────────────────────────────────────────────────────
 
-/** Highest first. Same order as ROLE_HIERARCHY in src/contexts/AuthContext.tsx. */
-export const ROLE_HIERARCHY: SiteRole[] = ["owner", "admin", "moderator", "reseller", "hightxcrew", "vip", "user"];
-
-export function roleAtLeast(role: string, min: SiteRole): boolean {
-  const r = ROLE_HIERARCHY.indexOf(role as SiteRole);
-  return r >= 0 && r <= ROLE_HIERARCHY.indexOf(min);
-}
-
-/** Lowest role that may create/edit link pages — the frontend's hasPermission("hightxcrew"). */
-export const LINK_EDITOR_MIN_ROLE: SiteRole = "hightxcrew";
-const ADMIN_ROLES = ["owner", "admin"];
+// Defined in roles.ts; re-exported for existing imports.
+import { ADMIN_ROLES, LINK_EDITOR_MIN_ROLE, ROLE_HIERARCHY, roleAtLeast } from "./roles.ts";
+export { LINK_EDITOR_MIN_ROLE, ROLE_HIERARCHY, roleAtLeast };
 
 export interface Caller { uid: string; role: string; banned?: boolean }
 

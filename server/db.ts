@@ -2,24 +2,32 @@
 // All money writes go through server-authoritative endpoints (claim-keys, verify-slip, etc.).
 // This file handles settings, users, wallet reads, announcements, notifications, and logging.
 
-import { verifyJwtRequest, corsHeaders, authErrorResponse, AuthError } from "./_shared/jwtAuth.ts";
+import { verifyLiveCaller, corsHeaders, type LiveCaller } from "./_shared/jwtAuth.ts";
+import { errorResponse, respond } from "./_shared/http.ts";
+import { ADMIN_ROLES, MODERATOR_ROLES, outranks } from "./_shared/roles.ts";
+import { cleanLine, cleanText, isIpAddress, publicName } from "./_shared/sanitize.ts";
 import { newId, getDoc, setDoc, patchDoc, deleteDoc, insertDoc, queryDocs, countDocs } from "./_shared/d1.ts";
 import { creditWallet, topUpRow } from "./_shared/wallet.ts";
 import { getBindings } from "./_shared/runtime.ts";
 import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
-import { publicSettings, preservePrivateSettings } from "./_shared/settingsPrivacy.ts";
+import { preservePrivateSettings, viewerSettings } from "./_shared/settingsPrivacy.ts";
+import { roleHasPermission } from "./_shared/pricing.ts";
 import { importLegacyLinkPages, isLegacyLinkPageRow } from "./_shared/linktreeLegacy.ts";
 
-const ADMIN_ROLES = ["owner", "admin"];
-const STAFF_ROLES = ["owner", "admin", "moderator"];
 const NOW = () => new Date().toISOString();
 
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
+// Every response goes through respond(): standard envelope + HTTP status
+// derived from the error (403 for "insufficient permissions", 401, 404, ...).
+const json = (body: unknown, status = 200): Response => respond(body, status);
+
+/** Actions anyone may call; a banned caller is served them as anonymous. */
+const PUBLIC_ACTIONS = new Set([
+  "get-settings", "get-announcements", "get-stats", "ip-geo-get", "product-reviews", "product-ratings",
+  "referral-leaderboard", "wheel-state",
+]);
+/** Signed-in actions a banned user still needs (to be shown why they're locked out). */
+const BANNED_ALLOWED = new Set(["get-user-ban-status"]);
+
 
 function parseSettingsData(row: Record<string, unknown> | null): Record<string, unknown> {
   if (!row) return {};
@@ -130,9 +138,15 @@ export default async function handler(req: Request): Promise<Response> {
   const action = url.searchParams.get("action") || "";
   const body: any = await req.json().catch(() => ({}));
 
-  // Attempt auth — public endpoints succeed even without a valid token
-  let caller: { uid: string; email: string; role: string } | null = null;
-  try { caller = await verifyJwtRequest(req); } catch { /* anonymous */ }
+  // Auth is optional (public actions work signed out). Role and ban state are
+  // read from D1 on every request: access tokens live 15 min, so the token's
+  // own role claim can be stale after a demotion or ban.
+  let caller: LiveCaller | null = null;
+  try { caller = await verifyLiveCaller(req); } catch { /* anonymous */ }
+  if (caller?.banned) {
+    if (PUBLIC_ACTIONS.has(action)) caller = null;
+    else if (!BANNED_ALLOWED.has(action)) return json({ success: false, code: "BANNED", error: "account is banned" }, 403);
+  }
 
   try {
     switch (action) {
@@ -141,7 +155,13 @@ export default async function handler(req: Request): Promise<Response> {
         const row = await getDoc("site_settings", "site");
         const settings = parseSettingsData(row);
         // `full` tells the client it holds the private fields and may save them back.
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: true, settings: publicSettings(settings), full: false });
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) {
+          const view = viewerSettings(settings, {
+            signedIn: !!caller,
+            resellerPricing: !!caller && roleHasPermission(settings, caller.role, "store_reseller_price"),
+          });
+          return json({ success: true, settings: view, full: false });
+        }
         const priv = await getDoc("site_settings_private", "commerce");
         return json({ success: true, settings, full: true, ...(priv ? { privateSettings: parseSettingsData(priv) } : {}) });
       }
@@ -194,18 +214,25 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "ban-user": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const { uid, reason } = body;
         if (!uid) return json({ success: false, error: "uid required" });
-        await patchDoc("users", uid, { banned: 1, banned_reason: reason || "", banned_at: NOW(), updated_at: NOW() });
+        const target = await getDoc("users", String(uid));
+        if (!target) return json({ success: false, error: "user not found" }, 404);
+        if (String(uid) === caller.uid) return json({ success: false, code: "FORBIDDEN", error: "you cannot ban yourself" }, 403);
+        if (!outranks(caller.role, String(target.role))) return json({ success: false, code: "FORBIDDEN", error: "insufficient permissions: target role is not below yours" }, 403);
+        await patchDoc("users", String(uid), { banned: 1, banned_reason: cleanText(reason, 500), banned_at: NOW(), updated_at: NOW() });
         return json({ success: true });
       }
 
       case "unban-user": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const { uid } = body;
         if (!uid) return json({ success: false, error: "uid required" });
-        await patchDoc("users", uid, { banned: 0, banned_reason: null, banned_at: null, updated_at: NOW() });
+        const target = await getDoc("users", String(uid));
+        if (!target) return json({ success: false, error: "user not found" }, 404);
+        if (!outranks(caller.role, String(target.role))) return json({ success: false, code: "FORBIDDEN", error: "insufficient permissions: target role is not below yours" }, 403);
+        await patchDoc("users", String(uid), { banned: 0, banned_reason: null, banned_at: null, updated_at: NOW() });
         return json({ success: true });
       }
 
@@ -244,6 +271,8 @@ export default async function handler(req: Request): Promise<Response> {
           title: "title", content: "content", type: "type", enabled: "enabled",
           order: "order_num", imageUrl: "image_url", pinned: "pinned",
         });
+        if (typeof fields.title === "string") fields.title = cleanLine(fields.title, 200);
+        if (typeof fields.content === "string") fields.content = cleanText(fields.content, 10_000);
         const now = NOW();
         if (body.id) {
           await patchDoc("announcements", String(body.id), { ...fields, updated_at: now });
@@ -252,7 +281,7 @@ export default async function handler(req: Request): Promise<Response> {
         const id = newId();
         await insertDoc("announcements", {
           id, ...fields, created_by: caller.uid,
-          created_by_name: String(body.createdByName || caller.email || ""),
+          created_by_name: caller.name || caller.email,
           created_at: now, updated_at: now,
         });
         return json({ success: true, id });
@@ -293,12 +322,13 @@ export default async function handler(req: Request): Promise<Response> {
         await insertDoc("activity_logs", {
           id: newId(),
           user_id: caller.uid,
-          action: String(body.activityAction || body.action || "").slice(0, 100),
-          details: String(body.details || "").slice(0, 4000),
-          ip: body.ip ? String(body.ip).slice(0, 100) : null,
-          user_email: body.userEmail ? String(body.userEmail).slice(0, 200) : null,
-          user_name: body.userName ? String(body.userName).slice(0, 200) : null,
-          user_agent: body.userAgent ? String(body.userAgent).slice(0, 500) : null,
+          action: cleanLine(body.activityAction || body.action, 100),
+          details: cleanText(body.details, 4000),
+          ip: isIpAddress(body.ip) ? body.ip : null,
+          // Who did it comes from the session, not the request body.
+          user_email: caller.email || null,
+          user_name: caller.name || null,
+          user_agent: body.userAgent ? cleanLine(body.userAgent, 500) : null,
           created_at: NOW(),
         });
         return json({ success: true });
@@ -324,8 +354,8 @@ export default async function handler(req: Request): Promise<Response> {
       // ── Ban status ────────────────────────────────────────────────────────────
       case "get-user-ban-status": {
         if (!caller) return json({ success: false, error: "unauthorized" });
-        const { uid } = body;
-        if (!uid) return json({ success: false, error: "uid required" });
+        const uid = String(body.uid || caller.uid);
+        if (uid !== caller.uid && !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const user = await getDoc("users", uid);
         return json({
           success: true,
@@ -337,7 +367,7 @@ export default async function handler(req: Request): Promise<Response> {
       // ── IP geo cache ──────────────────────────────────────────────────────────
       case "ip-geo-get": {
         const { ip } = body;
-        if (!ip) return json({ success: true, geo: null });
+        if (!isIpAddress(ip)) return json({ success: true, geo: null });
         const row = await getDoc("ip_geo_cache", ip);
         if (!row) return json({ success: true, geo: null });
         let geo: unknown = row.data;
@@ -346,16 +376,21 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "ip-geo-set": {
+        if (!caller) return json({ success: false, error: "unauthorized" });
         const { ip, geo } = body;
-        if (!ip || !geo) return json({ success: true });
-        await setDoc("ip_geo_cache", ip, { ip, data: JSON.stringify(geo), updated_at: NOW() });
+        const data = geo && typeof geo === "object" ? JSON.stringify(geo) : "";
+        if (!isIpAddress(ip) || !data || data.length > 2000) return json({ success: false, error: "invalid ip or geo" });
+        await setDoc("ip_geo_cache", ip, { ip, data, updated_at: NOW() });
         return json({ success: true });
       }
 
       // ── Rate limiting ─────────────────────────────────────────────────────────
       case "rate-limit-check": {
-        const bucket = String(body.bucket || "");
-        if (!bucket) return json({ success: true, allowed: true, retryAfterMs: 0, remaining: 10 });
+        if (!caller) return json({ success: false, error: "unauthorized" });
+        // Namespaced per user, so nobody can exhaust someone else's bucket.
+        const name = cleanLine(body.bucket, 64);
+        if (!name) return json({ success: true, allowed: true, retryAfterMs: 0, remaining: 10 });
+        const bucket = `${caller.uid}:${name}`;
         const MAX = 10;
         const WINDOW_MS = 60_000;
         const now = Date.now();
@@ -403,7 +438,8 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "record-ledger-only": {
-        if (!caller) return json({ success: false, error: "unauthorized" });
+        // Ledger rows are what admins reconcile against; only admins may add one directly.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         await insertDoc("wallet_ledger", {
           id: newId(),
           user_id: (body.userId && ADMIN_ROLES.includes(caller.role)) ? String(body.userId) : caller.uid,
@@ -477,7 +513,7 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "admin-claim-history": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const page = Math.max(1, Number(body.page) || 1);
         const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
         const off = (page - 1) * lim;
@@ -498,7 +534,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Top-up history (admin) ────────────────────────────────────────────────
       case "admin-topup-history": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const page = Math.max(1, Number(body.page) || 1);
         const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
         const off = (page - 1) * lim;
@@ -519,7 +555,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Wheel history (admin) ─────────────────────────────────────────────────
       case "admin-wheel-history": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const lim = Math.min(5000, Math.max(1, Number(body.limit) || 200));
         const db2 = rawDb();
         const wheres: string[] = [];
@@ -539,7 +575,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Activity logs (admin) ─────────────────────────────────────────────────
       case "admin-activity-logs": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const page = Math.max(1, Number(body.page) || 1);
         const lim = Math.min(500, Math.max(1, Number(body.limit) || 200));
         const off = (page - 1) * lim;
@@ -577,7 +613,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Keys (admin) ──────────────────────────────────────────────────────────
       case "admin-keys": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const page = Math.max(1, Number(body.page) || 1);
         const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
         const off = (page - 1) * lim;
@@ -615,7 +651,7 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "admin-key-import-logs": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const lim = Math.min(200, Math.max(1, Number(body.limit) || 50));
         const rows = await queryDocs("key_import_logs", [], { orderBy: "created_at", orderDir: "DESC", limit: lim });
         return json({ success: true, logs: rows });
@@ -645,13 +681,13 @@ export default async function handler(req: Request): Promise<Response> {
       // ── Users (extended) ─────────────────────────────────────────────────────
       case "admin-all-users": {
         // Lightweight full list for admin pickers/search (shops are small).
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const rows = await rawDb().prepare(`SELECT ${USER_COLS} FROM users ORDER BY created_at DESC LIMIT 10000`).bind().all<Record<string, unknown>>();
         return json({ success: true, users: rows.results ?? [] });
       }
 
       case "find-user": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const email = String(body.email || "").trim().toLowerCase();
         const row = email
           ? await rawDb().prepare(`SELECT ${USER_COLS} FROM users WHERE email = ?`).bind(email).first<Record<string, unknown>>()
@@ -703,7 +739,7 @@ export default async function handler(req: Request): Promise<Response> {
         const entries = (rows.results ?? []).map((r) => ({
           uid: r.uid,
           count: Number(r.count),
-          display_name: r.display_name || String(r.email || "").split("@")[0] || String(r.uid).slice(0, 8),
+          display_name: publicName(r.display_name, r.email),
         }));
         return json({ success: true, entries });
       }
@@ -760,8 +796,8 @@ export default async function handler(req: Request): Promise<Response> {
         await insertDoc("notifications", {
           id, user_id: caller.uid,
           type: String(body.type || "info").slice(0, 32),
-          title: String(body.title || "").slice(0, 200),
-          message: String(body.message || "").slice(0, 2000),
+          title: cleanLine(body.title, 200),
+          message: cleanText(body.message, 2000),
           // In-app paths only ("/wallet"), never other sites or javascript:.
           link: /^\/(?![/\\])/.test(String(body.link || "")) ? String(body.link).slice(0, 500) : null,
           read: 0, created_at: NOW(),
@@ -800,8 +836,8 @@ export default async function handler(req: Request): Promise<Response> {
         const ledgerId = newId();
         const type = deduct ? "topup_admin_deduct" : "topup_admin_add";
         const refId = `ADMIN_${deduct ? "DEDUCT" : "ADD"}_${Date.now()}`;
-        const note = String(body.note || "");
-        const actorName = String(body.actorName || caller.email);
+        const note = cleanText(body.note, 500);
+        const actorName = caller.name || caller.email; // from D1, not the request
         await insertDoc("wallet_ledger", {
           id: ledgerId, user_id: userId, type, amount, balance_before: after - amount, balance_after: after,
           description: note || `${deduct ? "หัก" : "เพิ่ม"}เครดิตโดย ${actorName}`,
@@ -828,7 +864,7 @@ export default async function handler(req: Request): Promise<Response> {
         if (!target) return json({ success: false, error: "user not found" });
         const reason = String(body.note || "ย้ายข้อมูลจากระบบเดิม");
         const now = NOW();
-        const actorName = String(body.actorName || caller.email);
+        const actorName = caller.name || caller.email; // from D1, not the request
         await insertDoc("wallet_transactions", {
           id: newId(), user_id: userId, user_email: target.email, user_name: target.display_name || target.email,
           type: "purchase", amount, description: `[ย้ายระบบ] ${reason}`, method: "legacy_migration",
@@ -858,7 +894,7 @@ export default async function handler(req: Request): Promise<Response> {
       case "admin-import-keys": {
         // Adds keys for one product/duration, skipping values that already exist,
         // and records an import log whose id is stamped on each key as batch_id.
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const productId = String(body.productId || "");
         const durationId = String(body.durationId || "");
         const incoming: string[] = Array.isArray(body.keys) ? body.keys.map((k: unknown) => String(k).trim()).filter(Boolean) : [];
@@ -895,7 +931,7 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "admin-delete-keys": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const ids: string[] = Array.isArray(body.ids) ? body.ids.map(String) : [];
         if (!ids.length) return json({ success: true, deleted: 0 });
         const d = rawDb();
@@ -930,7 +966,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       case "admin-delete-import-log": {
         // Deletes the log and, when asked, every still-unclaimed key it imported.
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const id = String(body.id || "");
         if (!id) return json({ success: false, error: "id required" });
         let deleted = 0;
@@ -944,7 +980,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       case "admin-move-import-log": {
         // Re-target the still-unclaimed keys of one import to another product/duration.
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const id = String(body.id || "");
         const productId = String(body.productId || "");
         const durationId = String(body.durationId || "");
@@ -958,7 +994,7 @@ export default async function handler(req: Request): Promise<Response> {
 
       // ── Thunder quota snapshots ──────────────────────────────────────────────
       case "thunder-usage-save": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const date = String(body.date || "");
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ success: false, error: "invalid date" });
         await rawDb().prepare(
@@ -969,7 +1005,7 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "thunder-usage-history": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const rows = await rawDb().prepare("SELECT date, used, remaining FROM thunder_usage ORDER BY date DESC LIMIT 30").bind().all<Record<string, unknown>>();
         return json({ success: true, history: rows.results ?? [] });
       }
@@ -990,7 +1026,7 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       case "admin-wallet-transactions": {
-        if (!caller || !STAFF_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const lim = Math.min(1000, Math.max(1, Number(body.limit) || 200));
         const rows = await rawDb().prepare(
           "SELECT wt.*, COALESCE(wt.user_email, u.email) AS user_email, COALESCE(wt.user_name, u.display_name) AS user_name FROM wallet_transactions wt LEFT JOIN users u ON wt.user_id = u.uid ORDER BY wt.created_at DESC LIMIT ?",
@@ -1016,7 +1052,7 @@ export default async function handler(req: Request): Promise<Response> {
         const row = id ? await getDoc("top_up_history", id) : null;
         if (!row || row.status !== "failed_after_redeem" || row.source !== "server") return json({ success: false, error: "record not reviewable" });
         if (row.review_status) return json({ success: false, error: "already reviewed" });
-        const actorName = String(body.actorName || caller.email);
+        const actorName = caller.name || caller.email; // from D1, not the request
         if (body.decision === "approve") {
           const amount = Number(row.credit_amount) || Number(row.amount) || 0;
           if (amount <= 0) return json({ success: false, error: "invalid amount" });
@@ -1033,7 +1069,7 @@ export default async function handler(req: Request): Promise<Response> {
           return json({ success: true, balanceAfter: credit.balanceAfter });
         }
         if (body.decision === "reject") {
-          await patchDoc("top_up_history", id, { review_status: "rejected", reviewed_by: caller.uid, reviewed_by_name: actorName, reviewed_at: NOW(), reject_reason: String(body.reason || "") });
+          await patchDoc("top_up_history", id, { review_status: "rejected", reviewed_by: caller.uid, reviewed_by_name: actorName, reviewed_at: NOW(), reject_reason: cleanText(body.reason, 500) });
           return json({ success: true });
         }
         return json({ success: false, error: "decision must be approve or reject" });
@@ -1143,7 +1179,9 @@ export default async function handler(req: Request): Promise<Response> {
           hasReviewed = !!mine;
           hasPurchased = !!bought;
         }
-        return json({ success: true, reviews: rows.results ?? [], hasReviewed, hasPurchased });
+        // Older rows may hold an email as the name; mask it on the way out.
+        const reviews = (rows.results ?? []).map((r) => ({ ...r, user_name: publicName(r.user_name) }));
+        return json({ success: true, reviews, hasReviewed, hasPurchased });
       }
 
       case "add-review": {
@@ -1160,8 +1198,8 @@ export default async function handler(req: Request): Promise<Response> {
         const id = newId();
         await insertDoc("reviews", {
           id, product_id: productId, user_id: caller.uid,
-          user_name: String(me?.display_name || me?.email || "ผู้ใช้").slice(0, 100),
-          rating, comment: String(body.comment || "").slice(0, 2000), created_at: NOW(),
+          user_name: publicName(me?.display_name, me?.email), // public: never the email
+          rating, comment: cleanText(body.comment, 2000), created_at: NOW(),
         });
         return json({ success: true, id });
       }
@@ -1378,11 +1416,10 @@ export default async function handler(req: Request): Promise<Response> {
       }
 
       default:
-        return json({ success: false, error: `unknown action: ${action}` });
+        return json({ success: false, code: "UNKNOWN_ACTION", error: `unknown action: ${action}` }, 404);
     }
-  } catch (e: any) {
-    if (e instanceof AuthError) return authErrorResponse(e);
-    console.error(`[db] action=${action}`, e);
-    return json({ success: false, error: e?.message || "internal error" });
+  } catch (e) {
+    // Logged server-side; the client gets a generic 500 (no SQL/stack text).
+    return errorResponse(e, `db:${action}`);
   }
 }

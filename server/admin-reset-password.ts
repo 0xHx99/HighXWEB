@@ -2,6 +2,7 @@
 // Replaces the old Firebase Identity Toolkit API approach.
 
 import { verifyJwtRequest, getCallerRole, hashPassword, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
+import { getBindings } from "./_shared/runtime.ts";
 import { getDoc, patchDoc } from "./_shared/d1.ts";
 
 const json = (body: unknown, status = 200) =>
@@ -39,10 +40,11 @@ export default async function handler(req: Request): Promise<Response> {
 
     const passwordHash = await hashPassword(newPassword);
     await patchDoc("users", uid, { password_hash: passwordHash, updated_at: new Date().toISOString() });
+    // A reset password should end every existing session of that user.
+    await getBindings().DB!.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ? AND revoked = 0").bind(uid).run();
     return json({ success: true });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error("admin-reset-password error:", message);
-    return json({ success: false, error: message }, 500);
+    console.error("admin-reset-password error:", err);
+    return json({ success: false, code: "INTERNAL_ERROR", error: "internal error" }, 500);
   }
 }

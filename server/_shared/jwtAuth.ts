@@ -2,6 +2,7 @@
 // Verifies HMAC-SHA256 JWTs signed with JWT_SECRET env var.
 
 import { getDoc } from "./d1.ts";
+import { errorResponse } from "./http.ts";
 
 // Treat the committed placeholder / short values as unset so a misconfigured
 // deploy fails closed instead of signing tokens with a public secret.
@@ -10,15 +11,13 @@ const JWT_SECRET = () => {
   return s.length >= 32 && !s.startsWith("REPLACE_WITH") ? s : "";
 };
 
-export const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type, x-client-info",
-};
+export { corsHeaders } from "./http.ts";
 
 export class AuthError extends Error {
   status: number;
   constructor(message: string, status = 401) {
     super(message);
+    this.name = "AuthError";
     this.status = status;
   }
 }
@@ -113,9 +112,27 @@ export function requestToken(req: Request, body?: { idToken?: unknown } | null):
 
 // ─── Role helpers ─────────────────────────────────────────────────────────────
 
+/** The caller's current role from D1 — "" for unknown or banned users, so every role check fails for them. */
 export async function getCallerRole(uid: string): Promise<string> {
   const user = await getDoc("users", uid);
-  return String(user?.role || "");
+  if (!user || Number(user.banned) === 1) return "";
+  return String(user.role || "");
+}
+
+export interface LiveCaller { uid: string; email: string; name: string; role: string; banned: boolean }
+
+/**
+ * Verify the bearer token, then read role and ban state from D1. Access tokens
+ * live 15 minutes, so the role inside the token can be stale (demoted, banned);
+ * every privileged decision should use this instead of the token's claims.
+ * Throws AuthError(401) for a missing/invalid token or a deleted user.
+ */
+export async function verifyLiveCaller(req: Request): Promise<LiveCaller> {
+  const t = await verifyJwtRequest(req);
+  const user = await getDoc("users", t.uid);
+  if (!user) throw new AuthError("unauthorized", 401);
+  const email = String(user.email || t.email || "");
+  return { uid: t.uid, email, name: String(user.display_name || email.split("@")[0] || ""), role: String(user.role || "user"), banned: Number(user.banned) === 1 };
 }
 
 export function requireRole(role: string, allowed: string[]) {
@@ -127,12 +144,10 @@ export function requireRole(role: string, allowed: string[]) {
   }
 }
 
+/** Auth failures keep their status (401/403…) in the standard error format. */
 export function authErrorResponse(err: unknown) {
-  const e = err as AuthError;
-  return new Response(
-    JSON.stringify({ success: false, error: e?.message || "unauthorized" }),
-    { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-  );
+  if (err instanceof AuthError) return errorResponse(err, "auth");
+  return errorResponse(new AuthError(err instanceof Error ? err.message : "unauthorized", 401), "auth");
 }
 
 // ─── Password hashing (PBKDF2-SHA256, 100k iterations) ───────────────────────

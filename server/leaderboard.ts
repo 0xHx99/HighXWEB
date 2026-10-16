@@ -6,6 +6,7 @@ import { verifyJwtRequest, corsHeaders, authErrorResponse, AuthError } from "./_
 import { getDoc, setDoc, patchDoc, queryDocs } from "./_shared/d1.ts";
 import { bangkokMonth, leaderboardDocId } from "./_shared/stats.ts";
 import { cacheGet, cachePut } from "./_shared/edgeCache.ts";
+import { publicName } from "./_shared/sanitize.ts";
 
 const ok = (body: string) => new Response(body, {
   status: 200,
@@ -14,11 +15,8 @@ const ok = (body: string) => new Response(body, {
 
 type Totals = Record<string, { name: string; spent: number; items: number }>;
 
-const publicName = (name: unknown, email: unknown) => {
-  const n = String(name || "").trim();
-  if (n) return n.includes("@") ? n.split("@")[0] : n;
-  return String(email || "").split("@")[0] || "Unknown";
-};
+// Public board: display name or a masked email prefix (shared rule, see sanitize.ts).
+
 
 async function buildLeaderboard(month: string): Promise<Totals> {
   const start = new Date(`${month}-01T00:00:00+07:00`);

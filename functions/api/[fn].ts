@@ -4,6 +4,7 @@
 // only initialises after installEnv() has exposed this request's env.
 
 import { installEnv, type Bindings, type RequestCtx } from "../../server/_shared/runtime";
+import { errorResponse, fail, normalize } from "../../server/_shared/http";
 
 const handlers: Record<string, () => Promise<{ default: (req: Request, ctx: RequestCtx) => Promise<Response> }>> = {
   "auth": () => import("../../server/auth"),
@@ -27,10 +28,37 @@ const handlers: Record<string, () => Promise<{ default: (req: Request, ctx: Requ
   "verify-slip": () => import("../../server/verify-slip"),
 };
 
+/**
+ * Every JSON answer leaves in the standard envelope with a matching status
+ * (server/_shared/http.ts), whatever shape the handler built. Other headers
+ * (Set-Cookie, Cache-Control) are kept. Uncaught errors become a generic 500.
+ */
+async function standardize(res: Response): Promise<Response> {
+  if (!(res.headers.get("content-type") || "").includes("application/json")) return res;
+  const text = await res.text();
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return new Response(text, res); }
+  const n = normalize(body, res.status);
+  // Safety net: an internal failure never carries internal text (SQL, stack) to the client.
+  if (n.status >= 500 && n.body.error && /^(INTERNAL(_ERROR)?|SERVER_ERROR)$/.test(n.body.error.code)) {
+    if (n.body.error.message !== "internal error" || n.body.error.details !== undefined) console.error("[api] internal error", n.body.error);
+    n.body.error = { code: n.body.error.code, message: n.body.error.code === "SERVER_ERROR" ? "server_error" : "internal error" };
+    n.body.message = n.body.error.message;
+  }
+  const headers = new Headers(res.headers);
+  headers.set("Content-Type", "application/json");
+  return new Response(JSON.stringify(n.body), { status: n.status, headers });
+}
+
 export const onRequest = async (ctx: { request: Request; env: Bindings; params: { fn?: string }; waitUntil(p: Promise<unknown>): void }) => {
-  const load = handlers[String(ctx.params.fn || "")];
-  if (!load) return new Response(JSON.stringify({ success: false, error: "not found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+  const name = String(ctx.params.fn || "");
+  const load = handlers[name];
+  if (!load) return fail(404, "NOT_FOUND", `unknown endpoint: ${name}`);
   installEnv(ctx.env);
-  const mod = await load();
-  return mod.default(ctx.request, { waitUntil: (p) => ctx.waitUntil(p) });
+  try {
+    const mod = await load();
+    return await standardize(await mod.default(ctx.request, { waitUntil: (p) => ctx.waitUntil(p) }));
+  } catch (e) {
+    return errorResponse(e, `api:${name}`);
+  }
 };

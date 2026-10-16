@@ -66,7 +66,7 @@ function rateLimited(ip: string): boolean {
 const CUSTOMER_TYPES = new Set([
   "login", "signup", "topUp", "topUpQR", "giftCode", "purchase", "keyClaim", "freeClaim", "wheelSpin", "wheelKey",
 ]);
-const STAFF_ROLES = ["owner", "admin", "moderator", "hightxcrew"];
+import { CREW_ROLES as STAFF_ROLES } from "./_shared/roles.ts";
 
 const uidBuckets = new Map<string, number[]>();
 function uidLimited(uid: string): boolean {
@@ -294,8 +294,9 @@ export default async function handler(req: Request): Promise<Response> {
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (e) {
-    return new Response(JSON.stringify({ ok: false, status: "error", error: String(e) }), {
-      status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    console.error("send-webhook error:", e);
+    return new Response(JSON.stringify({ success: false, code: "INTERNAL_ERROR", error: "internal error" }), {
+      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 }

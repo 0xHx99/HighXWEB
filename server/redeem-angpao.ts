@@ -17,7 +17,7 @@
 //      VOUCHER_OUT_OF_STOCK; when its ticket list shows the shop's number got
 //      the money, the claimant is credited, otherwise it goes to admin review.
 
-import { verifyJwtRequest, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
+import { verifyLiveCaller, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
 import { creditWallet, processedRef, recordTopUpAttempt } from "./_shared/wallet.ts";
 import { getDoc } from "./_shared/d1.ts";
 import { getBindings, type RequestCtx } from "./_shared/runtime.ts";
@@ -253,10 +253,11 @@ export default async function handler(req: Request, ctx?: RequestCtx): Promise<R
   let body: { voucherCode?: string };
   try { body = await req.json(); } catch { return json({ success: false, message: "Invalid JSON body" }, 400); }
 
-  // Auth: uid comes from verified JWT token, not from body
+  // Auth: uid from the verified token; ban state from D1 (not from the body)
   let uid = "", userEmail = "";
   try {
-    const auth = await verifyJwtRequest(req);
+    const auth = await verifyLiveCaller(req);
+    if (auth.banned) return json({ success: false, code: "BANNED", message: "บัญชีถูกระงับ" }, 403);
     uid = auth.uid;
     userEmail = auth.email || "";
   } catch (e) {

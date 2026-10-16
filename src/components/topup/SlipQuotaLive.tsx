@@ -30,7 +30,7 @@ const SlipQuotaLive = () => {
         setQuota({ used: q.used ?? 0, max: q.max ?? null, remaining: q.remaining ?? null });
         setError(null);
       } else {
-        setError(data?.error?.message || "ไม่พบข้อมูลโควต้า");
+        setError(data?.error || "ไม่พบข้อมูลโควต้า");
       }
     } catch (e: any) {
       setError(e?.message || "โหลดโควต้าไม่สำเร็จ");

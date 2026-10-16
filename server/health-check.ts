@@ -67,7 +67,7 @@ export default async function handler(req: Request): Promise<Response> {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("Health check error:", message);
     return new Response(
-      JSON.stringify({ overall: "down", services: [], error: message, checkedAt: new Date().toISOString() }),
+      JSON.stringify({ overall: "down", services: [], error: "health check failed", checkedAt: new Date().toISOString() }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   }

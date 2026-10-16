@@ -13,7 +13,7 @@ import { cacheGet, cachePut, cacheDelete } from "./_shared/edgeCache.ts";
 const CACHE_KEY = "get-key-counts:v2";
 const CACHE_TTL_S = 30;
 const RECOUNT_MS = 6 * 60 * 60_000;
-const STAFF = ["owner", "admin", "moderator", "hightxcrew"];
+import { CREW_ROLES } from "./_shared/roles.ts";
 
 const json = (body: string) => new Response(body, {
   status: 200,
@@ -63,7 +63,7 @@ export default async function handler(req: Request): Promise<Response> {
     let refresh = false;
     if (body?.refresh === true) {
       const { uid } = await verifyJwtRequest(req);
-      refresh = STAFF.includes(await getCallerRole(uid));
+      refresh = CREW_ROLES.includes(await getCallerRole(uid));
       if (refresh) await cacheDelete(CACHE_KEY);
     }
 

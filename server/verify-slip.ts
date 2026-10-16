@@ -437,8 +437,7 @@ export default async function handler(req: Request): Promise<Response> {
 
     return ok({ ...result, provider });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : 'Unknown error';
-    console.error('verify-slip error:', msg);
-    return err(msg, 'INTERNAL_ERROR');
+    console.error('verify-slip error:', e);
+    return err('internal error', 'INTERNAL_ERROR');
   }
 }

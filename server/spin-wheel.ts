@@ -6,7 +6,7 @@
 //
 // Always returns HTTP 200; status in JSON body.
 
-import { verifyJwtRequest, authErrorResponse, corsHeaders } from "./_shared/jwtAuth.ts";
+import { verifyLiveCaller, authErrorResponse, corsHeaders } from "./_shared/jwtAuth.ts";
 import { getDoc, queryDocs, countDocs, patchDoc, newId } from "./_shared/d1.ts";
 import { getBindings } from "./_shared/runtime.ts";
 import { incrementStockSold } from "./_shared/stats.ts";
@@ -66,12 +66,17 @@ export default async function handler(req: Request): Promise<Response> {
       });
     }
 
-    // 1. Verify caller via JWT
-    let auth: { uid: string; email: string; role: string };
+    // 1. Verify caller (token) + ban state (D1) — banned users can't spend or win.
+    let auth: { uid: string; email: string; role: string; banned: boolean };
     try {
-      auth = await verifyJwtRequest(req);
+      auth = await verifyLiveCaller(req);
     } catch (e) {
       return authErrorResponse(e);
+    }
+    if (auth.banned) {
+      return new Response(JSON.stringify({ ok: false, error: "banned" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
     uid = auth.uid;
     userEmail = auth.email || "";
@@ -294,8 +299,8 @@ export default async function handler(req: Request): Promise<Response> {
     }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e: any) {
     console.error("[spin-wheel] error:", e);
-    return new Response(JSON.stringify({ ok: false, error: "server_error", detail: String(e?.message || e) }), {
-      status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    return new Response(JSON.stringify({ ok: false, error: "server_error" }), {
+      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } finally {
     if (uid) inFlight.delete(uid);

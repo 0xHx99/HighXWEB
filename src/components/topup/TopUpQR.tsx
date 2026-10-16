@@ -180,7 +180,7 @@ export default function TopUpQR({ userId, defaultAmount = 100, minAmount = 0, ma
         body: { action: 'create', provider, amount: amt, promptpayTarget },
       });
       if (error) throw new Error(error.message);
-      if (!data?.success) throw new Error(data?.error?.message || 'สร้าง QR ไม่สำเร็จ');
+      if (!data?.success) throw new Error(data?.error || 'สร้าง QR ไม่สำเร็จ');
       const next = { reference: data.reference, qrPayload: data.qrPayload, expiresAt: data.expiresAt, provider: data.provider };
       setSession(next);
       setStatus('pending');

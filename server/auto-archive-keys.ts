@@ -62,6 +62,6 @@ export default async function handler(req: Request): Promise<Response> {
     return json({ success: true, archived: old.length, message: old.length ? `Archived ${old.length} keys older than 90 days` : "No keys to archive" });
   } catch (err) {
     console.error("Auto-archive error:", err);
-    return json({ success: false, error: String(err) });
+    return new Response(JSON.stringify({ success: false, code: "INTERNAL_ERROR", error: "internal error" }), { status: 500, headers: { "Content-Type": "application/json" } });
   }
 }

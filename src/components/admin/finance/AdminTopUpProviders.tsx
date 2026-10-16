@@ -60,7 +60,7 @@ export default function AdminTopUpProviders() {
       body: { action: "save_config", idToken, config: payload },
     });
     if (error) throw new Error(error.message);
-    if (!data?.success) throw new Error(data?.error?.message || "save failed");
+    if (!data?.success) throw new Error(data?.error || "save failed");
     try {
       await patchSettings({
         slipProvider: "thunder",
@@ -86,7 +86,7 @@ export default function AdminTopUpProviders() {
           plernpay: { ...DEFAULT.plernpay, ...(d.plernpay || {}) },
         });
       } else {
-        toast.warning("โหลดค่าไม่สำเร็จ: " + (data?.error?.message || ""));
+        toast.warning("โหลดค่าไม่สำเร็จ: " + (data?.error || ""));
       }
     } catch (e: any) {
       toast.error("โหลดการตั้งค่าไม่สำเร็จ: " + (e?.message || e));

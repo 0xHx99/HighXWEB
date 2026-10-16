@@ -1,6 +1,6 @@
 // topup-qr: create / status / webhook for QR-based PromptPay top-ups
 // Providers: plernpay, rdcw, promptpay (pure fallback - generates QR locally)
-import { verifyJwtRequest, getCallerRole, corsHeaders } from "./_shared/jwtAuth.ts";
+import { verifyJwtRequest, verifyLiveCaller, getCallerRole, corsHeaders } from "./_shared/jwtAuth.ts";
 import { creditWallet } from "./_shared/wallet.ts";
 import { getDoc, setDoc, patchDoc } from "./_shared/d1.ts";
 import { loadStoredProviderConfig, saveStoredProviderConfig, type ProviderCreds } from "./_shared/providerConfig.ts";
@@ -251,10 +251,11 @@ export default async function handler(req: Request): Promise<Response> {
 
       let userId: string;
       try {
-        const verified = await verifyJwtRequest(req);
+        const verified = await verifyLiveCaller(req);
+        if (verified.banned) return err('บัญชีถูกระงับ', 'BANNED');
         userId = verified.uid;
-      } catch (e) {
-        return err(`unauthorized: ${e instanceof Error ? e.message : String(e)}`, 'UNAUTHORIZED');
+      } catch {
+        return err('unauthorized', 'UNAUTHORIZED');
       }
 
       if (!amount || amount <= 0) return err('amount ต้องมากกว่า 0', 'BAD_AMOUNT');
@@ -311,10 +312,11 @@ export default async function handler(req: Request): Promise<Response> {
 
       let callerUid: string;
       try {
-        const verified = await verifyJwtRequest(req);
+        const verified = await verifyLiveCaller(req);
+        if (verified.banned) return err('บัญชีถูกระงับ', 'BANNED');
         callerUid = verified.uid;
-      } catch (e) {
-        return err(`unauthorized: ${e instanceof Error ? e.message : String(e)}`, 'UNAUTHORIZED');
+      } catch {
+        return err('unauthorized', 'UNAUTHORIZED');
       }
 
       const session = await getDoc('qr_top_up_sessions', reference);
@@ -410,8 +412,7 @@ export default async function handler(req: Request): Promise<Response> {
 
     return err(`Unknown action: ${action}`, 'BAD_ACTION');
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error('topup-qr error:', msg);
-    return err(msg, 'INTERNAL_ERROR');
+    console.error('topup-qr error:', e);
+    return err('internal error', 'INTERNAL_ERROR');
   }
 }

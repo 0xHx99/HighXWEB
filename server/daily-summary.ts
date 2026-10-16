@@ -120,7 +120,8 @@ export default async function handler(req: Request): Promise<Response> {
     return new Response(JSON.stringify({ ok: true, status: "sent", claimsToday: todayClaims.length, totalAvailable, forward: fwdJson }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
-    return new Response(JSON.stringify({ ok: false, error: String(e) }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    console.error("daily-summary error:", e);
+    return new Response(JSON.stringify({ success: false, code: "INTERNAL_ERROR", error: "internal error" }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
 }
