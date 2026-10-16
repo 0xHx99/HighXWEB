@@ -41,7 +41,7 @@ const AllTopUpHistoryPage = () => {
   const [dateTo, setDateTo] = useState("");
   const [displayLimit, setDisplayLimit] = useState(25);
 
-  const isAllowed = hasPermission("hightxcrew");
+  const isAllowed = hasPermission("moderator"); // = the API's MODERATOR_ROLES
 
   useEffect(() => {
     if (!isAllowed) return;

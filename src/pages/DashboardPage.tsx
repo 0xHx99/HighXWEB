@@ -40,6 +40,7 @@ import { useCollapsible } from "@/hooks/useCollapsible";
 import CollapsibleSection from "@/components/CollapsibleSection";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
+import { hasLevel } from "@/lib/adminAccess";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, PointElement, LineElement, Filler, Title, Tooltip, Legend);
 
@@ -251,6 +252,7 @@ const DashboardPage = () => {
   };
 
   const loadThunderInfo = async () => {
+    if (!hasLevel(profile?.role || "", "crew")) { setThunderInfo(null); return; } // thunder-info is team-only
     // skip when Thunder isn't the active slip provider
     if ((settings.slipProvider || 'thunder') !== 'thunder') { setThunderInfo(null); return; }
     setThunderLoading(true);
@@ -308,7 +310,7 @@ const DashboardPage = () => {
       const [usersData, allKeys, topUpDocs] = await Promise.all([
         // revenue/user totals are admin-only
         isAdminLike ? getAllUsers().catch(() => []) : Promise.resolve([]),
-        adminGetAllKeys().catch(() => []),
+        hasLevel(profile?.role || "", "moderator") ? adminGetAllKeys().catch(() => []) : Promise.resolve([]),
         isAdminLike
           ? adminGetAllTopUps("success").then((rows) => rows.map((r) => ({ ...r, createdAt: toTimestamp(r.createdAt) }))).catch(() => [])
           : Promise.resolve([]),
