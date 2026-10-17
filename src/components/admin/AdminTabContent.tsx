@@ -55,6 +55,10 @@ export interface AdminTabEnv {
   form: any;
   setForm: (f: any) => void;
   handleSave: (overrideForm?: any) => Promise<boolean> | void;
+  /** Merge loaded values into the form without marking it as edited. */
+  hydrateForm: (patch: Record<string, unknown>) => void;
+  /** Replace what the unsaved-changes bar's Save does while this tab is open (null = default). */
+  setSaveOverride: (fn: (() => Promise<unknown>) | null) => void;
   settings: any;
   updateSettings: (s: any) => void;
   user: AuthUser;
@@ -109,7 +113,7 @@ export const TAB_RENDERERS: Record<string, (e: AdminTabEnv) => ReactNode> = {
   roleaccess: () => <AdminRoleAccessTab />,
   linkpages: (e) => <AdminLinkPagesTab {...settingsProps(e)} />,
   webhook: (e) => (
-    <AdminWebhooks form={e.form} setForm={e.setForm} settings={e.settings} updateSettings={e.updateSettings} handleSave={e.handleSave} sendDailySummary={sendDailySummary} />
+    <AdminWebhooks form={e.form} setForm={e.setForm} hydrateForm={e.hydrateForm} setSaveOverride={e.setSaveOverride} settings={e.settings} updateSettings={e.updateSettings} handleSave={e.handleSave} sendDailySummary={sendDailySummary} />
   ),
   backup: (e) => <AdminBackup user={e.user} profile={e.profile} />,
   auditlog: (e) => <AdminAuditLogTab {...settingsProps(e)} />,

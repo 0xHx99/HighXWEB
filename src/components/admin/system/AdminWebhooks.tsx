@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { getWebhookLog, clearWebhookLog, type WebhookLogEntry } from "@/lib/webhookLogger";
 import { downloadCSV } from "@/lib/csvExport";
 import { getPrivateSettings, mergePrivateSettings } from "@/lib/db";
+import { AdminSwitch } from "../ui/AdminParts";
 import { absoluteUrl, paths } from "@/lib/links";
 import {
   topUpSuccessEmbed,
@@ -80,16 +81,10 @@ const LowStockAlertConfig = ({ form, setForm }: { form: any; setForm: (f: any) =
   const isChecked = (id: string) => allSelected || selected.includes(id);
 
   return (
-    <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 space-y-3">
+    <div className="flex flex-col gap-3 min-w-0 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[11px] font-bold text-amber-400 flex items-center gap-1">⚙️ ตั้งค่าการแจ้งเตือน</span>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <div
-            className={`toggle-slider ${onlyZero ? "toggle-active" : ""}`}
-            onClick={() => setForm({ ...form, lowStockWebhookOnlyZero: !onlyZero })}
-          />
-          <span className="text-[10px] text-foreground">แจ้งเฉพาะตอนคีย์หมด (0)</span>
-        </label>
+        <AdminSwitch size="sm" checked={onlyZero} onChange={(v) => setForm({ ...form, lowStockWebhookOnlyZero: v })} label={<span className="text-[11px] font-normal">แจ้งเฉพาะตอนคีย์หมด (0)</span>} />
       </div>
 
       <div>
@@ -466,12 +461,12 @@ const SignupEmbedFieldToggles = ({ value, onChange }: { value: Partial<Record<Si
   const isOn = (k: SignupFieldKey) => value[k] !== false;
   const toggle = (k: SignupFieldKey) => onChange({ ...value, [k]: !isOn(k) });
   return (
-    <div className="rounded-lg border border-border/40 bg-muted/10 p-2.5 -mt-1">
-      <div className="text-[10px] font-semibold text-muted-foreground mb-1.5 flex items-center gap-1">
+    <div className="min-w-0">
+      <p className="text-[11px] font-medium text-muted-foreground flex flex-wrap items-center gap-x-1.5">
         <span>⚙️ ฟิลด์ใน Embed สมัครสมาชิก</span>
-        <span className="text-[9px] opacity-70">(ชื่อ + อีเมล แสดงตลอด)</span>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
+        <span className="text-[10px] opacity-70">(ชื่อ + อีเมล แสดงตลอด)</span>
+      </p>
+      <div className="flex flex-wrap gap-1.5 mt-2 mb-3 p-2 bg-zinc-950/50 rounded-lg border border-zinc-800">
         {SIGNUP_FIELD_OPTIONS.map((opt) => {
           const on = isOn(opt.key);
           return (
@@ -479,7 +474,8 @@ const SignupEmbedFieldToggles = ({ value, onChange }: { value: Partial<Record<Si
               key={opt.key}
               type="button"
               onClick={() => toggle(opt.key)}
-              className={`text-[10px] px-2 py-1 rounded-md border transition-all ${on ? "border-primary/60 bg-primary/15 text-foreground" : "border-border/40 bg-muted/20 text-muted-foreground line-through"}`}
+              aria-pressed={on}
+              className={`text-[11px] px-2 py-1 rounded-md border transition-colors whitespace-nowrap ${on ? "border-cyan-500/50 bg-cyan-500/10 text-foreground" : "border-zinc-800 bg-zinc-900 text-muted-foreground line-through"}`}
             >
               {opt.emoji} {opt.label}
             </button>
@@ -490,32 +486,37 @@ const SignupEmbedFieldToggles = ({ value, onChange }: { value: Partial<Record<Si
   );
 };
 
-const MultiWebhookField = ({ label, primaryValue, onPrimaryChange, extraUrls, onExtraUrlsChange, hint, brandName, testType, emoji, enabled, onToggle }: MultiWebhookFieldProps) => (
-  <div className={`space-y-2 transition-opacity ${enabled ? "" : "opacity-60"}`}>
-    <div className="flex items-center justify-between gap-2">
-      <label className="block text-xs font-semibold text-foreground">{emoji && <span className="mr-1">{emoji}</span>}{label}</label>
+const MultiWebhookField = ({ label, primaryValue, onPrimaryChange, extraUrls, onExtraUrlsChange, hint, brandName, testType, emoji, enabled, onToggle, children }: MultiWebhookFieldProps & { children?: React.ReactNode }) => (
+  <div className={`flex flex-col gap-2 min-w-0 transition-opacity ${enabled ? "" : "opacity-60"}`}>
+    <div className="flex items-center justify-between gap-3 min-w-0">
+      <label className="min-w-0 truncate text-xs font-semibold text-foreground">{emoji && <span className="mr-1">{emoji}</span>}{label}</label>
       <button
+        type="button"
         onClick={() => onToggle(!enabled)}
-        className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition-all ${enabled ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" : "bg-muted/30 text-muted-foreground border border-border/30"}`}
+        aria-pressed={enabled}
+        className={`shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors ${enabled ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-zinc-800 text-muted-foreground border-zinc-700"}`}
         title={enabled ? "คลิกเพื่อปิดการแจ้งเตือน" : "คลิกเพื่อเปิดการแจ้งเตือน"}
       >
         {enabled ? <Power size={10} /> : <PowerOff size={10} />}
         {enabled ? "เปิดอยู่" : "ปิดอยู่"}
       </button>
     </div>
-    <div className="flex gap-2">
-      <input type="url" value={primaryValue} onChange={(e) => onPrimaryChange(e.target.value)} className="input-glass flex-1 px-3 py-2 text-xs" placeholder="https://discord.com/api/webhooks/..." />
-      <button onClick={() => testWebhook(primaryValue, testType, brandName)} className="btn-glass px-2.5 py-2 text-xs shrink-0" title="ทดสอบ"><Send size={13} /></button>
+    <div className="flex gap-2 min-w-0">
+      <input type="url" value={primaryValue} onChange={(e) => onPrimaryChange(e.target.value)} className="input-glass min-w-0 flex-1 px-3 py-2 text-xs font-mono" placeholder="https://discord.com/api/webhooks/..." aria-label={`${label} URL`} />
+      <button type="button" onClick={() => testWebhook(primaryValue, testType, brandName)} className="btn-glass px-2.5 py-2 text-xs shrink-0" title="ทดสอบ" aria-label={`ทดสอบ ${label}`}><Send size={13} /></button>
     </div>
     {extraUrls.map((url, i) => (
-      <div key={i} className="flex gap-2">
-        <input type="url" value={url} onChange={(e) => { const copy = [...extraUrls]; copy[i] = e.target.value; onExtraUrlsChange(copy); }} className="input-glass flex-1 px-3 py-2 text-xs" placeholder={`URL #${i + 2}`} />
-        <button onClick={() => testWebhook(url, testType, brandName)} className="btn-glass px-2.5 py-2 text-xs shrink-0" title="ทดสอบ"><Send size={13} /></button>
-        <button onClick={() => onExtraUrlsChange(extraUrls.filter((_, j) => j !== i))} className="btn-glass px-2.5 py-2 text-xs shrink-0 text-destructive" title="ลบ"><Trash2 size={13} /></button>
+      <div key={i} className="flex gap-2 min-w-0">
+        <input type="url" value={url} onChange={(e) => { const copy = [...extraUrls]; copy[i] = e.target.value; onExtraUrlsChange(copy); }} className="input-glass min-w-0 flex-1 px-3 py-2 text-xs font-mono" placeholder={`URL #${i + 2}`} aria-label={`${label} URL #${i + 2}`} />
+        <button type="button" onClick={() => testWebhook(url, testType, brandName)} className="btn-glass px-2.5 py-2 text-xs shrink-0" title="ทดสอบ"><Send size={13} /></button>
+        <button type="button" onClick={() => onExtraUrlsChange(extraUrls.filter((_, j) => j !== i))} className="btn-glass px-2.5 py-2 text-xs shrink-0 text-destructive" title="ลบ"><Trash2 size={13} /></button>
       </div>
     ))}
-    <button onClick={() => onExtraUrlsChange([...extraUrls, ""])} className="text-[10px] text-primary hover:underline flex items-center gap-1"><Plus size={10} /> เพิ่ม URL</button>
-    {hint && <p className="text-[10px] text-muted-foreground">{hint}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <button type="button" onClick={() => onExtraUrlsChange([...extraUrls, ""])} className="text-[11px] text-primary hover:underline flex items-center gap-1"><Plus size={11} /> เพิ่ม URL</button>
+      {hint && <p className="text-[11px] text-muted-foreground min-w-0">{hint}</p>}
+    </div>
+    {children}
   </div>
 );
 
@@ -543,30 +544,30 @@ const CategoryGroup = ({
     : 0;
   const allOn = eventKeys ? enabledCount === eventKeys.length : true;
   return (
-    <div className="rounded-xl border border-border/30 bg-card/50 overflow-hidden">
-      <div className="w-full flex items-center gap-3 px-4 py-3 hover:bg-muted/20 transition-colors">
-        <button onClick={() => setOpen(!open)} className="flex items-center gap-3 flex-1 text-left">
+    <section data-webhook-card={title} className="flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
+      <header className="flex items-center gap-3 px-4 py-3 min-w-0">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
           <Icon size={16} className="text-primary shrink-0" />
-          <span className="text-sm font-bold text-foreground flex-1">{title}</span>
-          <span className="text-[10px] text-muted-foreground bg-muted/30 px-2 py-0.5 rounded-full">{count}</span>
+          <span className="text-sm font-semibold text-foreground truncate min-w-0">{title}</span>
+          <span className="shrink-0 text-[10px] text-muted-foreground bg-zinc-800 px-2 py-0.5 rounded-full">{count}</span>
         </button>
         {eventKeys && onBulkToggle && (
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); onBulkToggle(!allOn); }}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition-all ${allOn ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" : "bg-muted/30 text-muted-foreground border border-border/30"}`}
+            onClick={() => onBulkToggle(!allOn)}
+            className={`shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors ${allOn ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-zinc-800 text-muted-foreground border-zinc-700"}`}
             title={allOn ? "ปิดทั้งหมวดนี้" : "เปิดทั้งหมวดนี้"}
           >
             {allOn ? <Power size={10} /> : <PowerOff size={10} />}
             {enabledCount}/{eventKeys.length}
           </button>
         )}
-        <button onClick={() => setOpen(!open)}>
+        <button type="button" onClick={() => setOpen(!open)} aria-label={open ? `ย่อ ${title}` : `ขยาย ${title}`} className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center hover:bg-zinc-800">
           <ChevronDown size={14} className={`text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
         </button>
-      </div>
-      {open && <div className="px-4 pb-4 space-y-4 border-t border-border/20 pt-3">{children}</div>}
-    </div>
+      </header>
+      {open && <div className="flex flex-col gap-5 border-t border-zinc-800 p-4">{children}</div>}
+    </section>
   );
 };
 
@@ -575,7 +576,11 @@ interface AdminWebhooksProps {
   setForm: (form: any) => void;
   settings: any;
   updateSettings: (updates: any) => void;
-  handleSave: (overrideForm?: any) => void;
+  handleSave: (overrideForm?: any) => Promise<boolean> | void;
+  /** Merge loaded values into the form without marking it edited. */
+  hydrateForm: (patch: Record<string, unknown>) => void;
+  /** Make the unsaved-changes bar save through this tab (URLs go to the private store). */
+  setSaveOverride: (fn: (() => Promise<unknown>) | null) => void;
   sendDailySummary: (settings: any, updateSettings: any, force?: boolean) => Promise<void>;
 }
 
@@ -595,8 +600,8 @@ const WebhookLogPanel = () => {
   const failedCount = log.filter(e => e.status === "failed").length;
 
   return (
-    <div className="rounded-xl border border-border/30 bg-card/50 overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border/20">
+    <section data-webhook-card="log" className="flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-zinc-800">
         <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
           <ScrollText size={15} className="text-primary" /> ประวัติการส่ง
         </h3>
@@ -644,12 +649,12 @@ const WebhookLogPanel = () => {
           </pre>
         )}
       </div>
-    </div>
+    </section>
   );
 };
 
 /* ── Main Component ── */
-const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, sendDailySummary }: AdminWebhooksProps) => {
+const AdminWebhooks = ({ form, setForm, hydrateForm, setSaveOverride, settings, updateSettings, handleSave, sendDailySummary }: AdminWebhooksProps) => {
   const loadedRef = useRef(false);
   const [privateLoading, setPrivateLoading] = useState(true);
   const [migrated, setMigrated] = useState(false);
@@ -672,12 +677,12 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
           await mergePrivateSettings("webhooks", merged);
           // Clear legacy URL fields from the public settings doc
           await updateSettings(blankUrlFields());
-          setForm((prev: any) => ({ ...prev, ...blankUrlFields(), ...merged }));
+          hydrateForm({ ...blankUrlFields(), ...merged });
           setMigrated(true);
           toast.success(`ย้าย Webhook URLs (${legacyKeys.length} ฟิลด์) ไปยังที่จัดเก็บส่วนตัวเรียบร้อย`);
         } else {
-          // Just hydrate form with private values
-          setForm((prev: any) => ({ ...prev, ...privateData }));
+          // Just hydrate form with private values (loading them isn't an edit)
+          hydrateForm(privateData);
         }
       } catch (e: any) {
         console.error("[AdminWebhooks] load private failed:", e);
@@ -720,6 +725,8 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
       const cleaned = { ...form, ...blankUrlFields() };
       setForm(cleaned);
       await handleSave(cleaned);
+      // The URLs live in the private doc: show them again (as saved, not as edits).
+      hydrateForm(fullUrlSet);
 
       // Bust the edge-function URL cache so newly added URLs fan out on next event
       try {
@@ -737,8 +744,16 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
     }
   };
 
+  // The unsaved-changes bar must save through saveAll (URLs → private store).
+  const saveAllRef = useRef(saveAll);
+  saveAllRef.current = saveAll;
+  useEffect(() => {
+    setSaveOverride(() => saveAllRef.current());
+    return () => setSaveOverride(null);
+  }, [setSaveOverride]);
+
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-5">
       {/* Header */}
       <div>
         <h1 className="text-xl font-bold text-foreground">Discord Webhook</h1>
@@ -754,7 +769,7 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
       </div>
 
       {/* Privacy / PII masking toggles */}
-      <div className="rounded-xl border border-border/30 bg-card/50 p-4 space-y-3">
+      <section data-webhook-card="privacy" className="flex flex-col gap-4 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-4">
         <div className="flex items-center gap-2">
           <Lock size={14} className="text-primary" />
           <h3 className="text-sm font-bold text-foreground">ความเป็นส่วนตัว (PII Masking)</h3>
@@ -763,67 +778,58 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
           เมื่อเปิด ระบบจะปิดบังอีเมล/IP บางส่วนก่อนเขียนลง log หรือส่งไป Discord (เช่น <code>jo***@gmail.com</code>, <code>123.45.x.x</code>)
         </p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label className="flex items-center justify-between gap-2 rounded-lg border border-border/30 bg-muted/10 px-3 py-2 cursor-pointer hover:bg-muted/20 transition-colors">
-            <div>
-              <div className="text-xs font-semibold text-foreground">Mask PII ใน Activity Logs</div>
-              <div className="text-[10px] text-muted-foreground">ซ่อน email + IP ใน <code>activity_logs</code></div>
+          <div className="flex items-center justify-between gap-3 min-w-0 rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-foreground">Mask PII ใน Activity Logs</p>
+              <p className="text-[11px] text-muted-foreground">ซ่อน email + IP ใน <code>activity_logs</code></p>
             </div>
-            <div
-              className={`toggle-slider shrink-0 ${form.logMaskPii ? "toggle-active" : ""}`}
-              onClick={() => setForm({ ...form, logMaskPii: !form.logMaskPii })}
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 rounded-lg border border-border/30 bg-muted/10 px-3 py-2 cursor-pointer hover:bg-muted/20 transition-colors">
-            <div>
-              <div className="text-xs font-semibold text-foreground">Mask PII ใน Discord Webhooks</div>
-              <div className="text-[10px] text-muted-foreground">ซ่อน email + IP ใน embed ที่ส่งไป Discord</div>
+            <AdminSwitch checked={!!form.logMaskPii} onChange={(v) => setForm({ ...form, logMaskPii: v })} />
+          </div>
+          <div className="flex items-center justify-between gap-3 min-w-0 rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-foreground">Mask PII ใน Discord Webhooks</p>
+              <p className="text-[11px] text-muted-foreground">ซ่อน email + IP ใน embed ที่ส่งไป Discord</p>
             </div>
-            <div
-              className={`toggle-slider shrink-0 ${form.webhookMaskPii ? "toggle-active" : ""}`}
-              onClick={() => setForm({ ...form, webhookMaskPii: !form.webhookMaskPii })}
-            />
-          </label>
+            <AdminSwitch checked={!!form.webhookMaskPii} onChange={(v) => setForm({ ...form, webhookMaskPii: v })} />
+          </div>
         </div>
-      </div>
+      </section>
 
       {/* 2-column: Fallback + Daily Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Fallback Webhook */}
-        <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-3">
+        <section data-webhook-card="fallback" className="flex flex-col gap-4 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-4">
           <div className="flex items-center gap-2">
             <Globe size={16} className="text-primary" />
             <h3 className="text-sm font-bold text-foreground">Webhook หลัก (Fallback)</h3>
           </div>
           <p className="text-[10px] text-muted-foreground">ใช้เป็น fallback เมื่อไม่ได้ตั้ง Webhook เฉพาะหมวด</p>
-          <div className="flex gap-2">
-            <input type="url" value={form.discordWebhookUrl || ""} onChange={(e) => setForm({ ...form, discordWebhookUrl: e.target.value })} className="input-glass flex-1 px-3 py-2 text-xs" placeholder="https://discord.com/api/webhooks/..." />
-            <button onClick={() => testWebhook(form.discordWebhookUrl || "", "fallback", form.brandName)} className="btn-glass px-3 py-2 text-xs shrink-0 flex items-center gap-1"><Send size={13} /> ทดสอบ</button>
+          <div className="flex gap-2 min-w-0">
+            <input type="url" value={form.discordWebhookUrl || ""} onChange={(e) => setForm({ ...form, discordWebhookUrl: e.target.value })} className="input-glass min-w-0 flex-1 px-3 py-2 text-xs font-mono" placeholder="https://discord.com/api/webhooks/..." aria-label="Webhook หลัก URL" />
+            <button type="button" onClick={() => testWebhook(form.discordWebhookUrl || "", "fallback", form.brandName)} className="btn-glass px-3 py-2 text-xs shrink-0 flex items-center gap-1"><Send size={13} /> ทดสอบ</button>
           </div>
-        </div>
+        </section>
 
         {/* Daily Summary */}
-        <div className="rounded-xl border border-border/30 bg-card/50 p-4 space-y-3">
+        <section data-webhook-card="daily-summary" className="flex flex-col gap-4 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-4">
           <div className="flex items-center gap-2">
             <Clock size={16} className="text-primary" />
             <h3 className="text-sm font-bold text-foreground">สรุปรายวัน</h3>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <div className={`toggle-slider ${form.dailySummaryEnabled ? "toggle-active" : ""}`} onClick={() => setForm({ ...form, dailySummaryEnabled: !form.dailySummaryEnabled })} />
-              <span className="text-xs text-foreground">เปิดใช้</span>
-            </label>
-            <input type="time" value={form.dailySummaryTime || "23:00"} onChange={(e) => setForm({ ...form, dailySummaryTime: e.target.value })} className="input-glass px-2 py-1.5 text-xs" />
+          <div className="flex flex-wrap items-center gap-3">
+            <AdminSwitch checked={!!form.dailySummaryEnabled} onChange={(v) => setForm({ ...form, dailySummaryEnabled: v })} label="เปิดใช้" />
+            <input type="time" value={form.dailySummaryTime || "23:00"} onChange={(e) => setForm({ ...form, dailySummaryTime: e.target.value })} className="input-glass px-2 py-1.5 text-xs font-mono" aria-label="เวลาส่งสรุป" />
           </div>
           {form.lastDailySummaryDate && <p className="text-[10px] text-muted-foreground">ส่งล่าสุด: {form.lastDailySummaryDate}</p>}
-          <button onClick={() => sendDailySummary(settings, updateSettings, true)} disabled={!form.webhookDailySummary && !form.discordWebhookUrl} className="btn-glass w-full py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-50">
+          <button type="button" onClick={() => sendDailySummary(settings, updateSettings, true)} disabled={!form.webhookDailySummary && !form.discordWebhookUrl} className="btn-glass w-full py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-50">
             <Send size={12} /> ส่งสรุปตอนนี้
           </button>
-        </div>
+        </section>
       </div>
 
       {/* Webhook Categories */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-foreground">📢 Webhook ตามหมวด</h2>
           <span className="text-[10px] text-muted-foreground bg-muted/20 px-2 py-0.5 rounded-full">รองรับหลาย URL ต่อหมวด</span>
         </div>
@@ -843,13 +849,14 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
           const topupKeys = ["topUp", "topUpQR", "giftCode", "slipVerify"];
           const otherKeys = ["wheelSpin", "wheelKey", "dailySummary", "linkPage"];
           return (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="flex flex-col gap-4">
           <CategoryGroup icon={Users} title="ผู้ใช้งาน" count={2} eventKeys={userKeys} events={events} onBulkToggle={(v) => bulkSet(userKeys, v)}>
-            <MultiWebhookField {...wf("signup")} emoji="🆕" label="สมัครสมาชิก" primaryValue={form.webhookSignup || ""} onPrimaryChange={(v) => setForm({ ...form, webhookSignup: v })} extraUrls={form.webhookSignupUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookSignupUrls: urls })} hint="แจ้งเตือนเมื่อมีผู้ใช้ใหม่ พร้อม IP, อุปกรณ์" brandName={form.brandName} testType="signup" />
-            <SignupEmbedFieldToggles
-              value={form.signupEmbedFields || {}}
-              onChange={(next) => setForm({ ...form, signupEmbedFields: next })}
-            />
+            <MultiWebhookField {...wf("signup")} emoji="🆕" label="สมัครสมาชิก" primaryValue={form.webhookSignup || ""} onPrimaryChange={(v) => setForm({ ...form, webhookSignup: v })} extraUrls={form.webhookSignupUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookSignupUrls: urls })} hint="แจ้งเตือนเมื่อมีผู้ใช้ใหม่ พร้อม IP, อุปกรณ์" brandName={form.brandName} testType="signup">
+              <SignupEmbedFieldToggles
+                value={form.signupEmbedFields || {}}
+                onChange={(next) => setForm({ ...form, signupEmbedFields: next })}
+              />
+            </MultiWebhookField>
             <MultiWebhookField {...wf("login")} emoji="🔑" label="เข้าสู่ระบบ" primaryValue={form.webhookLogin || ""} onPrimaryChange={(v) => setForm({ ...form, webhookLogin: v })} extraUrls={form.webhookLoginUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookLoginUrls: urls })} hint="แจ้งเตือนเมื่อผู้ใช้เข้าสู่ระบบ พร้อม IP, ยศ" brandName={form.brandName} testType="login" />
           </CategoryGroup>
 
@@ -858,7 +865,7 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
             <MultiWebhookField {...wf("freeClaim")} emoji="🎁" label="กดฟรี (HightXCrew+)" primaryValue={form.webhookFreeClaim || ""} onPrimaryChange={(v) => setForm({ ...form, webhookFreeClaim: v })} extraUrls={form.webhookFreeClaimUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookFreeClaimUrls: urls })} hint="แอดมิน/ผู้มีสิทธิ กดฟรีพร้อมหลักฐาน" brandName={form.brandName} testType="freeClaim" />
             <MultiWebhookField {...wf("keyImport")} emoji="➕" label="เพิ่มคีย์เข้าสต็อก" primaryValue={form.webhookKeyImport || ""} onPrimaryChange={(v) => setForm({ ...form, webhookKeyImport: v })} extraUrls={form.webhookKeyImportUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookKeyImportUrls: urls })} hint="แจ้งเมื่อแอดมิน import คีย์ใหม่" brandName={form.brandName} testType="keyImport" />
             <MultiWebhookField {...wf("keyDelete")} emoji="🗑️" label="ลบคีย์ / Archive" primaryValue={form.webhookKeyDelete || ""} onPrimaryChange={(v) => setForm({ ...form, webhookKeyDelete: v })} extraUrls={form.webhookKeyDeleteUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookKeyDeleteUrls: urls })} hint="ลบเดี่ยว/จำนวนมาก/Archive 90 วัน" brandName={form.brandName} testType="keyDelete" />
-            <div className="space-y-2">
+            <div className="flex flex-col gap-2 min-w-0">
               <MultiWebhookField {...wf("lowStock")} emoji="⚠️" label="คีย์ใกล้หมด" primaryValue={form.webhookLowStock || ""} onPrimaryChange={(v) => setForm({ ...form, webhookLowStock: v })} extraUrls={form.webhookLowStockUrls || []} onExtraUrlsChange={(urls) => setForm({ ...form, webhookLowStockUrls: urls })} hint="แจ้งเตือนเฉพาะสินค้าที่เลือก + กำหนดจำนวนที่จะเตือนได้" brandName={form.brandName} testType="lowStock" />
               <LowStockAlertConfig form={form} setForm={setForm} />
             </div>
@@ -887,7 +894,7 @@ const AdminWebhooks = ({ form, setForm, settings, updateSettings, handleSave, se
       <WebhookLogPanel />
 
       {/* Save */}
-      <button onClick={saveAll} className="btn-gradient w-full py-3 text-sm flex items-center justify-center gap-2 rounded-xl"><Save size={15} /> บันทึกการตั้งค่า Webhook</button>
+      <button type="button" onClick={saveAll} className="btn-gradient w-full py-3 text-sm flex items-center justify-center gap-2 rounded-xl"><Save size={15} /> บันทึกการตั้งค่า Webhook</button>
     </div>
   );
 };

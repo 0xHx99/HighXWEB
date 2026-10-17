@@ -182,6 +182,18 @@ const AdminPage = () => {
     toast.success("บันทึกสำเร็จ!");
     return true;
   }, [settingsLoading, formReady, updateSettings, form]);
+  /**
+   * Merge values a tab loads from elsewhere (e.g. private webhook URLs) into the
+   * form AND the saved snapshot, so loading them doesn't count as an edit.
+   */
+  const hydrateForm = useCallback((patch: Record<string, unknown>) => {
+    setForm((prev: typeof form) => ({ ...prev, ...patch }));
+    setSavedJson((prev) => (prev ? JSON.stringify({ ...JSON.parse(prev), ...patch }) : prev));
+  }, []);
+  /** A tab whose settings don't all live in site_settings registers its own save for the bar. */
+  const saveOverride = useRef<(() => Promise<unknown>) | null>(null);
+  const setSaveOverride = useCallback((fn: (() => Promise<unknown>) | null) => { saveOverride.current = fn; }, []);
+
   const resetForm = useCallback(() => {
     if (!savedJson) return;
     setForm(JSON.parse(savedJson));
@@ -294,7 +306,7 @@ const AdminPage = () => {
               <ErrorBoundary compact resetKey={activeTab} label={activeItem?.label}>
                 <Suspense fallback={<div className="py-16 flex items-center justify-center text-xs text-muted-foreground gap-2"><RefreshCw size={14} className="animate-spin" /> กำลังโหลด...</div>}>
                   {render?.({
-                    form, setForm, handleSave, settings, updateSettings, user, profile, users, loadUsers, isOwner, isAdmin,
+                    form, setForm, handleSave, hydrateForm, setSaveOverride, settings, updateSettings, user, profile, users, loadUsers, isOwner, isAdmin,
                     openTab: (id) => openTab(id), sections,
                   })}
                 </Suspense>
@@ -303,7 +315,7 @@ const AdminPage = () => {
           </div>
         </div>
 
-        <UnsavedChangesBar show={dirty} saving={saving} onReset={resetForm} onSave={() => handleSave()} />
+        <UnsavedChangesBar show={dirty} saving={saving} onReset={resetForm} onSave={() => (saveOverride.current ? saveOverride.current() : handleSave())} />
       </div>
     </div>
   );
