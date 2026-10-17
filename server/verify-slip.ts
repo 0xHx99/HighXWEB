@@ -263,7 +263,11 @@ async function handleTopUp(body: any): Promise<Response> {
   if (!userRow) return err('ไม่พบผู้ใช้', 'NOT_FOUND');
   if (userRow.banned) return err('บัญชีถูกระงับ', 'BANNED');
   const settingsRow = await getDoc("site_settings", "site");
-  const settings = settingsRow ? (() => { try { return JSON.parse(String(settingsRow.data || '{}')); } catch { return {}; } })() : {};
+  // getDoc() already JSON-decodes `data`; re-parsing an object read every setting as {}.
+  const settings = settingsRow
+    ? (typeof settingsRow.data === 'object' && settingsRow.data ? settingsRow.data as { topUp?: Record<string, unknown> }
+      : (() => { try { return JSON.parse(String(settingsRow.data || '{}')); } catch { return {}; } })())
+    : {};
   const topUp = settings.topUp || {};
   if (topUp.enabled === false) return err('ระบบเติมเงินปิดอยู่', 'DISABLED');
   if (type === 'bank' && topUp.bankSlipEnabled === false) return err('ช่องทางสลิปธนาคารปิดอยู่', 'DISABLED');

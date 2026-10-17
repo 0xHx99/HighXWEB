@@ -21,6 +21,7 @@ import { promoUsage, redemptionStmts } from "./_shared/promos.ts";
 import { payReferralMilestones, pendingReferral, referralPaidBy, referralPayoutStmts } from "./_shared/referral.ts";
 import { purgeStockCache, readStockFor } from "./_shared/stock.ts";
 import type { RequestCtx } from "./_shared/runtime.ts";
+import { dispatchWebhook } from "./_shared/webhooks.ts";
 
 interface BoundStmt {
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -49,7 +50,83 @@ function bump(map: Map<string, { c: number; ts: number }>, key: string, windowMs
   return rec.c > max;
 }
 
-export default async function handler(req: Request, _ctx?: RequestCtx): Promise<Response> {
+// ── Discord notifications (sent here, after the commit — not by the browser) ──
+// Same embeds the cart used to post through send-webhook. Free (staff) claims
+// stay browser-side: their freeClaim embed carries the uploaded proof image.
+const maskKey = (k: string): string => {
+  const s = String(k ?? "");
+  if (s.length <= 8) return s.slice(0, 2) + "•••";
+  return `${s.slice(0, 4)}••••${s.slice(-2)}`;
+};
+const productImage = (settings: Record<string, unknown>, productId: string) => {
+  const products = Array.isArray(settings.products) ? (settings.products as { id?: string; imageUrl?: string }[]) : [];
+  const url = String(products.find((p) => p?.id === productId)?.imageUrl || "").trim();
+  return url ? { thumbnail: { url } } : {};
+};
+
+export function checkoutWebhooks(p: {
+  settings: Record<string, unknown>;
+  uid: string; email: string; displayName: string; role: string;
+  orderId: string; charged: number; claimMessage: string;
+  groups: { productId: string; productName: string; durationLabel: string; keys: string[] }[];
+}): { type: "keyClaim" | "purchase"; embeds: Record<string, unknown>[]; dedupeKey: string }[] {
+  const brandName = String(p.settings.brandName || "");
+  const timestamp = new Date().toISOString();
+  const footer = { text: `${brandName} • uid:${p.uid}`.trim() };
+  const actor = p.displayName || p.email || "Unknown";
+  const groups = p.groups.filter((g) => g.keys.length > 0);
+  if (!groups.length) return [];
+
+  const claimEmbeds = groups.map((g) => {
+    const shown = g.keys.slice(0, 10).map((k) => `\`${maskKey(k)}\``).join("\n");
+    const extra = g.keys.length > 10 ? `\n…และอีก ${g.keys.length - 10} คีย์` : "";
+    return {
+      title: "🛒 กดคีย์จากตะกร้า",
+      color: 0x22c55e,
+      fields: [
+        { name: "👤 ผู้ทำรายการ", value: actor, inline: true },
+        { name: "🎭 บทบาท", value: p.role || "user", inline: true },
+        { name: "🔢 จำนวน", value: `${g.keys.length.toLocaleString()} คีย์`, inline: true },
+        { name: "📦 สินค้า", value: `${g.productName}${g.durationLabel ? ` — ${g.durationLabel}` : ""}`, inline: false },
+        { name: "🔑 คีย์", value: shown + extra, inline: false },
+        ...(p.claimMessage.trim() ? [{ name: "📝 หมายเหตุ", value: p.claimMessage.trim(), inline: false }] : []),
+        { name: "🆔 Ref", value: `\`${p.orderId}\``, inline: false },
+      ],
+      ...productImage(p.settings, g.productId),
+      timestamp, footer,
+    };
+  });
+  const out: ReturnType<typeof checkoutWebhooks> = [];
+  // Discord takes at most 10 embeds per message.
+  for (let i = 0; i < claimEmbeds.length; i += 10) {
+    out.push({ type: "keyClaim", embeds: claimEmbeds.slice(i, i + 10), dedupeKey: `keyClaim:${p.orderId}:${i}` });
+  }
+
+  if (p.charged > 0) {
+    const details = groups.map((g) => `${g.productName} (${g.durationLabel}) x${g.keys.length}`).join(", ");
+    const thumb = groups.map((g) => productImage(p.settings, g.productId)).find((t) => "thumbnail" in t) || {};
+    out.push({
+      type: "purchase",
+      dedupeKey: `purchase:${p.orderId}`,
+      embeds: [{
+        title: "🛒 ซื้อสินค้า",
+        color: 0xf59e0b,
+        fields: [
+          { name: "👤 ผู้ใช้", value: `${p.displayName || "-"} (${p.email || "-"})`, inline: true },
+          { name: "🎭 ยศ", value: p.role || "user", inline: true },
+          { name: "💰 ราคารวม", value: `฿${p.charged.toLocaleString()}`, inline: true },
+          { name: "📦 รายการ", value: details, inline: false },
+          { name: "🆔 Order", value: `\`${p.orderId}\``, inline: false },
+        ],
+        ...thumb,
+        timestamp, footer,
+      }],
+    });
+  }
+  return out;
+}
+
+export default async function handler(req: Request, ctx?: RequestCtx): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const auth = await verifyJwtRequest(req);
@@ -310,6 +387,17 @@ export default async function handler(req: Request, _ctx?: RequestCtx): Promise<
         await payReferralMilestones(paid.referrer_id, settings.referral, uid)
           .catch((e) => console.warn("[claim-keys] referral milestone payout failed", e));
       }
+    }
+
+    // Discord: after the commit, off the response path. waitUntil keeps the
+    // fetches alive once the Worker has answered (they'd be cancelled otherwise).
+    if (!quote.free) {
+      const notify = Promise.all(checkoutWebhooks({
+        settings, uid, email, displayName, role, orderId, charged: charge, claimMessage, groups,
+      }).map((w) => dispatchWebhook(w.type, w.embeds, { dedupeKey: w.dedupeKey })))
+        .catch((e) => console.warn("[claim-keys] webhook dispatch failed", e));
+      if (ctx) ctx.waitUntil(notify);
+      else await notify;
     }
 
     return ok({

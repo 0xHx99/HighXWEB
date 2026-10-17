@@ -17,7 +17,7 @@ import { applyStockUpdate, mergeCounts, onStockChange } from "@/lib/keyCounts";
 import { notifyWalletChanged } from "@/lib/walletEvents";
 import { useNotifications } from "@/components/NotificationPanel";
 import { safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
-import { freeClaimEmbed, keyStockActivityEmbed } from "@/lib/webhookTemplates";
+import { freeClaimEmbed } from "@/lib/webhookTemplates";
 import { bundleDiscountFor, unitPriceFor } from "../../server/_shared/pricing";
 
 const GlobalCartPanel = () => {
@@ -188,39 +188,26 @@ const GlobalCartPanel = () => {
     }
   };
 
-  const sendClaimToDiscord = async (allClaimedKeys: { product: Product; duration: ProductDuration; keys: string[] }[]) => {
+  // Paid/normal checkouts are announced by the server (claim-keys) after its
+  // commit. Only free staff claims post from here: the proof image lives in the browser.
+  const sendFreeClaimToDiscord = async (allClaimedKeys: { product: Product; duration: ProductDuration; keys: string[] }[]) => {
     if (allClaimedKeys.length === 0) return;
     try {
       const { sendWebhook } = await import("@/lib/webhookSender");
       const totalCount = allClaimedKeys.reduce((s, g) => s + g.keys.length, 0);
       const actorDisplay = profile?.displayName || profile?.email || "Unknown";
       const proofName = attachedImage ? `claim-proof-${Date.now()}.${(attachedImage.name.split(".").pop() || "png").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "png"}` : undefined;
-      if (canFreeClaim) {
-        await sendWebhook(settings, "freeClaim", [freeClaimEmbed({
-          actorDisplay,
-          actorEmail: user.email || "",
-          actorRole: profile?.role || "user",
-          totalCount,
-          groups: allClaimedKeys.map((g) => ({ productName: g.product.name, durationLabel: g.duration.label, keys: g.keys, productImageUrl: g.product.imageUrl })),
-          message: claimMessage,
-          hasProofImage: !!imagePreview,
-          proofAttachmentName: imagePreview ? proofName : undefined,
-          brandName: settings.brandName,
-        })], imagePreview && proofName ? { attachments: [{ name: proofName, contentType: attachedImage?.type || "image/png", dataUrl: imagePreview }] } : {});
-      } else {
-        await sendWebhook(settings, "keyClaim", allClaimedKeys.map((g) => keyStockActivityEmbed({
-          action: "purchase",
-          actorDisplay,
-          actorRole: profile?.role || "user",
-          productName: g.product.name,
-          productImageUrl: g.product.imageUrl,
-          durationLabel: g.duration.label,
-          count: g.keys.length,
-          keys: g.keys,
-          note: claimMessage.trim() || undefined,
-          brandName: settings.brandName,
-        })));
-      }
+      await sendWebhook(settings, "freeClaim", [freeClaimEmbed({
+        actorDisplay,
+        actorEmail: user.email || "",
+        actorRole: profile?.role || "user",
+        totalCount,
+        groups: allClaimedKeys.map((g) => ({ productName: g.product.name, durationLabel: g.duration.label, keys: g.keys, productImageUrl: g.product.imageUrl })),
+        message: claimMessage,
+        hasProofImage: !!imagePreview,
+        proofAttachmentName: imagePreview ? proofName : undefined,
+        brandName: settings.brandName,
+      })], imagePreview && proofName ? { attachments: [{ name: proofName, contentType: attachedImage?.type || "image/png", dataUrl: imagePreview }] } : {});
     } catch (err) { console.error("Discord webhook failed:", err); }
   };
 
@@ -333,18 +320,8 @@ const GlobalCartPanel = () => {
 
         (async () => {
           try {
-            sendClaimToDiscord(allClaimedKeys).catch(e => console.error("Discord webhook failed:", e));
+            if (data.purchaseType === "free") sendFreeClaimToDiscord(allClaimedKeys).catch(e => console.error("Discord webhook failed:", e));
             logActivity(user, profile, "key_claim", `เคลมคีย์ตะกร้า: ${details}${claimMessage ? ` | ข้อความ: ${claimMessage}` : ""}`).catch(() => {});
-
-            if (charged > 0) {
-              const userDisplay = `${profile?.displayName || '-'} (${user.email || '-'})`;
-              const firstProductImage = allClaimedKeys.find((g) => g.product.imageUrl)?.product.imageUrl;
-              const purchaseEmbed = { title: "🛒 ซื้อสินค้า", color: 0xf59e0b, fields: [{ name: "👤 ผู้ใช้", value: userDisplay, inline: true }, { name: "🎭 ยศ", value: profile?.role || "user", inline: true }, { name: "💰 ราคารวม", value: `฿${charged.toLocaleString()}`, inline: true }, { name: "📦 รายการ", value: details, inline: false }], ...(firstProductImage ? { thumbnail: { url: firstProductImage } } : {}), timestamp: new Date().toISOString(), footer: { text: settings.brandName } };
-              try {
-                const { sendWebhook } = await import("@/lib/webhookSender");
-                sendWebhook(settings, "purchase", [purchaseEmbed]).catch(err => console.error("Purchase webhook failed:", err));
-              } catch (err) { console.error("Purchase webhook failed:", err); }
-            }
           } catch (bgErr) {
             console.error("Background post-claim processing error:", bgErr);
           }

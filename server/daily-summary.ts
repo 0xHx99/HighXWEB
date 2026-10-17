@@ -41,7 +41,8 @@ export default async function handler(req: Request): Promise<Response> {
   try {
     const settingsRow = await getDoc("site_settings", "site");
     const settings = settingsRow
-      ? (() => { try { return JSON.parse(String(settingsRow.data || "{}")); } catch { return {}; } })()
+      ? (typeof settingsRow.data === "object" && settingsRow.data ? settingsRow.data as Record<string, any>
+        : (() => { try { return JSON.parse(String(settingsRow.data || "{}")); } catch { return {}; } })())
       : {};
 
     if (!force) {
