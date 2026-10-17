@@ -270,3 +270,36 @@ function sectionBase(section: SettingsSection, siteDefaults: JsonObject): JsonOb
   }
   return {};
 }
+
+// ── Diff inspector ────────────────────────────────────────────────────────────
+
+export type DiffKind = "added" | "removed" | "changed";
+export interface DiffEntry { section: SettingsSection; key: string; kind: DiffKind; before: unknown; after: unknown }
+
+const SECRET_KEY = /(secret|token|password|apikey|api_key|key)$/i;
+
+/** Masks values that look like credentials (provider API keys) so a diff never shows them. */
+export function maskSecrets(value: unknown, keyName = ""): unknown {
+  if (typeof value === "string") return SECRET_KEY.test(keyName) && value ? `•••• (${value.length} ตัวอักษร)` : value;
+  if (Array.isArray(value)) return value.map((v) => maskSecrets(v, keyName));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as JsonObject).map(([k, v]) => [k, maskSecrets(v, k)]));
+  }
+  return value;
+}
+
+/** Every top-level key a restore would change, with the value before and after. */
+export function diffRestore(current: SettingsSnapshot, plan: RestorePlan): DiffEntry[] {
+  const out: DiffEntry[] = [];
+  for (const [section, keys] of Object.entries(plan.changes) as [SettingsSection, string[] | undefined][]) {
+    const before = current[section] ?? {};
+    const after = plan.sections[section] ?? {};
+    for (const key of keys ?? []) {
+      const b = (before as JsonObject)[key];
+      const a = (after as JsonObject)[key];
+      const kind: DiffKind = b === undefined ? "added" : a === undefined ? "removed" : "changed";
+      out.push({ section, key, kind, before: maskSecrets(b, key), after: maskSecrets(a, key) });
+    }
+  }
+  return out;
+}

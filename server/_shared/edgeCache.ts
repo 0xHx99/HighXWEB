@@ -6,21 +6,28 @@
 // keep repeated page views from turning into D1 reads.
 
 const mem = new Map<string, { exp: number; body: string }>();
+
+// Hit/miss counters for this isolate (admin overview). Workers run many
+// short-lived isolates, so these describe one instance, not the whole site.
+const stats = { memHits: 0, edgeHits: 0, misses: 0, since: Date.now() };
+export const cacheStats = () => ({ ...stats, entries: mem.size });
 const cacheKey = (key: string) => new Request(`https://edge-cache.internal/${encodeURIComponent(key)}`);
 const edge = (): any => (globalThis as any).caches?.default;
 
 export async function cacheGet(key: string): Promise<string | null> {
   const m = mem.get(key);
-  if (m && m.exp > Date.now()) return m.body;
+  if (m && m.exp > Date.now()) { stats.memHits++; return m.body; }
   try {
     const hit = await edge()?.match(cacheKey(key));
     if (hit) {
       const body = await hit.text();
       const age = Number(hit.headers.get("x-ttl") || 0);
       if (age > 0) mem.set(key, { exp: Date.now() + Math.min(age, 30) * 1000, body });
+      stats.edgeHits++;
       return body;
     }
   } catch { /* cache unavailable */ }
+  stats.misses++;
   return null;
 }
 

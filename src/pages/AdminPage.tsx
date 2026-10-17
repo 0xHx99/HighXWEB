@@ -6,10 +6,10 @@
 // Every hook runs before the auth/permission early returns (Rules of Hooks).
 
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
-import { CheckCircle, ChevronRight, Menu, RefreshCw, Save } from "lucide-react";
+import { ChevronRight, LogOut, Menu, RefreshCw, Save, Store } from "lucide-react";
 import { useAuth, ROLE_LABELS, type UserRole } from "@/contexts/AuthContext";
 import { roleHasPermission, useSiteSettings } from "@/contexts/SiteSettingsContext";
 import RedirectToLogin from "@/components/RedirectToLogin";
@@ -21,6 +21,7 @@ import { useSwipeNavigation } from "@/hooks/useSwipeNavigation";
 import { OVERVIEW_TAB, isTab, searchNav, visibleNav } from "@/components/admin/layout/adminNav";
 import { AdminMobileNav, AdminSidebar } from "@/components/admin/layout/AdminSidebar";
 import { SETTINGS_TABS, TAB_RENDERERS, type AdminUser } from "@/components/admin/AdminTabContent";
+import "@/styles/admin-theme.css";
 
 const readJson = <T,>(key: string, fallback: T): T => {
   try { const v = localStorage.getItem(key); return v ? (JSON.parse(v) as T) : fallback; } catch { return fallback; }
@@ -55,7 +56,7 @@ function useFillViewport(ref: RefObject<HTMLElement>, active: boolean) {
 }
 
 const AdminPage = () => {
-  const { user, profile, loading: authLoading } = useAuth();
+  const { user, profile, loading: authLoading, logout } = useAuth();
   const { settings, updateSettings, loading: settingsLoading, setLivePreview, fullView } = useSiteSettings();
   const [params, setParams] = useSearchParams();
 
@@ -111,7 +112,6 @@ const AdminPage = () => {
   // ── Settings form (settings tabs edit a copy; Save writes it) ──
   const [form, setForm] = useState(settings);
   const [formReady, setFormReady] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [livePreviewOn, setLivePreviewOn] = useState(() => readJson("admin_live_preview", false));
   // Owners/admins edit the full settings: wait for the admin view. The first fetch can
   // run before the session is restored and return the customer view, which lacks
@@ -156,17 +156,37 @@ const AdminPage = () => {
   }, [tabItems, activeTab, openTab]);
   const { onTouchStart, onTouchEnd } = useSwipeNavigation({ onSwipeLeft: () => swipe("left"), onSwipeRight: () => swipe("right") });
 
+  // ── Unsaved changes: the form vs. what was last loaded or saved ──
+  const formJson = useMemo(() => (formReady ? JSON.stringify(form) : ""), [form, formReady]);
+  const [savedJson, setSavedJson] = useState("");
+  useEffect(() => { if (formReady && !savedJson) setSavedJson(formJson); }, [formReady, formJson, savedJson]);
+  const dirty = formReady && !!savedJson && formJson !== savedJson;
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
   /** Saves the form (or `overrideForm`, for editors that commit straight away). Resolves to whether it saved. */
   const handleSave = useCallback(async (overrideForm?: unknown): Promise<boolean> => {
     if (settingsLoading || !formReady) { toast.error("ยังโหลดค่าระบบไม่เสร็จ กรุณารอสักครู่"); return false; }
     const isForm = overrideForm && typeof overrideForm === "object" && !("nativeEvent" in (overrideForm as object));
-    const ok = await updateSettings(isForm ? (overrideForm as typeof form) : form);
+    const next = isForm ? (overrideForm as typeof form) : form;
+    setSaving(true);
+    const ok = await updateSettings(next);
+    setSaving(false);
     if (!ok) { toast.error("บันทึกไม่สำเร็จ — ตรวจสอบการเชื่อมต่อหรือเข้าสู่ระบบใหม่"); return false; }
-    setSaved(true);
+    setSavedJson(JSON.stringify(next));
     toast.success("บันทึกสำเร็จ!");
-    setTimeout(() => setSaved(false), 2000);
     return true;
   }, [settingsLoading, formReady, updateSettings, form]);
+  const resetForm = useCallback(() => {
+    if (!savedJson) return;
+    setForm(JSON.parse(savedJson));
+    toast("ยกเลิกการแก้ไขแล้ว");
+  }, [savedJson]);
 
   // ── Early returns: AFTER every hook ──
   if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground">กำลังโหลด...</p></div>;
@@ -174,8 +194,11 @@ const AdminPage = () => {
   // Team members (hightxcrew and up) get in; the menu shows only what their role can use.
   if (!hasLevel(role, "linkEditor") || !tabItems.length) return <Navigate to="/" replace />;
 
-  const showSave = SETTINGS_TABS.has(activeTab);
+  const isSettingsTab = SETTINGS_TABS.has(activeTab);
   const sectionTabs = activeSection?.items.filter(isTab) ?? [];
+  // Sub-navigation: on phones for every section (no sidebar); on desktop for the
+  // sections that read as one module with sub-pages.
+  const subNavDesktop = activeSection?.id === "promotions";
   const render = TAB_RENDERERS[activeTab];
   const navProps = {
     sections: filteredSections, allItems, activeTab, onSelect: (id: string) => openTab(id),
@@ -184,22 +207,22 @@ const AdminPage = () => {
   };
 
   return (
-    <div ref={shellRef} className="relative z-10 h-[calc(100dvh-5rem)] overflow-hidden flex">
+    <div ref={shellRef} className="admin-theme admin-shell relative z-10 h-[100dvh] overflow-hidden flex">
       <AdminSidebar {...navProps} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
       <AdminMobileNav {...navProps} open={mobileOpen} onClose={closeMobile} />
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="shrink-0 border-b border-border/40">
-          <div className="px-3 sm:px-4 md:px-6 flex items-center gap-2 h-14">
+      <div className="flex-1 flex flex-col min-w-0 relative">
+        <header className="admin-topbar shrink-0 border-b">
+          <div className="px-3 sm:px-4 md:px-6 flex items-center gap-2 h-12">
             <button type="button" onClick={() => setMobileOpen(true)} aria-label="เปิดเมนู"
-              className="md:hidden w-9 h-9 rounded-lg hover:bg-muted/40 flex items-center justify-center text-muted-foreground">
-              <Menu size={18} />
+              className="md:hidden w-8 h-8 rounded-md hover:bg-muted flex items-center justify-center text-muted-foreground">
+              <Menu size={17} />
             </button>
             <nav aria-label="ตำแหน่ง" className="flex items-center gap-1.5 min-w-0 flex-1">
               {activeSection && (
                 <>
-                  <span className="text-[11px] text-muted-foreground hidden sm:inline truncate">{activeSection.label}</span>
-                  <ChevronRight size={11} className="text-muted-foreground hidden sm:inline shrink-0" />
+                  <span className="text-xs text-muted-foreground hidden sm:inline truncate">{activeSection.label}</span>
+                  <ChevronRight size={12} className="text-muted-foreground/60 hidden sm:inline shrink-0" />
                 </>
               )}
               {activeItem && (
@@ -209,40 +232,47 @@ const AdminPage = () => {
                 </span>
               )}
             </nav>
-            {showSave && (
-              <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isSettingsTab && (
                 <button type="button" onClick={() => setLivePreviewOn((v) => !v)} aria-pressed={livePreviewOn}
                   title={livePreviewOn ? "ปิด Live Preview" : "เปิด Live Preview — เห็นผลทั้งเว็บก่อนบันทึก"}
-                  className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                    livePreviewOn ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-muted/30 text-muted-foreground border-border/40 hover:border-primary/40"
+                  className={`hidden sm:flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[11px] font-medium border transition-colors ${
+                    livePreviewOn ? "bg-amber-500/10 text-amber-400 border-amber-500/40" : "text-muted-foreground border-border hover:text-foreground"
                   }`}>
                   <span className={`w-1.5 h-1.5 rounded-full ${livePreviewOn ? "bg-amber-400 animate-pulse" : "bg-muted-foreground/50"}`} />
-                  <span className="hidden sm:inline">Live Preview</span>
+                  Live Preview
                 </button>
-                <button type="button" onClick={() => handleSave()}
-                  className={`flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition-all ${
-                    saved ? "bg-emerald-500/15 text-emerald-400 border border-emerald-400/40" : "btn-gradient text-white shadow-sm"
-                  }`}>
-                  {saved ? <CheckCircle size={14} /> : <Save size={14} />}
-                  <span className="hidden sm:inline">{saved ? "บันทึกแล้ว" : "บันทึก"}</span>
-                </button>
+              )}
+              <Link to="/" className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[11px] font-medium border border-border text-muted-foreground hover:text-foreground">
+                <Store size={12} /> <span className="hidden sm:inline">หน้าร้าน</span>
+              </Link>
+              <div className="hidden md:flex items-center gap-2 pl-2 ml-1 border-l border-border">
+                <div className="w-7 h-7 rounded-md bg-muted flex items-center justify-center text-[11px] font-bold uppercase">{(profile.displayName || profile.email || "?").slice(0, 1)}</div>
+                <div className="leading-tight max-w-[160px]">
+                  <p className="text-[11px] font-medium truncate">{profile.displayName || profile.email}</p>
+                  <p className="text-[10px] text-muted-foreground">{ROLE_LABELS[profile.role]}</p>
+                </div>
               </div>
-            )}
+              <button type="button" onClick={() => logout()} aria-label="ออกจากระบบ" title="ออกจากระบบ"
+                className="w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10">
+                <LogOut size={14} />
+              </button>
+            </div>
           </div>
 
-          {/* Mobile: switch between tabs of the current section */}
           {sectionTabs.length > 1 && (
             <div role="tablist" aria-label={activeSection?.label}
-              className="md:hidden flex items-center gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              className={`${subNavDesktop ? "" : "md:hidden"} flex items-center gap-1 overflow-x-auto px-3 sm:px-4 md:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
               {sectionTabs.map((t) => {
                 const active = t.id === activeTab;
                 return (
                   <button key={t.id} type="button" role="tab" aria-selected={active} onClick={() => openTab(t.id)}
                     ref={(el) => { if (active) el?.scrollIntoView({ block: "nearest", inline: "center" }); }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                      active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
+                    className={`relative flex items-center gap-1.5 px-3 h-9 text-xs font-medium whitespace-nowrap transition-colors ${
+                      active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
                     }`}>
-                    <t.icon size={12} /> {t.label}
+                    <t.icon size={13} className={active ? "text-primary" : undefined} /> {t.label}
+                    {active && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-primary" />}
                   </button>
                 );
               })}
@@ -251,7 +281,7 @@ const AdminPage = () => {
         </header>
 
         <div ref={contentRef} className="flex-1 overflow-y-auto overflow-x-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-          <div className="max-w-6xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 pb-24 md:pb-8">
+          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-8 py-5 sm:py-7 pb-28">
             {/* Opacity only: a transform here would become the containing block
                 for any position:fixed descendant and pull it off-centre. */}
             <motion.div
@@ -272,9 +302,42 @@ const AdminPage = () => {
             </motion.div>
           </div>
         </div>
+
+        <UnsavedChangesBar show={dirty} saving={saving} onReset={resetForm} onSave={() => handleSave()} />
       </div>
     </div>
   );
 };
+
+/**
+ * Floats over the bottom of the content pane while the settings form differs
+ * from what was last loaded or saved. It never takes layout space, so showing
+ * it doesn't move the page.
+ */
+function UnsavedChangesBar({ show, saving, onReset, onSave }: { show: boolean; saving: boolean; onReset: () => void; onSave: () => void }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-hidden={!show}
+      className={`pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-3 pb-4 transition-opacity duration-150 ${show ? "opacity-100" : "opacity-0"}`}
+    >
+      <div className={`flex items-center gap-2 sm:gap-3 rounded-lg border border-border bg-[#18181b] shadow-2xl shadow-black/60 pl-3 pr-1.5 py-1.5 max-w-full ${show ? "pointer-events-auto" : ""}`}>
+        <span className="flex items-center gap-2 text-xs text-foreground min-w-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+          <span className="truncate">มีการเปลี่ยนแปลงที่ยังไม่บันทึก</span>
+        </span>
+        <button type="button" onClick={onReset} disabled={saving || !show} tabIndex={show ? 0 : -1}
+          className="h-7 px-3 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50">
+          รีเซ็ต
+        </button>
+        <button type="button" onClick={onSave} disabled={saving || !show} tabIndex={show ? 0 : -1}
+          className="btn-gradient h-7 px-3 text-xs flex items-center gap-1.5 disabled:opacity-60">
+          {saving ? <RefreshCw size={12} className="animate-spin" /> : <Save size={12} />} บันทึกการตั้งค่า
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export default AdminPage;

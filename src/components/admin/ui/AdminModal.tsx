@@ -31,7 +31,7 @@ interface BaseProps {
 }
 
 const OVERLAY =
-  "fixed inset-0 z-50 bg-black/70 backdrop-blur-sm duration-200 " +
+  "admin-theme fixed inset-0 z-50 bg-black/70 backdrop-blur-sm duration-200 " +
   "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0";
 
 function Footer({ onClose, onConfirm, confirmLabel = "ยืนยัน", cancelLabel = "ยกเลิก", confirmDisabled, busy, tone = "primary", footerNote }: BaseProps) {

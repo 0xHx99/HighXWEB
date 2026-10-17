@@ -5,7 +5,8 @@ import { BarChart3, ExternalLink, Eye, EyeOff, Globe, Pencil, RotateCcw, Trash2 
 import { AdminTabProps } from "../shared/AdminTabProps";
 import { linktreeApi, type LinkProfileSummary } from "@/lib/linktreeApi";
 import { paths } from "@/lib/links";
-import ConfirmDialog, { type ConfirmState } from "@/components/linktree/editor/ConfirmDialog";
+import type { ConfirmState } from "@/components/linktree/editor/ConfirmDialog";
+import { AdminModal } from "../ui/AdminModal";
 
 /** Admin overview of every link tree page: publish/unpublish, delete, jump to editor or stats. */
 const AdminLinkPagesTab = (_props: AdminTabProps) => {
@@ -113,7 +114,15 @@ const AdminLinkPagesTab = (_props: AdminTabProps) => {
           </div>
         )}
       </div>
-      <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
+      <AdminModal
+        open={!!confirm}
+        onClose={() => setConfirm(null)}
+        tone={confirm?.danger ? "danger" : "primary"}
+        title={confirm?.title ?? ""}
+        description={confirm?.description}
+        confirmLabel={confirm?.confirmLabel}
+        onConfirm={() => { const c = confirm; setConfirm(null); c?.onConfirm(); }}
+      />
     </div>
   );
 };

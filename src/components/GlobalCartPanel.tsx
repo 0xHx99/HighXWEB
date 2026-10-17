@@ -5,7 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, roleHasPermission, Product, ProductDuration, Coupon } from "@/contexts/SiteSettingsContext";
 import { useWallet } from "@/hooks/useWallet";
 import { useCart } from "@/contexts/CartContext";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Clock, Send, X, Image as ImageIcon, ShoppingCart, Trash2, Plus, MessageSquare, Package, Minus, AlertTriangle, CheckCircle, Tag, ToggleLeft, ToggleRight, Wallet, Zap, ShieldCheck } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { getMyClaims, getMyStats } from "@/lib/db";
@@ -21,6 +21,7 @@ import { freeClaimEmbed, keyStockActivityEmbed } from "@/lib/webhookTemplates";
 import { bundleDiscountFor, unitPriceFor } from "../../server/_shared/pricing";
 
 const GlobalCartPanel = () => {
+  const isAdminConsole = useLocation().pathname === "/admin";
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
   const { balance: walletBalance } = useWallet();
@@ -78,7 +79,8 @@ const GlobalCartPanel = () => {
     if (user && settings.keySystemEnabled && showCart) loadCounts();
   }, [user, settings.keySystemEnabled, showCart, loadCounts]);
 
-  if (!user || !profile || !settings.keySystemEnabled) return null;
+  // The admin console has its own chrome (no floating cart over its action bar).
+  if (!user || !profile || !settings.keySystemEnabled || isAdminConsole) return null;
 
   const updateCartQuantity = (itemId: string, delta: number) => {
     const item = cart.find(c => c.id === itemId);

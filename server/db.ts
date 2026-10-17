@@ -17,6 +17,7 @@ import { purgeStockCache } from "./_shared/stock.ts";
 import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
 import { promoUsageAll } from "./_shared/promos.ts";
 import { REFERRER_EARNING_TYPES } from "./_shared/referral.ts";
+import { adminOverview } from "./_shared/overview.ts";
 
 const NOW = () => new Date().toISOString();
 /** Audit details never carry a full sellable key. */
@@ -981,6 +982,22 @@ async function handle(req: Request): Promise<Response> {
       }
 
       // ── Keys (write) ─────────────────────────────────────────────────────────
+      case "admin-check-keys": {
+        // Upload pre-check: which of these keys are already in inventory (and sold or not).
+        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const keys: string[] = Array.isArray(body.keys) ? [...new Set(body.keys.map((k: unknown) => String(k).trim()).filter(Boolean) as string[])] : [];
+        if (keys.length > 5_000) return json({ success: false, error: "too many keys to check at once" });
+        const d = rawDb();
+        const found: { key: string; productId: string; durationId: string; claimed: boolean }[] = [];
+        for (let i = 0; i < keys.length; i += 90) {
+          const chunk = keys.slice(i, i + 90);
+          const rows = await d.prepare(`SELECT key_value, product_id, duration_id, claimed FROM keys WHERE key_value IN (${chunk.map(() => "?").join(",")})`)
+            .bind(...chunk).all<{ key_value: string; product_id: string; duration_id: string; claimed: number }>();
+          for (const r of rows.results ?? []) found.push({ key: r.key_value, productId: r.product_id, durationId: r.duration_id, claimed: !!r.claimed });
+        }
+        return json({ success: true, checked: keys.length, existing: found });
+      }
+
       case "admin-import-keys": {
         // Adds keys for one product/duration, skipping values that already exist,
         // and records an import log whose id is stamped on each key as batch_id.
@@ -1020,6 +1037,50 @@ async function handle(req: Request): Promise<Response> {
         await audit(req, caller, "keys_import", `${productId}/${durationId}`,
           `นำเข้าคีย์ ${fresh.length} รายการ → ${productName || productId} (${durationLabel || durationId})${duplicates ? ` | ซ้ำ ${duplicates}` : ""}`);
         return json({ success: true, added: fresh.length, duplicates, logId });
+      }
+
+      case "admin-user-detail": {
+        // Everything the user drawer shows, in one round trip.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const uid = String(body.uid || "");
+        const user = uid ? await publicUser(uid) : null;
+        if (!user) return json({ success: false, error: "user not found" });
+        const d = rawDb();
+        const [wallet, stats, claims, topups, ledger] = await Promise.all([
+          d.prepare("SELECT balance, total_top_up, last_top_up FROM wallets WHERE user_id = ?").bind(uid).first<Record<string, unknown>>(),
+          d.prepare(
+            `SELECT (SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE user_id = ? AND type = 'purchase') AS spent,
+                    (SELECT COUNT(*) FROM claim_history WHERE user_id = ? AND COALESCE(status, 'success') = 'success') AS keys,
+                    (SELECT COUNT(*) FROM referral_rewards WHERE referrer_id = ? AND type IN ('referral', 'credit') AND status = 'paid') AS referrals`,
+          ).bind(uid, uid, uid).first<Record<string, unknown>>(),
+          d.prepare(
+            `SELECT id, product_name, duration_label, key_value, price, purchase_type, status, created_at FROM claim_history
+             WHERE user_id = ? ORDER BY created_at DESC LIMIT 25`,
+          ).bind(uid).all<Record<string, unknown>>(),
+          d.prepare(
+            `SELECT id, status, type, method, amount, credit_amount, ref_id, review_status, created_at FROM top_up_history
+             WHERE user_id = ? ORDER BY created_at DESC LIMIT 25`,
+          ).bind(uid).all<Record<string, unknown>>(),
+          d.prepare(
+            `SELECT id, type, amount, balance_after, description, created_at FROM wallet_ledger
+             WHERE user_id = ? ORDER BY created_at DESC LIMIT 25`,
+          ).bind(uid).all<Record<string, unknown>>(),
+        ]);
+        // Keys are sellable secrets: the drawer shows them masked.
+        const claimRows = (claims.results ?? []).map((c) => ({ ...c, key_value: maskKey(String(c.key_value ?? "")) }));
+        return json({
+          success: true,
+          user: { ...user, balance: Number(wallet?.balance ?? 0), total_top_up: Number(wallet?.total_top_up ?? 0), last_top_up: wallet?.last_top_up ?? null },
+          stats: { spent: Number(stats?.spent ?? 0), keys: Number(stats?.keys ?? 0), referrals: Number(stats?.referrals ?? 0) },
+          claims: claimRows, topups: topups.results ?? [], ledger: ledger.results ?? [],
+        });
+      }
+
+      // ── Admin overview (metrics, health, activity) ───────────────────────────
+      case "admin-overview": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const days = Math.min(Math.max(Number(body.days) || 14, 7), 60);
+        return json({ success: true, ...(await adminOverview(await siteSettings(), days)) });
       }
 
       // ── Promotions (admin reports) ───────────────────────────────────────────

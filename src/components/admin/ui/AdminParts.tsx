@@ -56,7 +56,7 @@ export function AdminSwitch({ checked, onChange, label, description, disabled, s
       aria-label={typeof label === "string" ? label : undefined}
       disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onChange(!checked); }}
-      className={cn("relative shrink-0 rounded-full transition-colors disabled:opacity-50", track, checked ? "bg-primary" : "bg-muted")}
+      className={cn("relative shrink-0 rounded-full transition-colors disabled:opacity-50", track, checked ? "bg-emerald-500" : "bg-zinc-700")}
     >
       <span className={cn("absolute left-[2px] top-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform", knob, checked && shift)} />
     </button>

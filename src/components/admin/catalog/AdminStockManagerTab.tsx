@@ -8,13 +8,13 @@ import { ArrowLeft, Boxes, Check, Copy, KeyRound, Pencil, RefreshCw, Trash2, Upl
 import { toast } from "sonner";
 import type { AdminTabProps } from "../shared/AdminTabProps";
 import type { Product } from "@/contexts/SiteSettingsContext";
-import { adminDeleteKeys, adminGetKeys, adminImportKeys, adminStockSummary, adminUpdateKey, type StockSummaryRow } from "@/lib/db";
+import { adminCheckKeys, adminDeleteKeys, adminGetKeys, adminImportKeys, adminStockSummary, adminUpdateKey, type ExistingKey, type StockSummaryRow } from "@/lib/db";
 import { refreshStockCounts } from "@/lib/keyCounts";
 import { cn } from "@/lib/utils";
 import { AdminBadge, AdminDataTable, AdminPageHeader, type AdminColumn } from "../ui/AdminDataTable";
-import { useTableState } from "../ui/useTableState";
+import { useDebouncedValue, useTableState } from "../ui/useTableState";
 import { LOW_STOCK, buildStockPairs, formatAdminDate, parseKeyList, stockLevel, type KeyRow, type StockPair } from "@/lib/adminTables";
-import { AdminModal, fieldLabel } from "../ui/AdminModal";
+import { AdminDrawer, AdminModal, fieldLabel } from "../ui/AdminModal";
 
 const POLL_MS = 20_000;
 
@@ -355,6 +355,24 @@ function BulkUploadModal({ products, initial, onClose, onDone }: {
   const parsed = useMemo(() => parseKeyList(text), [text]);
   const duration = durations.find((d) => d.id === durationId);
 
+  // Live duplicate check against inventory (debounced; skipped for very large pastes).
+  const debouncedKeys = useDebouncedValue(parsed.keys, 600);
+  const [existing, setExisting] = useState<ExistingKey[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setExisting(null);
+    if (!debouncedKeys.length || debouncedKeys.length > 5_000) return;
+    setChecking(true);
+    adminCheckKeys(debouncedKeys)
+      .then((r) => { if (alive) setExisting(r.existing); })
+      .catch(() => { if (alive) setExisting(null); })
+      .finally(() => { if (alive) setChecking(false); });
+    return () => { alive = false; };
+  }, [debouncedKeys]);
+  const existingSet = useMemo(() => new Set((existing ?? []).map((e) => e.key)), [existing]);
+  const fresh = existing ? parsed.keys.filter((k) => !existingSet.has(k)).length : parsed.keys.length;
+
   useEffect(() => { if (!durations.some((d) => d.id === durationId)) setDurationId(durations[0]?.id ?? ""); }, [productId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onFile = async (f: File | undefined) => {
@@ -386,16 +404,17 @@ function BulkUploadModal({ products, initial, onClose, onDone }: {
   };
 
   return (
-    <AdminModal
+    <AdminDrawer
       open
-      wide
+      width="lg"
       onClose={onClose}
       title="อัปโหลดคีย์"
       description="วางคีย์ บรรทัดละ 1 คีย์ หรือเลือกไฟล์ .txt / .csv — คีย์ซ้ำ (ในรายการหรือที่มีในคลังแล้ว) จะถูกข้าม"
-      confirmLabel={parsed.keys.length ? `เพิ่ม ${parsed.keys.length.toLocaleString()} คีย์` : "เพิ่มคีย์"}
+      confirmLabel={parsed.keys.length ? `เพิ่ม ${fresh.toLocaleString()} คีย์` : "เพิ่มคีย์"}
       onConfirm={submit}
-      confirmDisabled={!product || !duration || !parsed.keys.length}
+      confirmDisabled={!product || !duration || !parsed.keys.length || (!!existing && fresh === 0)}
       busy={busy}
+      footerNote={checking ? "กำลังตรวจคีย์ซ้ำ…" : undefined}
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -422,7 +441,33 @@ function BulkUploadModal({ products, initial, onClose, onDone }: {
           {parsed.keys.length.toLocaleString()} คีย์{parsed.duplicates > 0 && <span className="text-amber-400"> · ซ้ำในรายการ {parsed.duplicates.toLocaleString()} (จะถูกตัดออก)</span>}
         </p>
       </div>
-    </AdminModal>
+
+      {parsed.keys.length > 0 && (
+        <section aria-label="ตรวจคีย์ซ้ำ" className="rounded-md border border-border overflow-hidden">
+          <div className="grid grid-cols-3 divide-x divide-border text-center text-xs">
+            <div className="py-2.5"><p className="text-muted-foreground text-[10px]">คีย์ใหม่</p><p className="font-mono font-semibold text-emerald-400">{existing ? fresh.toLocaleString() : "…"}</p></div>
+            <div className="py-2.5"><p className="text-muted-foreground text-[10px]">มีในคลังแล้ว (ยังไม่ขาย)</p><p className="font-mono font-semibold text-amber-400">{existing ? existing.filter((e) => !e.claimed).length.toLocaleString() : "…"}</p></div>
+            <div className="py-2.5"><p className="text-muted-foreground text-[10px]">เคยขายไปแล้ว</p><p className="font-mono font-semibold text-rose-400">{existing ? existing.filter((e) => e.claimed).length.toLocaleString() : "…"}</p></div>
+          </div>
+          {parsed.keys.length > 5_000 && <p className="px-3 py-2 text-[11px] text-muted-foreground border-t border-border">มากกว่า 5,000 คีย์ — ข้ามการตรวจล่วงหน้า (เซิร์ฟเวอร์ยังข้ามคีย์ซ้ำตอนอัปโหลด)</p>}
+          {existing && existing.length > 0 && (
+            <ul className="max-h-48 overflow-y-auto border-t border-border divide-y divide-border text-[11px]">
+              {existing.slice(0, 200).map((e) => {
+                const p = products.find((x) => x.id === e.productId);
+                const d = p?.durations?.find((x) => x.id === e.durationId);
+                return (
+                  <li key={e.key} className="px-3 py-1.5 flex items-center gap-2">
+                    <code className="font-mono truncate flex-1">{e.key}</code>
+                    <span className="text-muted-foreground truncate">{p?.name ?? e.productId} · {d?.label ?? e.durationId}</span>
+                    <AdminBadge tone={e.claimed ? "danger" : "warning"}>{e.claimed ? "ขายแล้ว" : "ในคลัง"}</AdminBadge>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+    </AdminDrawer>
   );
 }
 

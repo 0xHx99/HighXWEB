@@ -122,6 +122,10 @@ export default function AdminLeaderboardTab({ form, setForm, handleSave }: Admin
             <button type="button" onClick={load} aria-label="รีเฟรชอันดับ" className="btn-glass p-2"><RefreshCw size={12} /></button>
           </div>
         </div>
+        <p className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> รีเซ็ตอัตโนมัติทุกวันที่ 1 เวลา 00:00 (เวลาไทย) — เดือนก่อนหน้ายังดูย้อนหลังได้</span>
+          <span>ล้างข้อมูลย้อนหลัง: ข้อมูล & สำรอง › ล้างข้อมูล › ข้อมูล Leaderboard</span>
+        </p>
         <AdminStatGrid>
           <AdminStat label="ผู้ซื้อในอันดับ" value={entries ? entries.length.toLocaleString() : error ? "—" : null} />
           <AdminStat label="ยอดซื้อรวม (Top 50)" value={entries ? baht(total) : error ? "—" : null} tone="text-emerald-400" />

@@ -4,8 +4,8 @@ import { Settings, Download, Upload, Loader2, AlertTriangle, CheckCircle, Undo2,
 import { ownerSettingsSnapshot, ownerSettingsRestore, ownerSettingsUndoRestore } from "@/lib/db";
 import { SITE_SETTINGS_DEFAULTS } from "@/contexts/SiteSettingsContext";
 import {
-  buildSettingsBackup, validateSettingsBackup, planRestore, SECTION_LABELS,
-  type JsonObject, type RestoreMode, type RestorePlan, type SettingsBackup, type SettingsSection, type SettingsSnapshot,
+  buildSettingsBackup, validateSettingsBackup, planRestore, diffRestore, SECTION_LABELS,
+  type DiffEntry, type JsonObject, type RestoreMode, type RestorePlan, type SettingsBackup, type SettingsSection, type SettingsSnapshot,
 } from "@/lib/settingsBackup";
 import { logActivity } from "@/lib/activityLogger";
 import type { AuthUser as User } from "@/lib/auth";
@@ -37,6 +37,7 @@ const SettingsBackupCard = ({ user, profile }: { user: User; profile: UserProfil
   const [mode, setMode] = useState<RestoreMode>("replace");
   const [restoreSecrets, setRestoreSecrets] = useState(false);
   const [plan, setPlan] = useState<RestorePlan | null>(null);
+  const [current, setCurrent] = useState<SettingsSnapshot | null>(null);
   const [planning, setPlanning] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [restoring, setRestoring] = useState(false);
@@ -55,7 +56,9 @@ const SettingsBackupCard = ({ user, profile }: { user: User; profile: UserProfil
     const wantSecrets = restoreSecrets && !!pending.backup.sections.providers;
     ownerSettingsSnapshot(wantSecrets)
       .then(({ sections }) => {
-        if (!cancelled) setPlan(planRestore(pending.backup, sections as SettingsSnapshot, DEFAULTS, mode, { includeSecrets: wantSecrets }));
+        if (cancelled) return;
+        setCurrent(sections as SettingsSnapshot);
+        setPlan(planRestore(pending.backup, sections as SettingsSnapshot, DEFAULTS, mode, { includeSecrets: wantSecrets }));
       })
       .catch((e) => { if (!cancelled) toast.error(`อ่านการตั้งค่าปัจจุบันไม่สำเร็จ: ${errMsg(e)}`); })
       .finally(() => { if (!cancelled) setPlanning(false); });
@@ -216,18 +219,12 @@ const SettingsBackupCard = ({ user, profile }: { user: User; profile: UserProfil
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
               สิ่งที่จะเปลี่ยน {planning ? <Loader2 size={10} className="inline animate-spin" /> : `(${changeCount} รายการ)`}
             </p>
-            {plan && backupSections.map((s) => {
-              const keys = plan.changes[s];
-              if (!(s in plan.sections)) return null;
-              return (
-                <div key={s} className="text-[11px]">
-                  <span className="font-medium text-foreground">{SECTION_LABELS[s]}: </span>
-                  {keys?.length
-                    ? <span className="text-muted-foreground break-words">{keys.slice(0, 25).join(", ")}{keys.length > 25 ? ` และอีก ${keys.length - 25}` : ""}</span>
-                    : <span className="text-muted-foreground inline-flex items-center gap-1"><CheckCircle size={10} /> ตรงกับปัจจุบันแล้ว</span>}
-                </div>
-              );
-            })}
+            {plan && backupSections.filter((s) => s in plan.sections && !plan.changes[s]?.length).map((s) => (
+              <p key={s} className="text-[11px] text-muted-foreground inline-flex items-center gap-1 mr-3">
+                <CheckCircle size={10} /> {SECTION_LABELS[s]}: ตรงกับปัจจุบันแล้ว
+              </p>
+            ))}
+            {plan && current && <DiffInspector entries={diffRestore(current, plan)} />}
           </div>
 
           {pending.warnings.length > 0 && (
@@ -260,3 +257,45 @@ const SettingsBackupCard = ({ user, profile }: { user: User; profile: UserProfil
 };
 
 export default SettingsBackupCard;
+
+const KIND_STYLE: Record<DiffEntry["kind"], { label: string; cls: string }> = {
+  added: { label: "เพิ่ม", cls: "text-emerald-400 border-emerald-500/30 bg-emerald-500/10" },
+  removed: { label: "ลบ", cls: "text-rose-400 border-rose-500/30 bg-rose-500/10" },
+  changed: { label: "แก้ไข", cls: "text-amber-400 border-amber-500/30 bg-amber-500/10" },
+};
+
+const preview = (v: unknown) => {
+  if (v === undefined) return "—";
+  const s = JSON.stringify(v, null, 2);
+  return s.length > 4000 ? `${s.slice(0, 4000)}
+… (${(s.length / 1024).toFixed(1)} KB)` : s;
+};
+
+/** Restore preview: every key that changes, expandable to current vs. restored. Secrets are masked. */
+function DiffInspector({ entries }: { entries: DiffEntry[] }) {
+  if (!entries.length) return null;
+  return (
+    <div className="rounded-md border border-border divide-y divide-border max-h-96 overflow-y-auto">
+      {entries.map((e) => (
+        <details key={`${e.section}.${e.key}`} className="group">
+          <summary className="flex items-center gap-2 px-3 py-2 text-[11px] cursor-pointer select-none hover:bg-muted/40 list-none">
+            <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${KIND_STYLE[e.kind].cls}`}>{KIND_STYLE[e.kind].label}</span>
+            <span className="text-muted-foreground">{SECTION_LABELS[e.section]}</span>
+            <code className="font-mono text-foreground truncate">{e.key}</code>
+            <span className="ml-auto text-muted-foreground group-open:rotate-90 transition-transform">›</span>
+          </summary>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 px-3 pb-3">
+            <div>
+              <p className="text-[10px] text-muted-foreground mb-1">ปัจจุบัน</p>
+              <pre className="font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all rounded bg-rose-500/5 border border-rose-500/20 p-2 max-h-56 overflow-auto">{preview(e.before)}</pre>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground mb-1">หลังกู้คืน</p>
+              <pre className="font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all rounded bg-emerald-500/5 border border-emerald-500/20 p-2 max-h-56 overflow-auto">{preview(e.after)}</pre>
+            </div>
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+}

@@ -836,3 +836,47 @@ export async function adminReferralSummary(): Promise<{ top: ReferrerRow[]; rece
     totals: { referred: n(res.totals?.referred), qualified: n(res.totals?.qualified), pending: n(res.totals?.pending), referrers: n(res.totals?.referrers), paid: n(res.totals?.paid) },
   };
 }
+
+// ── Admin overview & user detail ──────────────────────────────────────────────
+
+export interface AdminOverview {
+  days: string[];
+  series: { sales: number[]; orders: number[]; cost: number[]; net: number[]; keysSold: number[]; activeUsers: number[]; signups: number[]; topups: number[] };
+  stock: { available: number; sold: number; outOfStock: number; low: number; sellable: number };
+  totals: { users: number; banned: number; pendingTopups: number; walletBalance: number; activeUsers7d: number };
+  health: { d1: { ok: boolean; latencyMs: number }; cache: { memHits: number; edgeHits: number; misses: number; since: number; entries: number }; serverTime: string };
+  activity: { id: string; action: string; target: string | null; details: string; createdAt: string; userId: string | null; userEmail: string | null; userName: string | null; userRole: string | null }[];
+}
+
+/** Daily series for the last `days` Bangkok days (oldest first), stock, totals, health and recent activity. */
+export async function adminOverview(days = 14): Promise<AdminOverview> {
+  const res = await dbFetch<AdminOverview & { activity: Row[] }>("admin-overview", { days });
+  return { ...res, activity: camelRows(res.activity) as AdminOverview["activity"] };
+}
+
+export interface AdminUserDetail {
+  user: Row & { uid: string; email: string; displayName?: string; role: string; banned?: number | boolean; bannedReason?: string | null; createdAt?: string; balance: number; totalTopUp: number; lastTopUp: string | null };
+  stats: { spent: number; keys: number; referrals: number };
+  claims: { id: string; productName: string; durationLabel: string; keyValue: string; price: number; purchaseType: string | null; status: string | null; createdAt: string }[];
+  topups: { id: string; status: string; type: string; method: string | null; amount: number; creditAmount: number; refId: string | null; reviewStatus: string | null; createdAt: string }[];
+  ledger: { id: string; type: string; amount: number; balanceAfter: number; description: string; createdAt: string }[];
+}
+
+export async function adminUserDetail(uid: string): Promise<AdminUserDetail> {
+  const res = await dbFetch<{ user: Row; stats: AdminUserDetail["stats"]; claims: Row[]; topups: Row[]; ledger: Row[] }>("admin-user-detail", { uid });
+  return {
+    user: camelRow(res.user) as AdminUserDetail["user"],
+    stats: res.stats,
+    claims: camelRows(res.claims) as AdminUserDetail["claims"],
+    topups: camelRows(res.topups) as AdminUserDetail["topups"],
+    ledger: camelRows(res.ledger) as AdminUserDetail["ledger"],
+  };
+}
+
+export interface ExistingKey { key: string; productId: string; durationId: string; claimed: boolean }
+
+/** Upload pre-check: which keys already exist in inventory (max 5,000 per call). */
+export async function adminCheckKeys(keys: string[]): Promise<{ checked: number; existing: ExistingKey[] }> {
+  const res = await dbFetch<{ checked: number; existing: ExistingKey[] }>("admin-check-keys", { keys });
+  return { checked: Number(res.checked) || 0, existing: res.existing ?? [] };
+}

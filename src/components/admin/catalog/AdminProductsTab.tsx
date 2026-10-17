@@ -3,8 +3,7 @@ import { Save, Plus, Trash2, Search, Package, Clock, ArrowUp, ArrowDown, Edit3, 
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type Product, type ProductDuration } from "@/contexts/SiteSettingsContext";
 import { siteOrigin } from "@/lib/links";
-import { AdminDrawer } from "../ui/AdminModal";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AdminDrawer, AdminModal } from "../ui/AdminModal";
 import { uploadMedia } from "@/lib/api";
 import { toast } from "sonner";
 import ProductTable from "./ProductTable";
@@ -772,36 +771,20 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
       <button onClick={handleSave} className="btn-gradient w-full py-3.5 text-sm flex items-center justify-center gap-2"><Save size={16} /> บันทึกสินค้า</button>
 
       {/* ── Confirm delete dialog ── */}
-      <AlertDialog open={!!deleteTargetId} onOpenChange={(o) => !o && setDeleteTargetId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 size={18} className="text-destructive" /> ยืนยันการลบสินค้า
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {(() => {
-                const t = products.find((p: Product) => p.id === deleteTargetId);
-                return (
-                  <>
-                    คุณต้องการลบสินค้า <b className="text-foreground">"{t?.name || "ไม่มีชื่อ"}"</b> ใช่หรือไม่?
-                    <br />
-                    <span className="text-destructive/80 text-xs">⚠️ การลบจะรวมตัวเลือกทั้งหมด ({t?.durations.length || 0} ตัวเลือก) และไม่สามารถย้อนกลับได้</span>
-                  </>
-                );
-              })()}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deleteTargetId && removeProduct(deleteTargetId)}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              <Trash2 size={14} className="mr-1.5" /> ลบสินค้า
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {(() => {
+        const t = products.find((p: Product) => p.id === deleteTargetId);
+        return (
+          <AdminModal
+            open={!!deleteTargetId}
+            onClose={() => setDeleteTargetId(null)}
+            tone="danger"
+            title={<span className="flex items-center gap-2"><Trash2 size={18} className="text-destructive" /> ยืนยันการลบสินค้า</span>}
+            description={<>ลบสินค้า <b className="text-foreground">"{t?.name || "ไม่มีชื่อ"}"</b> พร้อมตัวเลือกทั้งหมด ({t?.durations.length || 0}) — ย้อนกลับไม่ได้</>}
+            confirmLabel="ลบสินค้า"
+            onConfirm={() => { if (deleteTargetId) removeProduct(deleteTargetId); setDeleteTargetId(null); }}
+          />
+        );
+      })()}
 
     </div>
   );

@@ -151,8 +151,8 @@ export function AdminDataTable<T>({
                   onClick={() => state.setFilter(f.id, o.value)}
                   aria-pressed={active}
                   className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors",
-                    active ? "bg-primary/15 text-primary border-primary/40" : "bg-muted/10 text-muted-foreground border-border/40 hover:bg-muted/30",
+                    "px-3 py-1 rounded-full text-xs font-medium border transition-colors",
+                    active ? "bg-primary/10 text-primary border-primary/50" : "text-muted-foreground border-border hover:text-foreground hover:border-zinc-600",
                   )}
                 >
                   {o.label}
@@ -337,12 +337,12 @@ export function AdminDataTable<T>({
 
 export type BadgeTone = "success" | "warning" | "danger" | "info" | "primary" | "muted";
 const TONES: Record<BadgeTone, string> = {
-  success: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-  warning: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  danger: "bg-destructive/15 text-destructive border-destructive/30",
-  info: "bg-sky-500/15 text-sky-400 border-sky-500/30",
-  primary: "bg-primary/15 text-primary border-primary/30",
-  muted: "bg-muted/30 text-muted-foreground border-border/50",
+  success: "bg-emerald-500/10 text-emerald-400 border-emerald-500/25",
+  warning: "bg-amber-500/10 text-amber-400 border-amber-500/25",
+  danger: "bg-rose-500/10 text-rose-400 border-rose-500/25",
+  info: "bg-cyan-500/10 text-cyan-400 border-cyan-500/25",
+  primary: "bg-primary/10 text-primary border-primary/25",
+  muted: "bg-muted/40 text-muted-foreground border-border",
 };
 
 export const AdminBadge = ({ tone = "muted", children, className }: { tone?: BadgeTone; children: ReactNode; className?: string }) => (
@@ -353,10 +353,10 @@ export const AdminBadge = ({ tone = "muted", children, className }: { tone?: Bad
 
 /** Page heading used by the admin tabs. */
 export const AdminPageHeader = ({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) => (
-  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-1">
     <div className="min-w-0">
-      <h1 className="text-2xl font-bold text-foreground">{title}</h1>
-      {description && <p className="text-sm text-muted-foreground mt-1">{description}</p>}
+      <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
+      {description && <p className="text-[13px] text-muted-foreground mt-1 max-w-3xl">{description}</p>}
     </div>
     {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
   </div>

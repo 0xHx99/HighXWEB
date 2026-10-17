@@ -26,8 +26,8 @@ function ItemRow({ item, active, pinned, onSelect, onTogglePin, onNavigate }: {
   item: AdminNavItem; active: boolean; pinned: boolean;
   onSelect: (id: string) => void; onTogglePin: (id: string) => void; onNavigate?: () => void;
 }) {
-  const cls = `w-full flex items-center gap-2 pl-3 pr-1.5 h-9 md:h-8 rounded-lg text-xs font-medium transition-colors ${
-    active ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+  const cls = `relative w-full flex items-center gap-2 pl-3 pr-1.5 h-9 md:h-8 rounded-md text-xs font-medium transition-colors ${
+    active ? "bg-muted text-foreground [&>svg:first-child]:text-primary" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
   }`;
   if (!isTab(item)) {
     return (
@@ -50,7 +50,7 @@ function ItemRow({ item, active, pinned, onSelect, onTogglePin, onNavigate }: {
         aria-label={pinned ? `เลิกปักหมุด ${item.label}` : `ปักหมุด ${item.label}`}
         title={pinned ? "เลิกปักหมุด" : "ปักหมุด"}
         className={`absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded transition-opacity focus:opacity-100 ${
-          active ? "text-primary-foreground" : "text-muted-foreground"
+          "text-muted-foreground"
         } ${pinned ? "opacity-80" : "opacity-0 group-hover:opacity-60 hover:!opacity-100"}`}
       >
         {pinned ? <PinOff size={11} /> : <Pin size={11} />}
@@ -141,8 +141,8 @@ function MenuBody(props: AdminSidebarProps & { onNavigate?: () => void; autoFocu
 export function AdminSidebar(props: AdminSidebarProps & { collapsed: boolean; onToggleCollapsed: () => void }) {
   const { collapsed, onToggleCollapsed, sections, activeTab, onSelect, roleLabel } = props;
   return (
-    <aside className={`hidden md:flex flex-col shrink-0 border-r border-border/40 bg-card/40 backdrop-blur-xl transition-[width] duration-300 ${collapsed ? "w-16" : "w-64"}`}>
-      <div className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-border/40">
+    <aside className={`admin-sidebar hidden md:flex flex-col shrink-0 border-r transition-[width] duration-300 ${collapsed ? "w-16" : "w-64"}`}>
+      <div className="h-12 shrink-0 flex items-center gap-2 px-3 border-b border-border">
         <div className="w-8 h-8 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"><Settings size={15} /></div>
         {!collapsed && (
           <div className="flex-1 min-w-0">
@@ -179,15 +179,15 @@ export function AdminMobileNav(props: AdminSidebarProps & { open: boolean; onClo
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="md:hidden fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0">
+        <DialogPrimitive.Overlay className="admin-theme md:hidden fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0">
           <DialogPrimitive.Content
             aria-label="เมนูแอดมิน"
-            className="absolute inset-y-0 left-0 w-[86vw] max-w-xs bg-card/95 backdrop-blur-xl border-r border-border/40 flex flex-col shadow-2xl duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:slide-in-from-left data-[state=closed]:slide-out-to-left focus:outline-none"
+            className="admin-sidebar absolute inset-y-0 left-0 w-[86vw] max-w-xs border-r flex flex-col shadow-2xl duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:slide-in-from-left data-[state=closed]:slide-out-to-left focus:outline-none"
             onOpenAutoFocus={(e) => e.preventDefault()}
           >
             <DialogPrimitive.Title className="sr-only">เมนูแอดมิน</DialogPrimitive.Title>
             <DialogPrimitive.Description className="sr-only">เลือกหน้าที่ต้องการจัดการ</DialogPrimitive.Description>
-            <div className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-border/40">
+            <div className="h-12 shrink-0 flex items-center gap-2 px-3 border-b border-border">
               <div className="w-8 h-8 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"><Settings size={15} /></div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold text-foreground truncate">แผงควบคุม</p>

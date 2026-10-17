@@ -1,20 +1,21 @@
-// Users table: server-side search / role / status filters, balances, role
-// badges, inline role change, credit adjustment with a required reason, and a
-// ban / unban modal. Every write is re-checked and audited by the server.
+// Users table: server-side search / role pills / status filters, balances, role
+// badges, inline role change, credit adjustment with a required reason, a
+// ban / unban modal, and a right-hand drawer per user (profile, wallet, order /
+// top-up / ledger history). Every write is re-checked and audited by the server.
 
-import { useCallback, useEffect, useState } from "react";
-import { Ban, Minus, Plus, RefreshCw, ShieldOff, Users, Wallet } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Ban, Copy, Minus, Plus, RefreshCw, ShieldOff, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { ROLE_HIERARCHY, ROLE_LABELS, type UserRole } from "@/contexts/AuthContext";
-import { adminAdjustCredit, banUser, listUsers, unbanUser } from "@/lib/db";
+import { adminAdjustCredit, adminUserDetail, banUser, listUsers, unbanUser, type AdminUserDetail } from "@/lib/db";
 import { adminSetRole } from "@/lib/auth";
 import { getAccessToken } from "@/lib/api";
 import { generateAttemptId } from "@/lib/walletLedger";
 import { cn } from "@/lib/utils";
 import { AdminBadge, AdminDataTable, type AdminColumn } from "../ui/AdminDataTable";
 import { useTableState } from "../ui/useTableState";
-import { ROLE_COLORS, baht, formatAdminDate } from "@/lib/adminTables";
-import { AdminModal, fieldLabel } from "../ui/AdminModal";
+import { ROLE_COLORS, baht, formatAdminDate, topUpStatusGroup } from "@/lib/adminTables";
+import { AdminDrawer, AdminModal, fieldLabel } from "../ui/AdminModal";
 
 export interface UserRow {
   uid: string;
@@ -69,6 +70,8 @@ export default function UsersTable({ myUid, myRole, isOwner, isAdmin, roleFilter
   const [error, setError] = useState<string | null>(null);
   const [credit, setCredit] = useState<UserRow | null>(null);
   const [ban, setBan] = useState<UserRow | null>(null);
+  const [detail, setDetail] = useState<UserRow | null>(null);
+  const [detailKey, setDetailKey] = useState(0);
 
   // The role cards above the table set the role filter.
   const { setFilter } = t;
@@ -94,7 +97,7 @@ export default function UsersTable({ myUid, myRole, isOwner, isAdmin, roleFilter
   }, [t.page, t.pageSize, t.debouncedSearch, role, status, sort]);
   useEffect(() => { load(); }, [load]);
 
-  const changed = () => { load(); onUsersChanged?.(); };
+  const changed = () => { load(); onUsersChanged?.(); setDetailKey((k) => k + 1); };
 
   const assignable: UserRole[] = isOwner ? [...ROLE_HIERARCHY] : isAdmin ? ["moderator", "hightxcrew", "vip", "user"] : [];
   /** Same rule as the server's outranks(): only act on roles strictly below yours (owner on anyone but self). */
@@ -141,7 +144,7 @@ export default function UsersTable({ myUid, myRole, isOwner, isAdmin, roleFilter
       cell: (u) => {
         const manage = canManage(u);
         return (
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
             {manage && assignable.length > 0 && (
               <select
                 value={u.role}
@@ -184,15 +187,28 @@ export default function UsersTable({ myUid, myRole, isOwner, isAdmin, roleFilter
         loading={loading}
         error={error}
         onRetry={load}
+        onRowClick={(u) => setDetail(u)}
         searchPlaceholder="ค้นหาชื่อ, อีเมล หรือ UID..."
         filters={[
-          { id: "role", label: "ยศ", options: ROLE_HIERARCHY.map((r) => ({ value: r, label: ROLE_LABELS[r] })), placeholder: "ทุกยศ" },
+          { id: "role", label: "ยศ", kind: "chips", options: ROLE_HIERARCHY.map((r) => ({ value: r, label: ROLE_LABELS[r] })) },
           { id: "status", label: "สถานะ", options: [{ value: "active", label: "ปกติ" }, { value: "banned", label: "ถูกแบน" }], placeholder: "ทุกสถานะ" },
           { id: "sort", label: "เรียง", options: [{ value: "balance", label: "เครดิตมากสุด" }, { value: "role", label: "ตามยศ" }, { value: "oldest", label: "เก่าสุด" }], placeholder: "ใหม่สุด" },
         ]}
         toolbar={<button type="button" onClick={load} className="btn-glass px-3 py-2 text-xs flex items-center gap-1"><RefreshCw size={12} /> รีเฟรช</button>}
         empty={{ icon: <Users size={28} />, title: "ยังไม่มีผู้ใช้" }}
       />
+      {detail && (
+        <UserDrawer
+          row={rows.find((r) => r.uid === detail.uid) ?? detail}
+          refreshKey={detailKey}
+          canManage={canManage(detail)}
+          assignable={assignable}
+          onClose={() => setDetail(null)}
+          onCredit={() => setCredit(rows.find((r) => r.uid === detail.uid) ?? detail)}
+          onBan={() => setBan(rows.find((r) => r.uid === detail.uid) ?? detail)}
+          onRole={(r) => changeRole(rows.find((x) => x.uid === detail.uid) ?? detail, r)}
+        />
+      )}
       {credit && <CreditModal user={credit} onClose={() => setCredit(null)} onDone={changed} />}
       {ban && <BanModal user={ban} onClose={() => setBan(null)} onDone={changed} />}
     </>
@@ -331,5 +347,144 @@ function BanModal({ user, onClose, onDone }: { user: UserRow; onClose: () => voi
         </div>
       )}
     </AdminModal>
+  );
+}
+
+// ── user drawer ──────────────────────────────────────────────────────────────
+
+type DrawerTab = "orders" | "topups" | "ledger";
+
+function UserDrawer({ row, canManage, assignable, onClose, onCredit, onBan, onRole, refreshKey }: {
+  row: UserRow; canManage: boolean; assignable: UserRole[]; refreshKey: number;
+  onClose: () => void; onCredit: () => void; onBan: () => void; onRole: (r: UserRole) => void;
+}) {
+  const [detail, setDetail] = useState<AdminUserDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<DrawerTab>("orders");
+
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    adminUserDetail(row.uid).then((d) => { if (alive) setDetail(d); }).catch((e) => { if (alive) setError((e as Error).message); });
+    return () => { alive = false; };
+  }, [row.uid, refreshKey]);
+
+  const u = detail?.user;
+  const banned = u ? !!Number(u.banned) : row.banned;
+  const copy = (v: string) => { navigator.clipboard?.writeText(v); toast.success("คัดลอกแล้ว"); };
+
+  return (
+    <AdminDrawer
+      open
+      width="lg"
+      onClose={onClose}
+      title={<span className="flex items-center gap-2 min-w-0"><span className="truncate">{row.displayName || row.email}</span><RoleBadge role={u?.role ?? row.role} />{banned && <AdminBadge tone="danger"><Ban size={10} /> ถูกแบน</AdminBadge>}</span>}
+      description={row.email}
+    >
+      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <span>UID</span>
+        <code className="font-mono text-foreground/90 bg-muted px-1.5 py-0.5 rounded truncate">{row.uid}</code>
+        <button type="button" onClick={() => copy(row.uid)} aria-label="คัดลอก UID" className="p-1 rounded hover:bg-muted"><Copy size={12} /></button>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <DrawerStat label="เครดิตคงเหลือ" value={u ? baht(u.balance) : null} tone="text-emerald-400" />
+        <DrawerStat label="ยอดซื้อสะสม" value={detail ? baht(detail.stats.spent) : null} />
+        <DrawerStat label="คีย์ที่ได้รับ" value={detail ? detail.stats.keys.toLocaleString() : null} />
+        <DrawerStat label="เพื่อนที่ซื้อแล้ว" value={detail ? detail.stats.referrals.toLocaleString() : null} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onCredit} className="btn-gradient px-3 py-1.5 text-xs flex items-center gap-1.5"><Wallet size={13} /> ปรับเครดิต</button>
+        {canManage && (
+          <button type="button" onClick={onBan}
+            className={cn("px-3 py-1.5 text-xs rounded-md border flex items-center gap-1.5", banned ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10" : "border-rose-500/40 text-rose-400 hover:bg-rose-500/10")}>
+            {banned ? <ShieldOff size={13} /> : <Ban size={13} />} {banned ? "ปลดแบน" : "แบนผู้ใช้"}
+          </button>
+        )}
+        {canManage && assignable.length > 0 && (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground ml-auto">
+            ยศ
+            <select value={u?.role ?? row.role} onChange={(e) => onRole(e.target.value as UserRole)} aria-label={`ยศของ ${row.email}`} className="input-glass px-2 py-1 text-xs">
+              {!assignable.includes((u?.role ?? row.role) as UserRole) && <option value={u?.role ?? row.role}>{ROLE_LABELS[(u?.role ?? row.role) as UserRole]}</option>}
+              {assignable.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {banned && (u?.bannedReason || row.bannedReason) && (
+        <p className="text-xs rounded-md border border-rose-500/30 bg-rose-500/5 px-3 py-2 text-rose-300">เหตุผลที่แบน: {u?.bannedReason || row.bannedReason}</p>
+      )}
+
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+        <dt className="text-muted-foreground">สมัครเมื่อ</dt><dd className="font-mono text-right">{formatAdminDate(u?.createdAt ?? row.createdAt)}</dd>
+        <dt className="text-muted-foreground">เติมเงินรวม</dt><dd className="font-mono text-right">{u ? baht(u.totalTopUp) : "…"}</dd>
+        <dt className="text-muted-foreground">เติมล่าสุด</dt><dd className="font-mono text-right">{u?.lastTopUp ? formatAdminDate(u.lastTopUp) : "—"}</dd>
+      </dl>
+
+      <div>
+        <div role="tablist" className="flex gap-1 border-b border-border">
+          {([["orders", "คำสั่งซื้อ"], ["topups", "เติมเงิน"], ["ledger", "กระเป๋าเงิน"]] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+              className={cn("relative px-3 h-9 text-xs font-medium", tab === id ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              {label}{tab === id && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-primary" />}
+            </button>
+          ))}
+        </div>
+        {error && <p className="text-xs text-destructive py-4">โหลดข้อมูลไม่สำเร็จ: {error}</p>}
+        {!detail && !error && <div className="space-y-2 py-3">{Array.from({ length: 5 }, (_, i) => <div key={i} className="h-8 rounded bg-muted animate-pulse" />)}</div>}
+        {detail && tab === "orders" && (
+          <DrawerList empty="ยังไม่มีคำสั่งซื้อ" rows={detail.claims.map((c) => ({
+            id: c.id, at: c.createdAt,
+            main: <>{c.productName} <span className="text-muted-foreground">({c.durationLabel})</span></>,
+            sub: <code className="font-mono">{c.keyValue}</code>,
+            right: c.purchaseType === "free" ? <AdminBadge tone="muted">ฟรี</AdminBadge> : <span className="font-mono">{baht(c.price)}</span>,
+          }))} />
+        )}
+        {detail && tab === "topups" && (
+          <DrawerList empty="ยังไม่มีการเติมเงิน" rows={detail.topups.map((t) => {
+            const g = topUpStatusGroup({ status: t.status, reviewStatus: t.reviewStatus ?? undefined });
+            return {
+              id: t.id, at: t.createdAt,
+              main: <>{t.method || t.type}</>,
+              sub: t.refId ? <code className="font-mono">{t.refId}</code> : null,
+              right: <span className="flex items-center gap-2"><span className="font-mono">{baht(t.creditAmount || t.amount)}</span><AdminBadge tone={g === "completed" ? "success" : g === "pending" ? "warning" : "danger"}>{g === "completed" ? "สำเร็จ" : g === "pending" ? "รอ" : "ไม่สำเร็จ"}</AdminBadge></span>,
+            };
+          })} />
+        )}
+        {detail && tab === "ledger" && (
+          <DrawerList empty="ยังไม่มีรายการ" rows={detail.ledger.map((l) => ({
+            id: l.id, at: l.createdAt,
+            main: <>{l.description || l.type}</>,
+            sub: <span className="font-mono">คงเหลือ {baht(l.balanceAfter)}</span>,
+            right: <span className={cn("font-mono", l.amount >= 0 ? "text-emerald-400" : "text-rose-400")}>{l.amount >= 0 ? "+" : "−"}{baht(Math.abs(l.amount))}</span>,
+          }))} />
+        )}
+      </div>
+    </AdminDrawer>
+  );
+}
+
+const DrawerStat = ({ label, value, tone }: { label: string; value: string | null; tone?: string }) => (
+  <div className="rounded-md border border-border bg-[#111113] px-3 py-2 min-w-0">
+    <p className="text-[10px] text-muted-foreground truncate">{label}</p>
+    {value === null ? <div className="h-5 w-14 mt-1 rounded bg-muted animate-pulse" /> : <p className={cn("text-sm font-semibold tabular-nums truncate", tone)}>{value}</p>}
+  </div>
+);
+
+function DrawerList({ rows, empty }: { rows: { id: string; at: string; main: ReactNode; sub: ReactNode; right: ReactNode }[]; empty: string }) {
+  if (!rows.length) return <p className="text-xs text-muted-foreground text-center py-8">{empty}</p>;
+  return (
+    <ul className="divide-y divide-border">
+      {rows.map((r) => (
+        <li key={r.id} className="py-2.5 flex items-start gap-3 text-xs">
+          <div className="min-w-0 flex-1">
+            <p className="truncate">{r.main}</p>
+            <p className="text-[10px] text-muted-foreground truncate mt-0.5">{formatAdminDate(r.at)}{r.sub ? <> · {r.sub}</> : null}</p>
+          </div>
+          <div className="shrink-0 text-right">{r.right}</div>
+        </li>
+      ))}
+    </ul>
   );
 }

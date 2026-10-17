@@ -5,6 +5,8 @@ import { type TopUpSettings, type GiftCode } from "@/contexts/SiteSettingsContex
 import { toast } from "sonner";
 import { adminPromoUsage, type PromoUsageStat } from "@/lib/db";
 import AdminTopUpProviders from "./AdminTopUpProviders";
+import { AdminDrawer } from "../ui/AdminModal";
+import { AdminPageHeader } from "../ui/AdminDataTable";
 import SlipQuotaLive from "@/components/topup/SlipQuotaLive";
 import { absoluteUrl, siteOrigin } from "@/lib/links";
 
@@ -41,6 +43,7 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const topUp: TopUpSettings = form.topUp || { enabled: true, bankSlipEnabled: true, truewalletEnabled: true, voucherEnabled: true, giftCodeEnabled: false, truewalletFeeEnabled: false, truewalletFeePercent: 2.9, minTopUp: 0, maxTopUp: 0, qrEnabled: false, qrProvider: 'plernpay', qrPromptPayTarget: '', qrExpireMinutes: 15 };
   const updateTopUp = (updates: Partial<TopUpSettings>) => setForm({ ...form, topUp: { ...topUp, ...updates } });
   const giftCodes: GiftCode[] = form.giftCodes || [];
+  const [drawer, setDrawer] = useState<"bank" | "gateway" | null>(null);
   // Uses = legacy counter (frozen since migration 0009) + promo_redemptions rows.
   const [giftUsage, setGiftUsage] = useState<Record<string, PromoUsageStat> | null>(null);
   const giftEnabled = !!topUp.giftCodeEnabled;
@@ -66,10 +69,7 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">ตั้งค่าเติมเงิน</h1>
-        <p className="text-sm text-muted-foreground mt-1">จัดการช่องทางเติมเงิน ค่าธรรมเนียม และ Gift Code</p>
-      </div>
+      <AdminPageHeader title="ช่องทางเติมเงิน" description="ช่องทางเติมเงิน บัญชีรับโอน Payment Gateway ค่าธรรมเนียม และ Gift Code" />
 
       {/* Realtime Slip Quota */}
       <SlipQuotaLive />
@@ -88,8 +88,48 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
         )}
       </div>
 
-      {/* Bank Accounts - Card Grid */}
-      <div className="glass-card space-y-4">
+      {/* Payment setup: summary tiles; the editors open in side drawers. */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <button type="button" onClick={() => setDrawer("bank")} className="glass-card !p-4 text-left hover:border-zinc-600 transition-colors">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold flex items-center gap-2"><Building2 size={15} className="text-primary" /> บัญชีรับโอน</span>
+            <span className="text-[11px] text-muted-foreground">จัดการ →</span>
+          </div>
+          <p className="text-[12px] text-muted-foreground mt-1">ธนาคาร / PromptPay / TrueWallet ที่ลูกค้าเห็นในหน้าเติมเงิน</p>
+          <div className="flex flex-wrap gap-1.5 mt-3">
+            {bankAccounts.length === 0
+              ? <span className="text-[11px] text-amber-400">ยังไม่มีบัญชี</span>
+              : bankAccounts.map((acc) => (
+                <span key={acc.id} className={`text-[11px] font-mono px-2 py-0.5 rounded border ${acc.enabled === false ? "border-border text-muted-foreground line-through" : "border-emerald-500/30 text-emerald-300"}`}>
+                  {acc.bankName} ···{String(acc.accountNumber || "").slice(-4)}
+                </span>
+              ))}
+          </div>
+        </button>
+        <button type="button" onClick={() => setDrawer("gateway")} className="glass-card !p-4 text-left hover:border-zinc-600 transition-colors">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold flex items-center gap-2"><QrCode size={15} className="text-primary" /> Payment Gateway & QR</span>
+            <span className="text-[11px] text-muted-foreground">ตั้งค่า →</span>
+          </div>
+          <p className="text-[12px] text-muted-foreground mt-1">API ตรวจสลิป / ซองอั่งเปา / QR PromptPay (PlernPay) และ Webhook</p>
+          <div className="flex flex-wrap gap-1.5 mt-3 text-[11px]">
+            <span className={`px-2 py-0.5 rounded border ${topUp.qrEnabled ? "border-emerald-500/30 text-emerald-300" : "border-border text-muted-foreground"}`}>QR {topUp.qrEnabled ? `เปิด · ${topUp.qrExpireMinutes ?? 15} นาที` : "ปิด"}</span>
+            <span className={`px-2 py-0.5 rounded border ${topUp.bankSlipEnabled ? "border-emerald-500/30 text-emerald-300" : "border-border text-muted-foreground"}`}>สลิป {topUp.bankSlipEnabled ? "เปิด" : "ปิด"}</span>
+            <span className={`px-2 py-0.5 rounded border ${topUp.voucherEnabled ? "border-emerald-500/30 text-emerald-300" : "border-border text-muted-foreground"}`}>อั่งเปา {topUp.voucherEnabled ? "เปิด" : "ปิด"}</span>
+          </div>
+        </button>
+      </div>
+
+      <AdminDrawer
+        open={drawer === "bank"}
+        onClose={() => setDrawer(null)}
+        width="xl"
+        title="บัญชีรับโอน"
+        description="การแก้ไขมีผลเมื่อกดบันทึก"
+        cancelLabel="ปิด"
+        confirmLabel="บันทึก"
+        onConfirm={async () => { if ((await handleSave()) !== false) setDrawer(null); }}
+      >
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h3 className="text-base font-bold text-foreground flex items-center gap-2"><CreditCard size={16} /> บัญชีสำหรับรับโอนเงิน</h3>
@@ -177,35 +217,22 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
             })}
           </div>
         )}
+      </AdminDrawer>
 
-        <button onClick={handleSave} className="btn-primary px-5 py-2.5 text-sm flex items-center gap-2"><Save size={14} /> บันทึกบัญชี</button>
-      </div>
-
-      {topUp.enabled && (
-        <>
+      <AdminDrawer
+        open={drawer === "gateway"}
+        onClose={() => setDrawer(null)}
+        width="xl"
+        title="Payment Gateway & QR"
+        description="คีย์ API ของผู้ให้บริการบันทึกแยกในการ์ดแต่ละผู้ให้บริการ · ค่า QR บันทึกด้วยปุ่มด้านล่าง"
+        cancelLabel="ปิด"
+        confirmLabel="บันทึก"
+        onConfirm={async () => { if ((await handleSave()) !== false) setDrawer(null); }}
+      >
           {/* NEW: API Providers credentials & test */}
           <AdminTopUpProviders />
 
           {/* Provider selection moved into AdminTopUpProviders (single-API exclusive toggle) */}
-
-          {/* Channel Toggles */}
-          <div className="glass-card space-y-4">
-            <h3 className="text-base font-bold text-foreground flex items-center gap-2"><CreditCard size={16} /> ช่องทางเติมเงิน</h3>
-            {([
-              { key: "bankSlipEnabled" as const, label: "สลิปธนาคาร (อัปโหลดรูป)", Icon: CreditCard },
-              { key: "qrEnabled" as const, label: "สร้าง QR Code ให้สแกน (PromptPay)", Icon: QrCode },
-              { key: "truewalletEnabled" as const, label: "TrueWallet (สลิป)", Icon: Wallet },
-              { key: "voucherEnabled" as const, label: "ซองอั่งเปา TrueWallet", Icon: Gift },
-              { key: "giftCodeEnabled" as const, label: "Gift Code", Icon: Tag },
-            ]).map(ch => (
-              <div key={ch.key} className="p-3 rounded-xl bg-muted/20 border border-border">
-                <label className="flex items-center cursor-pointer">
-                  <div className={`toggle-slider ${topUp[ch.key] ? "toggle-active" : ""}`} onClick={() => updateTopUp({ [ch.key]: !topUp[ch.key] } as any)} />
-                  <span className="text-sm font-medium text-foreground flex items-center gap-1.5"><ch.Icon size={14} /> {ch.label}</span>
-                </label>
-              </div>
-            ))}
-          </div>
 
           {/* QR Topup Config */}
           {topUp.qrEnabled && (
@@ -241,9 +268,30 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                 <p className="text-[10px]">Provider ส่ง POST พร้อม body <code>{`{ reference, status: "paid" }`}</code> เพื่อ confirm การชำระ</p>
               </div>
 
-              <button onClick={handleSave} className="btn-primary px-5 py-2.5 text-sm flex items-center gap-2"><Save size={14} /> บันทึก QR Settings</button>
             </div>
           )}
+      </AdminDrawer>
+
+      {topUp.enabled && (
+        <>
+          {/* Channel Toggles */}
+          <div className="glass-card space-y-4">
+            <h3 className="text-base font-bold text-foreground flex items-center gap-2"><CreditCard size={16} /> ช่องทางเติมเงิน</h3>
+            {([
+              { key: "bankSlipEnabled" as const, label: "สลิปธนาคาร (อัปโหลดรูป)", Icon: CreditCard },
+              { key: "qrEnabled" as const, label: "สร้าง QR Code ให้สแกน (PromptPay)", Icon: QrCode },
+              { key: "truewalletEnabled" as const, label: "TrueWallet (สลิป)", Icon: Wallet },
+              { key: "voucherEnabled" as const, label: "ซองอั่งเปา TrueWallet", Icon: Gift },
+              { key: "giftCodeEnabled" as const, label: "Gift Code", Icon: Tag },
+            ]).map(ch => (
+              <div key={ch.key} className="p-3 rounded-xl bg-muted/20 border border-border">
+                <label className="flex items-center cursor-pointer">
+                  <div className={`toggle-slider ${topUp[ch.key] ? "toggle-active" : ""}`} onClick={() => updateTopUp({ [ch.key]: !topUp[ch.key] } as any)} />
+                  <span className="text-sm font-medium text-foreground flex items-center gap-1.5"><ch.Icon size={14} /> {ch.label}</span>
+                </label>
+              </div>
+            ))}
+          </div>
 
           {/* TrueWallet Fee */}
           <div className="glass-card space-y-4">

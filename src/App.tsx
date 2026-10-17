@@ -140,13 +140,12 @@ const PerformanceBackdrops = () => {
 const AnimatedRoutes = () => {
   const location = useLocation();
   const isLinkView = location.pathname.startsWith("/l/");
-  // /admin is an app shell that fills the viewport (see AdminPage); no footer under it.
+  // /admin is a full-screen console with its own top bar (see AdminPage): no site navbar, ticker or footer.
   const isAdminShell = location.pathname === "/admin";
   return (
     <>
-      {!isLinkView && <Navbar />}
-      
-      {!isLinkView && <AnnouncementTicker />}
+      {!isLinkView && !isAdminShell && <Navbar />}
+      {!isLinkView && !isAdminShell && <AnnouncementTicker />}
       <main className="flex-1">
         <Suspense fallback={<Loader fullscreen label="กำลังโหลด..." />}>
         <ErrorBoundary compact resetKey={location.pathname} label={location.pathname}>

@@ -5,10 +5,7 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { PERMISSION_GROUPS, ALL_FEATURE_IDS, buildDefaultRoleFeatures } from "@/lib/permissionRegistry";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/activityLogger";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { AdminModal } from "../ui/AdminModal";
 
 type Mode = "byrole" | "matrix";
 
@@ -305,18 +302,14 @@ const AdminRoleAccessTab = () => {
         </div>
       )}
 
-      <AlertDialog open={!!confirmOpen} onOpenChange={(o) => !o && setConfirmOpen(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{confirmOpen?.title}</AlertDialogTitle>
-            <AlertDialogDescription>{confirmOpen?.desc}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { confirmOpen?.onOk(); setConfirmOpen(null); }}>ยืนยัน</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <AdminModal
+        open={!!confirmOpen}
+        onClose={() => setConfirmOpen(null)}
+        title={confirmOpen?.title ?? ""}
+        description={confirmOpen?.desc}
+        confirmLabel="ยืนยัน"
+        onConfirm={() => { confirmOpen?.onOk(); setConfirmOpen(null); }}
+      />
     </div>
   );
 };

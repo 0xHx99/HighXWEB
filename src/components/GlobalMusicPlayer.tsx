@@ -92,7 +92,7 @@ const GlobalMusicPlayer = () => {
     };
   }, []);
 
-  if (!enabled || isLinkViewPage) return null;
+  if (!enabled || isLinkViewPage || location.pathname === "/admin") return null;
 
   const togglePlay = () => {
     const audio = audioRef.current;
