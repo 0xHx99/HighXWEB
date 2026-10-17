@@ -117,7 +117,7 @@ const LoginPage = () => {
     setLoading(true);
     try {
       await register(email, password, displayName.trim());
-      // Referral rewards are validated and credited server-side
+      // Links the referrer only; both rewards are paid when this account makes its first purchase.
       if (referralCode.trim() && settings.referral?.enabled) {
         try { await applyReferral(referralCode.trim()); }
         catch (refErr) { console.error("Referral error:", refErr); }
@@ -245,7 +245,7 @@ const LoginPage = () => {
               <div>
                 <label className="block text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1"><Gift size={12} /> รหัสแนะนำ (ไม่บังคับ)</label>
                 <input type="text" value={referralCode} onChange={(e) => setReferralCode(e.target.value.trim())} className={inputCls} placeholder="กรอก User ID ผู้แนะนำ" />
-                <p className="text-[10px] text-muted-foreground mt-0.5">ทั้งคุณและผู้แนะนำจะได้รับรางวัล {settings.referral.rewardType === "credit" ? `฿${settings.referral.refereeReward}` : `${settings.referral.refereeReward}%`}</p>
+                <p className="text-[10px] text-muted-foreground mt-0.5">ซื้อสินค้าครั้งแรกแล้วคุณได้รับโบนัส ฿{settings.referral.refereeReward} (ผู้แนะนำได้ ฿{settings.referral.referrerReward})</p>
               </div>
             )}
             {error && <div className="bg-destructive/10 text-destructive border border-destructive/20 rounded-xl px-3 py-2 text-xs">{error}</div>}

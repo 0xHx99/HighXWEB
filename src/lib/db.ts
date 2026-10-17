@@ -82,11 +82,6 @@ export async function saveSettings(
   await dbFetch("save-settings", { settings: patch }, accessToken);
 }
 
-export async function getUser(uid: string, accessToken?: string): Promise<Record<string, any> | null> {
-  const res = await dbFetch<{ user: Record<string, any> | null }>("get-user", { uid }, accessToken);
-  return res.user ?? null;
-}
-
 export async function listUsers(
   opts: { page?: number; limit?: number; search?: string; role?: string; banned?: boolean; sort?: "newest" | "oldest" | "balance" | "role" },
   accessToken?: string,
@@ -156,26 +151,6 @@ export async function markNotificationRead(
   await dbFetch("mark-notification-read", body, accessToken);
 }
 
-export async function logActivityApi(
-  action: string,
-  details: string,
-  accessToken?: string,
-): Promise<void> {
-  await dbFetch("log-activity", { action, details }, accessToken).catch(() => {});
-}
-
-export async function logConsentApi(
-  consentType: string,
-  accessToken?: string,
-): Promise<void> {
-  await dbFetch("log-consent", { consentType }, accessToken).catch(() => {});
-}
-
-export async function getStats(accessToken?: string): Promise<Record<string, any>> {
-  const res = await dbFetch<{ stats: Record<string, any> }>("get-stats", {}, accessToken);
-  return res.stats ?? {};
-}
-
 export async function getUserBanStatus(
   uid: string,
   accessToken?: string,
@@ -195,17 +170,6 @@ export async function ipGeoGet(ip: string, accessToken?: string): Promise<Record
 
 export async function ipGeoSet(ip: string, geo: Record<string, any>, accessToken?: string): Promise<void> {
   await dbFetch("ip-geo-set", { ip, geo }, accessToken).catch(() => {});
-}
-
-export async function rateLimitCheck(
-  bucket: string,
-  accessToken?: string,
-): Promise<{ allowed: boolean; retryAfterMs: number; remaining: number }> {
-  try {
-    return await dbFetch("rate-limit-check", { bucket }, accessToken);
-  } catch {
-    return { allowed: true, retryAfterMs: 0, remaining: 0 };
-  }
 }
 
 export interface LedgerEntry {
@@ -411,6 +375,7 @@ export async function getReferralLeaderboard(): Promise<{ uid: string; displayNa
   return camelRows(res.entries) as { uid: string; displayName: string; count: number }[];
 }
 
+/** Links the account to a referrer; the rewards are paid on this account's first purchase. */
 export async function applyReferral(code: string): Promise<void> {
   await dbFetch("apply-referral", { code });
 }
@@ -848,17 +813,26 @@ export async function adminVipSummary(): Promise<{ users: SpenderRow[]; totalUse
   };
 }
 
-export interface ReferrerRow { uid: string; referrals: number; earned: number; last: string | null; email: string | null; displayName: string | null }
+/** referrals = friends who signed up with the code; qualified = those who made their first purchase (paid). */
+export interface ReferrerRow { uid: string; referrals: number; qualified: number; earned: number; last: string | null; email: string | null; displayName: string | null }
 export interface ReferralRewardRow {
-  id: string; referrerId: string; refereeId: string; amount: number; type: string; createdAt: string;
+  id: string; referrerId: string; refereeId: string;
+  /** Referrer's reward; refereeAmount = the friend's first-purchase bonus. */
+  amount: number; refereeAmount: number;
+  /** "referral" (one friend) or "tier_bonus"; legacy rows: "credit". */
+  type: string;
+  status: "pending" | "paid" | "void" | string;
+  paidAt: string | null; createdAt: string;
   referrerEmail: string | null; referrerName: string | null; refereeEmail: string | null; refereeName: string | null;
 }
+export interface ReferralTotals { referred: number; qualified: number; pending: number; referrers: number; paid: number }
 
-export async function adminReferralSummary(): Promise<{ top: ReferrerRow[]; recent: ReferralRewardRow[]; totals: { referred: number; referrers: number; paid: number } }> {
-  const res = await dbFetch<{ top: Row[]; recent: Row[]; totals: { referred: number; referrers: number; paid: number } }>("admin-referral-summary", {});
+export async function adminReferralSummary(): Promise<{ top: ReferrerRow[]; recent: ReferralRewardRow[]; totals: ReferralTotals }> {
+  const res = await dbFetch<{ top: Row[]; recent: Row[]; totals: Partial<ReferralTotals> }>("admin-referral-summary", {});
+  const n = (v: unknown) => Number(v) || 0;
   return {
-    top: camelRows<ReferrerRow>(res.top).map((r) => ({ ...r, referrals: Number(r.referrals) || 0, earned: Number(r.earned) || 0 })),
-    recent: camelRows<ReferralRewardRow>(res.recent).map((r) => ({ ...r, amount: Number(r.amount) || 0 })),
-    totals: { referred: Number(res.totals?.referred) || 0, referrers: Number(res.totals?.referrers) || 0, paid: Number(res.totals?.paid) || 0 },
+    top: camelRows<ReferrerRow>(res.top).map((r) => ({ ...r, referrals: n(r.referrals), qualified: n(r.qualified), earned: n(r.earned) })),
+    recent: camelRows<ReferralRewardRow>(res.recent).map((r) => ({ ...r, amount: n(r.amount), refereeAmount: n(r.refereeAmount) })),
+    totals: { referred: n(res.totals?.referred), qualified: n(res.totals?.qualified), pending: n(res.totals?.pending), referrers: n(res.totals?.referrers), paid: n(res.totals?.paid) },
   };
 }

@@ -211,7 +211,7 @@ const ProfilePage = () => {
         {settings.referral?.enabled && (
           <div className="glass-card mb-4 !rounded-2xl space-y-3">
             <h2 className="text-sm font-bold text-foreground flex items-center gap-2"><Gift size={15} /> แนะนำเพื่อน</h2>
-            <p className="text-[10px] text-muted-foreground">แชร์รหัสด้านล่างให้เพื่อน เมื่อเพื่อนสมัครคุณจะได้รับรางวัล {settings.referral.rewardType === "credit" ? `฿${settings.referral.referrerReward}` : `${settings.referral.referrerReward}%`}</p>
+            <p className="text-[10px] text-muted-foreground">แชร์รหัสด้านล่างให้เพื่อน เมื่อเพื่อนซื้อสินค้าครั้งแรกคุณจะได้รับ ฿{settings.referral.referrerReward}</p>
             <div className="flex items-center gap-2">
               <input type="text" value={user.uid} readOnly className={`${inputCls} font-mono text-[10px]`} />
               <button onClick={() => { navigator.clipboard.writeText(user.uid); toast.success("คัดลอกรหัสแนะนำแล้ว"); }} className="btn-glass px-3 py-3 shrink-0">

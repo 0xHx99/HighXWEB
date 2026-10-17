@@ -3,7 +3,8 @@
 //
 // Promotions audit against real SQLite (every migration applied) and the real
 // handlers: discounts at checkout, coupon / gift-code limits and logs, VIP
-// tiers, referral rewards and the monthly leaderboard.
+// tiers, referral rewards (paid on the friend's first purchase) and the
+// monthly leaderboard.
 
 import { describe, it, expect, beforeEach } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
@@ -242,60 +243,194 @@ describe("gift codes", () => {
 });
 
 // ── 3. Referral ──────────────────────────────────────────────────────────────
+// Cash rewards, paid on the referred friend's first paid purchase — never at sign-up.
 
-describe("referral", () => {
+describe("referral: rewards on the friend's first purchase", () => {
   const REFERRAL = {
-    enabled: true, rewardType: "credit", referrerReward: 10, refereeReward: 5, maxReferrals: 3, leaderboardEnabled: true,
+    enabled: true, referrerReward: 30, refereeReward: 5, maxReferrals: 3, leaderboardEnabled: true,
     rewardTiers: [{ id: "t2", minReferrals: 2, bonusReward: 100, label: "Silver" }],
   };
-  const credits = (uid: string) => rows("SELECT type, amount FROM wallet_transactions WHERE user_id = ? ORDER BY created_at, rowid", uid).map((r) => `${r.type}:${r.amount}`);
+  const credits = (uid: string) => rows("SELECT type, amount FROM wallet_transactions WHERE user_id = ? AND type != 'purchase' ORDER BY created_at, rowid", uid).map((r) => `${r.type}:${r.amount}`);
+  const referralRow = (referee: string) => rows("SELECT status, amount, referee_amount, order_id FROM referral_rewards WHERE referee_id = ? AND type = 'referral'", referee)[0];
+  const signUp = (friend: string, code = "ref") => db(friend, "apply-referral", { code });
 
-  it("rewards both sides, pays a milestone bonus exactly once, and caps referrals", async () => {
+  beforeEach(() => {
     setSettings({ referral: REFERRAL });
-    addUser(sql, "ref", { balance: 0 });
-    for (const u of ["n1", "n2", "n3", "n4"]) addUser(sql, u, { balance: 0 });
+    addUser(sql, "ref", { balance: 0, name: "Referrer" });
+  });
 
-    expect((await db("n1", "apply-referral", { code: "ref" })).body.success).toBe(true);
-    expect(credits("ref")).toEqual(["referral_reward:10"]);
+  it("sign-up with a code pays nobody; the referral waits for a purchase", async () => {
+    addUser(sql, "n1", { balance: 0 });
+    const r = await signUp("n1");
+    expect(r.body.success).toBe(true);
+    expect(balance("ref")).toBe(0);
+    expect(balance("n1")).toBe(0);
+    expect(credits("ref")).toEqual([]);
+    expect(rows("SELECT COUNT(*) AS n FROM wallet_ledger")[0].n).toBe(0);
+    expect(referralRow("n1")).toMatchObject({ status: "pending", amount: 0, order_id: null });
+    expect(rows("SELECT referred_by FROM users WHERE uid = 'n1'")[0].referred_by).toBe("ref");
+  });
+
+  it("first purchase: the referrer gets exactly the set amount, the friend their bonus, in the same transaction", async () => {
+    addUser(sql, "n1", { balance: 500 });
+    await signUp("n1");
+    const buyRes = await buy("n1", one());
+    expect(buyRes.success).toBe(true);
+    expect(buyRes.charged).toBe(100);
+    expect(buyRes.referralBonus).toBe(5);
+    expect(buyRes.balanceAfter).toBe(405);
+
+    expect(balance("ref")).toBe(30);
+    expect(balance("n1")).toBe(405);
+    expect(credits("ref")).toEqual(["referral_reward:30"]);
     expect(credits("n1")).toEqual(["referral_bonus:5"]);
+    expect(referralRow("n1")).toMatchObject({ status: "paid", amount: 30, referee_amount: 5, order_id: buyRes.orderId });
+    // Ledger rows carry the real balances; the credit is idempotent by ref id.
+    const ledger = rows("SELECT user_id, type, amount, balance_before, balance_after FROM wallet_ledger WHERE type = 'referral' ORDER BY user_id");
+    expect(ledger).toEqual([
+      { user_id: "n1", type: "referral", amount: 5, balance_before: 400, balance_after: 405 },
+      { user_id: "ref", type: "referral", amount: 30, balance_before: 0, balance_after: 30 },
+    ]);
+    expect(rows("SELECT ref_id FROM processed_slips ORDER BY ref_id").map((r) => r.ref_id)).toEqual(["referral_bonus_n1", "referral_reward_n1"]);
+    expect((await db("ref", "my-stats")).body.data).toMatchObject({ referralCount: 1, referralEarned: 30 });
+  });
 
-    await db("n2", "apply-referral", { code: "ref" }); // 2nd referral → Silver bonus
-    await db("n3", "apply-referral", { code: "ref" }); // still ≥ 2: no second bonus
-    expect(credits("ref")).toEqual(["referral_reward:10", "referral_reward:10", "referral_tier_bonus:100", "referral_reward:10"]);
-    expect(balance("ref")).toBe(130);
+  it("second purchase: no second reward", async () => {
+    addUser(sql, "n1", { balance: 500 });
+    await signUp("n1");
+    await buy("n1", one());
+    const second = await buy("n1", one("p2"));
+    expect(second.success).toBe(true);
+    expect(second.referralBonus).toBe(0);
+    expect(balance("ref")).toBe(30);
+    expect(balance("n1")).toBe(500 - 100 + 5 - 80);
+    expect(credits("ref")).toEqual(["referral_reward:30"]);
+    expect(rows("SELECT COUNT(*) AS n FROM referral_rewards WHERE status = 'paid' AND type = 'referral'")[0].n).toBe(1);
+  });
 
-    const capped = await db("n4", "apply-referral", { code: "ref" });
-    expect(capped.body.success).toBe(false);
-    expect(capped.body.error.message).toMatch(/limit/);
-    expect(rows("SELECT referred_by FROM users WHERE uid = 'n4'")[0].referred_by).toBeNull();
+  it("two first purchases racing: the reward is paid once", async () => {
+    addUser(sql, "n1", { balance: 500 });
+    await signUp("n1");
+    // Both orders read the pending referral; the other one commits first.
+    d1.beforeNextBatch = async () => { expect((await buy("n1", one("p2"))).success).toBe(true); };
+    const late = await buy("n1", one());
+    expect(late.success).toBe(true);
+    expect(balance("ref")).toBe(30);
+    expect(credits("ref")).toEqual(["referral_reward:30"]);
+    expect(credits("n1")).toEqual(["referral_bonus:5"]);
+  });
 
-    const stats = await db("ref", "my-stats");
-    expect(stats.body.data).toMatchObject({ referralCount: 3, referralEarned: 130 });
+  it("a purchase without a referral checks out as before (no referral rows or credits)", async () => {
+    addUser(sql, "solo", { balance: 500 });
+    const r = await buy("solo", one());
+    expect(r).toMatchObject({ success: true, charged: 100, balanceAfter: 400, referralBonus: 0 });
+    expect(balance("solo")).toBe(400);
+    expect(rows("SELECT COUNT(*) AS n FROM referral_rewards")[0].n).toBe(0);
+    expect(rows("SELECT COUNT(*) AS n FROM wallet_ledger WHERE type = 'referral'")[0].n).toBe(0);
+    expect(balance("ref")).toBe(0);
+  });
+
+  it("no payout when the purchase fails, is free, or the program is switched off", async () => {
+    addUser(sql, "n1", { balance: 50 });   // can't afford ฿100
+    addUser(sql, "n2", { balance: 0 });    // pays ฿0 with a coupon
+    addUser(sql, "n3", { balance: 500 });  // buys while referral is disabled
+    for (const u of ["n1", "n2", "n3"]) await signUp(u);
+
+    expect((await buy("n1", one())).success).toBe(false);
+    setSettings({ referral: REFERRAL, coupons: [{ id: "c", code: "FREE", enabled: true, type: "fixed", value: 999, maxUses: 0, perUserLimit: 0, usedCount: 0, usedBy: [], applyTo: "all", applicableProducts: [], minPurchase: 0, maxDiscount: 0, expiresAt: "" }] });
+    expect((await buy("n2", one(), { couponCode: "FREE" })).charged).toBe(0);
+    setSettings({ referral: { ...REFERRAL, enabled: false } });
+    expect((await buy("n3", one())).success).toBe(true);
+
+    expect(balance("ref")).toBe(0);
+    for (const u of ["n1", "n2", "n3"]) expect(referralRow(u).status).toBe("pending");
+  });
+
+  it("milestone bonus counts friends who bought, and is paid once", async () => {
+    for (const u of ["n1", "n2", "n3"]) { addUser(sql, u, { balance: 500 }); await signUp(u); }
+    await buy("n1", one());
+    expect(credits("ref")).toEqual(["referral_reward:30"]);
+    await buy("n2", one()); // 2nd friend who bought → Silver
+    await buy("n3", one()); // still ≥ 2: no second bonus
+    expect(credits("ref")).toEqual(["referral_reward:30", "referral_reward:30", "referral_tier_bonus:100", "referral_reward:30"]);
+    expect(balance("ref")).toBe(190);
+
     addUser(sql, "boss", { role: "owner" });
     const report = await db("boss", "admin-referral-summary");
-    expect(report.body.data.top[0]).toMatchObject({ uid: "ref", referrals: 3, earned: 130 });
-    expect(report.body.data.totals).toMatchObject({ referred: 3, referrers: 1, paid: 145 });
-    expect(report.body.data.recent.some((r: any) => r.type === "tier_bonus")).toBe(true);
+    expect(report.body.data.top[0]).toMatchObject({ uid: "ref", referrals: 3, qualified: 3, earned: 190 });
+    expect(report.body.data.totals).toMatchObject({ referred: 3, qualified: 3, pending: 0, referrers: 1, paid: 190 + 15 });
+    expect(report.body.data.recent.filter((r: any) => r.type === "tier_bonus")).toHaveLength(1);
   });
 
-  it("rejects self-referral, referral loops, and a second code", async () => {
-    setSettings({ referral: REFERRAL });
-    addUser(sql, "a", { balance: 0 });
-    addUser(sql, "b", { balance: 0 });
-    expect((await db("a", "apply-referral", { code: "a" })).body.success).toBe(false);
-    expect((await db("b", "apply-referral", { code: "a" })).body.success).toBe(true);
-    expect((await db("a", "apply-referral", { code: "b" })).body.success).toBe(false); // loop
-    expect((await db("b", "apply-referral", { code: "a" })).body.error.message).toMatch(/already/);
+  it("caps sign-ups, rejects self-referral, loops, a second code, and accounts that already bought", async () => {
+    for (const u of ["a", "b", "c", "d", "buyer"]) addUser(sql, u, { balance: 500 });
+    expect((await signUp("a", "a")).body.success).toBe(false);
+    expect((await signUp("b", "a")).body.success).toBe(true);
+    expect((await signUp("a", "b")).body.success).toBe(false); // loop
+    expect((await signUp("b", "c")).body.error.message).toMatch(/already/);
+
+    await buy("buyer", one());
+    expect((await signUp("buyer")).body.error.message).toMatch(/before your first purchase/);
+
+    setSettings({ referral: { ...REFERRAL, maxReferrals: 1 } });
+    expect((await signUp("c")).body.success).toBe(true);
+    const capped = await signUp("d");
+    expect(capped.body.error.message).toMatch(/limit/);
+    expect(rows("SELECT referred_by FROM users WHERE uid = 'd'")[0].referred_by).toBeNull();
+    expect(rows("SELECT COUNT(*) AS n FROM referral_rewards WHERE referee_id = 'd'")[0].n).toBe(0);
+    expect(rows("SELECT COUNT(*) AS n FROM checkout_guards")[0].n).toBe(0);
   });
 
-  it("the public referral board honours the leaderboard switch (staff still see it)", async () => {
-    setSettings({ referral: { ...REFERRAL, leaderboardEnabled: false } });
-    addUser(sql, "a", { balance: 0 });
-    addUser(sql, "b", { balance: 0 });
+  it("saving settings drops the removed reward type; a stale 'discount_percent' still pays cash", async () => {
+    setSettings({ referral: { ...REFERRAL, rewardType: "discount_percent" } });
+    addUser(sql, "n1", { balance: 500 });
+    await signUp("n1");
+    await buy("n1", one());
+    expect(balance("ref")).toBe(30);
+
     addUser(sql, "boss", { role: "owner" });
-    await db("b", "apply-referral", { code: "a" });
+    const current = JSON.parse((sql.prepare("SELECT data FROM site_settings WHERE id = 'site'").get() as { data: string }).data);
+    expect((await db("boss", "save-settings", { settings: current })).body.success).toBe(true);
+    const saved = JSON.parse((sql.prepare("SELECT data FROM site_settings WHERE id = 'site'").get() as { data: string }).data);
+    expect(saved.referral).not.toHaveProperty("rewardType");
+    expect(saved.referral.referrerReward).toBe(30);
+  });
+
+  it("referrals paid at sign-up by the old flow are not paid again", async () => {
+    addUser(sql, "old", { balance: 500 });
+    sql.prepare("UPDATE users SET referred_by = 'ref' WHERE uid = 'old'").run();
+    sql.prepare("INSERT INTO referral_rewards (id, referrer_id, referee_id, amount, type, created_at) VALUES ('legacy', 'ref', 'old', 30, 'credit', datetime('now'))").run();
+    expect(rows("SELECT status FROM referral_rewards WHERE id = 'legacy'")[0].status).toBe("paid"); // migration default
+    await buy("old", one());
+    expect(balance("ref")).toBe(0);
+  });
+
+  it("my-referrals shows each friend's status without their email", async () => {
+    addUser(sql, "n1", { balance: 500, name: "Nina" });
+    addUser(sql, "n2", { balance: 500, name: "n2@example.test" });
+    await signUp("n1");
+    await signUp("n2");
+    await buy("n1", one());
+    const mine = await db("ref", "my-referrals");
+    const list = mine.body.data.referrals.sort((a: any, b: any) => a.uid.localeCompare(b.uid));
+    expect(list.map((r: any) => [r.uid, r.display_name, r.status, r.reward])).toEqual([["n1", "Nina", "paid", 30], ["n2", "n2***", "pending", 0]]);
+    expect(JSON.stringify(mine.body)).not.toMatch(/@example\.test/);
+    expect(mine.body.data.totalEarned).toBe(30);
+  });
+
+  it("the public referral board ranks friends who bought, and honours its switch", async () => {
+    addUser(sql, "other", { balance: 0 });
+    for (const u of ["n1", "n2"]) { addUser(sql, u, { balance: 500 }); await signUp(u); }
+    addUser(sql, "n3", { balance: 500 });
+    await signUp("n3", "other");
+    await buy("n1", one());
+    // "other" has a sign-up but no purchase yet: not on the board.
+    expect((await db(null, "referral-leaderboard")).body.data.entries).toEqual([{ uid: "ref", count: 1, display_name: "Referrer" }]);
+
+    setSettings({ referral: { ...REFERRAL, leaderboardEnabled: false } });
+    addUser(sql, "boss", { role: "owner" });
     expect((await db(null, "referral-leaderboard")).body.data.entries).toEqual([]);
-    expect((await db("boss", "referral-leaderboard")).body.data.entries[0]).toMatchObject({ uid: "a", count: 1 });
+    expect((await db("boss", "referral-leaderboard")).body.data.entries).toHaveLength(1);
   });
 });
 

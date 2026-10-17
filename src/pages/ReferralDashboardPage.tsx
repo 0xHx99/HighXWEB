@@ -13,8 +13,10 @@ import { Progress } from "@/components/ui/progress";
 interface ReferralRecord {
   id: string;
   displayName: string;
-  email: string;
   joinedAt: string;
+  /** "pending" until the friend's first purchase pays the reward. */
+  status: "pending" | "paid" | string;
+  reward: number;
 }
 
 const ReferralDashboardPage = () => {
@@ -35,8 +37,9 @@ const ReferralDashboardPage = () => {
         const records: ReferralRecord[] = rows.map(r => ({
           id: r.uid,
           displayName: r.displayName || "ไม่ระบุชื่อ",
-          email: r.email || "",
           joinedAt: r.createdAt || "",
+          status: String(r.status || "paid"),
+          reward: Number(r.reward) || 0,
         }));
         setReferrals(records);
         setTotalEarned(earned);
@@ -52,12 +55,12 @@ const ReferralDashboardPage = () => {
   if (!user || !profile) return <RedirectToLogin />;
   if (!referral?.enabled) return <Navigate to="/" replace />;
 
-  const count = referrals.length;
+  // Rewards and milestones count friends who made their first purchase.
+  const count = referrals.filter((r) => r.status === "paid").length;
+  const pending = referrals.length - count;
   const tiers = [...(referral.rewardTiers || [])].sort((a, b) => a.minReferrals - b.minReferrals);
   const currentTier = [...tiers].reverse().find(t => count >= t.minReferrals) || null;
   const nextTier = tiers.find(t => count < t.minReferrals) || null;
-
-  const rewardLabel = referral.rewardType === "credit" ? "฿" : "%";
 
   return (
     <div className="relative z-10 max-w-lg mx-auto px-4 py-6">
@@ -78,7 +81,7 @@ const ReferralDashboardPage = () => {
               <Copy size={14} />
             </button>
           </div>
-          <p className="text-[10px] text-muted-foreground">แชร์รหัสนี้ให้เพื่อน — เพื่อนกรอกตอนสมัครหรือในโปรไฟล์</p>
+          <p className="text-[10px] text-muted-foreground">แชร์รหัสนี้ให้เพื่อน — เพื่อนกรอกตอนสมัครหรือในโปรไฟล์ คุณได้รับ ฿{referral.referrerReward} เมื่อเพื่อนซื้อสินค้าครั้งแรก</p>
         </div>
 
         {/* Stats Cards */}
@@ -86,11 +89,11 @@ const ReferralDashboardPage = () => {
           <div className="glass-card !rounded-2xl text-center space-y-1">
             <Users size={18} className="mx-auto text-primary" />
             <p className="text-lg font-bold text-foreground">{count}</p>
-            <p className="text-[9px] text-muted-foreground">แนะนำแล้ว</p>
+            <p className="text-[9px] text-muted-foreground">เพื่อนที่ซื้อแล้ว{pending > 0 ? ` · รอ ${pending}` : ""}</p>
           </div>
           <div className="glass-card !rounded-2xl text-center space-y-1">
             <TrendingUp size={18} className="mx-auto text-emerald-400" />
-            <p className="text-lg font-bold text-foreground">{rewardLabel === "฿" ? `฿${totalEarned.toLocaleString()}` : `${totalEarned}%`}</p>
+            <p className="text-lg font-bold text-foreground">฿{totalEarned.toLocaleString()}</p>
             <p className="text-[9px] text-muted-foreground">รางวัลรวม</p>
           </div>
           <div className="glass-card !rounded-2xl text-center space-y-1">
@@ -104,9 +107,10 @@ const ReferralDashboardPage = () => {
         <div className="glass-card !rounded-2xl space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2"><Trophy size={15} /> ความก้าวหน้า</h3>
-            <span className="text-xs text-muted-foreground">{count} / {referral.maxReferrals} คน</span>
+            <span className="text-xs text-muted-foreground">{count} คนที่ซื้อแล้ว</span>
           </div>
-          <Progress value={Math.min(100, (count / referral.maxReferrals) * 100)} className="h-2.5" />
+          <Progress value={Math.min(100, (referrals.length / referral.maxReferrals) * 100)} className="h-2.5" />
+          <p className="text-[10px] text-muted-foreground">แนะนำได้ {referrals.length} / {referral.maxReferrals} คน</p>
 
           {nextTier && (
             <div className="p-3 rounded-xl bg-muted/10 border border-border/20">
@@ -115,7 +119,7 @@ const ReferralDashboardPage = () => {
                   <span className="text-lg">{nextTier.icon}</span>
                   <div>
                     <p className="text-xs font-bold text-foreground">{nextTier.label}</p>
-                    <p className="text-[10px] text-muted-foreground">โบนัส {rewardLabel}{nextTier.bonusReward}</p>
+                    <p className="text-[10px] text-muted-foreground">โบนัส ฿{nextTier.bonusReward}</p>
                   </div>
                 </div>
                 <span className="text-xs font-bold text-primary">อีก {nextTier.minReferrals - count} คน</span>
@@ -139,11 +143,11 @@ const ReferralDashboardPage = () => {
                         <span className="text-lg">{tier.icon}</span>
                         <div>
                           <p className={`text-xs font-bold ${achieved ? 'text-white' : 'text-foreground'}`}>{tier.label}</p>
-                          <p className={`text-[10px] ${achieved ? 'text-white/80' : 'text-muted-foreground'}`}>แนะนำ {tier.minReferrals} คนขึ้นไป</p>
+                          <p className={`text-[10px] ${achieved ? 'text-white/80' : 'text-muted-foreground'}`}>เพื่อนซื้อสินค้า {tier.minReferrals} คนขึ้นไป</p>
                         </div>
                       </div>
                       <div className="text-right">
-                        <p className={`text-sm font-bold ${achieved ? 'text-white' : 'text-primary'}`}>{rewardLabel}{tier.bonusReward}</p>
+                        <p className={`text-sm font-bold ${achieved ? 'text-white' : 'text-primary'}`}>฿{tier.bonusReward}</p>
                         <p className={`text-[9px] ${achieved ? 'text-white/70' : 'text-muted-foreground'}`}>{achieved ? '✅ ปลดล็อกแล้ว' : '🔒 ยังไม่ปลดล็อก'}</p>
                       </div>
                     </div>
@@ -189,7 +193,9 @@ const ReferralDashboardPage = () => {
                     </div>
                     <div>
                       <p className="text-xs font-semibold text-foreground">{r.displayName}</p>
-                      <p className="text-[9px] text-muted-foreground">{r.email}</p>
+                      <p className={`text-[9px] ${r.status === "paid" ? "text-emerald-400" : "text-muted-foreground"}`}>
+                        {r.status === "paid" ? `ได้รับรางวัลแล้ว${r.reward > 0 ? ` ฿${r.reward.toLocaleString()}` : ""}` : "รอเพื่อนซื้อสินค้าครั้งแรก"}
+                      </p>
                     </div>
                   </div>
                   {r.joinedAt && (

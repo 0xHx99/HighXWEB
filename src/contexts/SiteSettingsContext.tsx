@@ -177,7 +177,6 @@ export interface ReferralSettings {
   referrerReward: number;
   refereeReward: number;
   maxReferrals: number;
-  rewardType: "credit" | "discount_percent";
   leaderboardEnabled: boolean;
   rewardTiers: ReferralRewardTier[];
 }
@@ -830,7 +829,6 @@ const defaultSettings: SiteSettings = {
     referrerReward: 10,
     refereeReward: 10,
     maxReferrals: 50,
-    rewardType: "credit",
     leaderboardEnabled: true,
     rewardTiers: [
       { id: "t1", minReferrals: 5, bonusReward: 20, label: "Bronze Referrer", icon: "🥉", color: "from-amber-600 to-amber-800" },

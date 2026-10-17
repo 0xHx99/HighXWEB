@@ -50,20 +50,6 @@ export const logError = (
 };
 
 /**
- * Get recent error logs (for admin debug panel)
- */
-export const getRecentErrors = (): ErrorLogEntry[] => {
-  return [...errorBuffer].reverse();
-};
-
-/**
- * Clear error buffer
- */
-export const clearErrorBuffer = (): void => {
-  errorBuffer.length = 0;
-};
-
-/**
  * Extract error message from unknown error
  */
 export const getErrorMessage = (error: unknown): string => {

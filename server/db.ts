@@ -16,6 +16,7 @@ import { importLegacyLinkPages, isLegacyLinkPageRow } from "./_shared/linktreeLe
 import { purgeStockCache } from "./_shared/stock.ts";
 import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
 import { promoUsageAll } from "./_shared/promos.ts";
+import { REFERRER_EARNING_TYPES } from "./_shared/referral.ts";
 
 const NOW = () => new Date().toISOString();
 /** Audit details never carry a full sellable key. */
@@ -27,7 +28,7 @@ const json = (body: unknown, status = 200): Response => respond(body, status);
 
 /** Actions anyone may call; a banned caller is served them as anonymous. */
 const PUBLIC_ACTIONS = new Set([
-  "get-settings", "get-announcements", "get-stats", "ip-geo-get", "product-reviews", "product-ratings",
+  "get-settings", "get-announcements", "ip-geo-get", "product-reviews", "product-ratings",
   "referral-leaderboard", "wheel-state",
 ]);
 /** Signed-in actions a banned user still needs (to be shown why they're locked out). */
@@ -54,8 +55,10 @@ function pick(body: Record<string, any>, map: Record<string, string>): Record<st
 }
 
 // Columns safe to send to staff — never password_hash / google_id.
-// wallet_transactions types a referrer earns: per sign-up and milestone bonuses.
-const REFERRER_EARNINGS = "'referral_reward', 'referral_tier_bonus'";
+// wallet_transactions types a referrer earns: per qualified friend and milestone bonuses.
+const REFERRER_EARNINGS = REFERRER_EARNING_TYPES.map((t) => `'${t}'`).join(", ");
+// referral_rewards rows that stand for one referred friend (pre-0010 rows were typed by reward).
+const REFERRAL_ROWS = "type IN ('referral', 'credit')";
 
 const USER_COLS = "uid, email, display_name, role, banned, banned_reason, banned_at, email_verified, referred_by, created_at, updated_at";
 
@@ -221,6 +224,8 @@ async function handle(req: Request): Promise<Response> {
         const { _private, ...incoming } = settings;
         // Private fields the client didn't send keep their stored values.
         const pub = preservePrivateSettings(await siteSettings(), incoming);
+        // Referral rewards are cash only now; drop the removed reward-type field.
+        if (pub.referral && typeof pub.referral === "object") delete (pub.referral as Record<string, unknown>).rewardType;
         await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(pub), updated_at: NOW() });
         if (_private && typeof _private === "object") {
           await setDoc("site_settings_private", "commerce", { id: "commerce", data: JSON.stringify(_private), updated_at: NOW() });
@@ -229,13 +234,6 @@ async function handle(req: Request): Promise<Response> {
       }
 
       // ── Users ─────────────────────────────────────────────────────────────────
-      case "get-user": {
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const { uid } = body;
-        if (!uid) return json({ success: false, error: "uid required" });
-        return json({ success: true, user: await publicUser(String(uid)) });
-      }
-
       case "list-users": {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const limit = Math.min(Number(body.limit) || 20, 100);
@@ -404,12 +402,6 @@ async function handle(req: Request): Promise<Response> {
         return json({ success: true });
       }
 
-      // ── Stats ─────────────────────────────────────────────────────────────────
-      case "get-stats": {
-        const row = await getDoc("stats", "main");
-        return json({ success: true, stats: parseSettingsData(row) });
-      }
-
       // ── Ban status ────────────────────────────────────────────────────────────
       case "get-user-ban-status": {
         if (!caller) return json({ success: false, error: "unauthorized" });
@@ -441,33 +433,6 @@ async function handle(req: Request): Promise<Response> {
         if (!isIpAddress(ip) || !data || data.length > 2000) return json({ success: false, error: "invalid ip or geo" });
         await setDoc("ip_geo_cache", ip, { ip, data, updated_at: NOW() });
         return json({ success: true });
-      }
-
-      // ── Rate limiting ─────────────────────────────────────────────────────────
-      case "rate-limit-check": {
-        if (!caller) return json({ success: false, error: "unauthorized" });
-        // Namespaced per user, so nobody can exhaust someone else's bucket.
-        const name = cleanLine(body.bucket, 64);
-        if (!name) return json({ success: true, allowed: true, retryAfterMs: 0, remaining: 10 });
-        const bucket = `${caller.uid}:${name}`;
-        const MAX = 10;
-        const WINDOW_MS = 60_000;
-        const now = Date.now();
-        const row = await getDoc("rate_limits", bucket);
-        const windowStart = row?.window_start ? new Date(String(row.window_start)).getTime() : 0;
-        if (!row || windowStart + WINDOW_MS < now) {
-          await setDoc("rate_limits", bucket, { bucket_id: bucket, count: 1, window_start: new Date(now).toISOString(), updated_at: NOW() });
-          return json({ success: true, allowed: true, retryAfterMs: 0, remaining: MAX - 1 });
-        }
-        const count = Number(row.count) + 1;
-        await patchDoc("rate_limits", bucket, { count, updated_at: NOW() });
-        const resetAt = windowStart + WINDOW_MS;
-        return json({
-          success: true,
-          allowed: count <= MAX,
-          retryAfterMs: count > MAX ? Math.max(0, resetAt - now) : 0,
-          remaining: Math.max(0, MAX - count),
-        });
       }
 
       // ── Ledger ────────────────────────────────────────────────────────────────
@@ -828,10 +793,20 @@ async function handle(req: Request): Promise<Response> {
         if (!caller) return json({ success: false, error: "unauthorized" });
         const d = rawDb();
         const [rows, earned] = await Promise.all([
-          d.prepare("SELECT uid, display_name, email, created_at FROM users WHERE referred_by = ? ORDER BY created_at DESC LIMIT 500").bind(caller.uid).all<Record<string, unknown>>(),
+          // status: 'pending' until the friend's first paid purchase, then 'paid'.
+          d.prepare(
+            `SELECT u.uid, u.display_name, u.email, u.created_at, COALESCE(r.status, 'paid') AS status, r.paid_at, r.amount AS reward
+             FROM users u LEFT JOIN referral_rewards r ON r.referee_id = u.uid AND r.referrer_id = u.referred_by AND r.${REFERRAL_ROWS}
+             WHERE u.referred_by = ? ORDER BY u.created_at DESC LIMIT 500`,
+          ).bind(caller.uid).all<Record<string, unknown>>(),
           d.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type IN (${REFERRER_EARNINGS})`).bind(caller.uid).first<{ n: number }>(),
         ]);
-        return json({ success: true, referrals: rows.results ?? [], totalEarned: Number(earned?.n ?? 0) });
+        // A referrer sees who joined and whether they've bought yet — not their email.
+        const referrals = (rows.results ?? []).map((r) => ({
+          uid: r.uid, display_name: publicName(r.display_name, r.email), created_at: r.created_at,
+          status: r.status, paid_at: r.paid_at ?? null, reward: Number(r.reward) || 0,
+        }));
+        return json({ success: true, referrals, totalEarned: Number(earned?.n ?? 0) });
       }
 
       case "referral-leaderboard": {
@@ -839,11 +814,12 @@ async function handle(req: Request): Promise<Response> {
         if ((await siteSettings()).referral?.leaderboardEnabled === false && !(caller && ADMIN_ROLES.includes(caller.role))) {
           return json({ success: true, entries: [], disabled: true });
         }
+        // Ranked by friends who made a purchase: sign-ups alone are free to fake.
         const rows = await rawDb().prepare(
-          `SELECT r.referred_by AS uid, COUNT(*) AS count, u.display_name, u.email
-           FROM users r LEFT JOIN users u ON u.uid = r.referred_by
-           WHERE r.referred_by IS NOT NULL AND r.referred_by != ''
-           GROUP BY r.referred_by ORDER BY count DESC LIMIT 50`,
+          `SELECT r.referrer_id AS uid, COUNT(*) AS count, u.display_name, u.email
+           FROM referral_rewards r LEFT JOIN users u ON u.uid = r.referrer_id
+           WHERE r.${REFERRAL_ROWS} AND r.status = 'paid'
+           GROUP BY r.referrer_id ORDER BY count DESC LIMIT 50`,
         ).bind().all<Record<string, unknown>>();
         // Public endpoint: expose a display name only, never the email.
         const entries = (rows.results ?? []).map((r) => ({
@@ -855,7 +831,8 @@ async function handle(req: Request): Promise<Response> {
       }
 
       case "apply-referral": {
-        // Server-side replacement for the old client-side wallet writes.
+        // Links the accounts only. Rewards are paid by checkout on the friend's first
+        // paid purchase (server/_shared/referral.ts) — never at sign-up.
         if (!caller) return json({ success: false, error: "unauthorized" });
         const code = String(body.code || "").trim();
         const referral = (await siteSettings()).referral || {};
@@ -868,60 +845,36 @@ async function handle(req: Request): Promise<Response> {
         if (!referrer) return json({ success: false, error: "invalid referral code" });
         // No referral loops: A can't use B's code when B signed up with A's.
         if (referrer.referred_by === caller.uid) return json({ success: false, error: "invalid referral code" });
+        // The reward is for bringing a new customer: not for accounts that already bought.
+        if (await countDocs("wallet_transactions", [["user_id", "=", caller.uid], ["type", "=", "purchase"]])) {
+          return json({ success: false, error: "referral codes can only be used before your first purchase" });
+        }
         const maxReferrals = Number(referral.maxReferrals) || 50;
-
-        // Claim the referral slot. The cap is checked inside the same UPDATE, so
-        // simultaneous sign-ups can't push a referrer past maxReferrals, and the
-        // `referred_by IS NULL` guard makes retries idempotent.
-        const claim = await rawDb().prepare(
-          `UPDATE users SET referred_by = ?, updated_at = ?
-           WHERE uid = ? AND referred_by IS NULL AND (SELECT COUNT(*) FROM users WHERE referred_by = ?) < ?`,
-        ).bind(code, NOW(), caller.uid, code, maxReferrals).run() as { meta?: { changes?: number } };
-        if (!claim?.meta?.changes) {
+        const now = NOW();
+        // Claim the slot and record the pending referral in one transaction. The cap is
+        // checked inside the UPDATE (simultaneous sign-ups can't exceed maxReferrals);
+        // `referred_by IS NULL` makes retries idempotent; the guard row aborts the
+        // insert when the UPDATE matched nothing.
+        const guardId = newId();
+        const tx = getBindings().DB!;
+        try {
+          await tx.batch([
+            tx.prepare(
+              `UPDATE users SET referred_by = ?, updated_at = ?
+               WHERE uid = ? AND referred_by IS NULL AND (SELECT COUNT(*) FROM users WHERE referred_by = ?) < ?`,
+            ).bind(code, now, caller.uid, code, maxReferrals),
+            tx.prepare("INSERT INTO checkout_guards (order_id, step, ok) VALUES (?, 'referral', changes() = 1)").bind(guardId),
+            tx.prepare(
+              "INSERT INTO referral_rewards (id, referrer_id, referee_id, amount, type, status, created_at) VALUES (?, ?, ?, 0, 'referral', 'pending', ?)",
+            ).bind(newId(), code, caller.uid, now),
+            tx.prepare("DELETE FROM checkout_guards WHERE order_id = ?").bind(guardId),
+          ]);
+        } catch (e) {
+          if (!/CHECK constraint failed/i.test(String((e as Error)?.message))) throw e;
           const again = await getDoc("users", caller.uid);
           return json({ success: false, error: again?.referred_by ? "already referred" : "referrer limit reached" });
         }
-
-        const rewardType = String(referral.rewardType || "credit");
-        await insertDoc("referral_rewards", {
-          id: newId(), referrer_id: code, referee_id: caller.uid,
-          amount: Number(referral.referrerReward) || 0, type: rewardType, created_at: NOW(),
-        });
-        if (rewardType === "credit") {
-          const grants: Array<[string, number, string, string]> = [
-            [code, Number(referral.referrerReward) || 0, "referral_reward", `รางวัลแนะนำเพื่อน: ${me.display_name || ""}`],
-            [caller.uid, Number(referral.refereeReward) || 0, "referral_bonus", "รางวัลสมัครจากการแนะนำ"],
-          ];
-          // Milestone bonuses (Admin → Referral → reward tiers) the referrer reaches with
-          // this sign-up. Each is paid once per referrer: the ref id is unique in
-          // processed_slips, so recounts, retries and races can't pay it twice.
-          const count = await countDocs("users", [["referred_by", "=", code]]);
-          for (const t of (Array.isArray(referral.rewardTiers) ? referral.rewardTiers : [])) {
-            const min = Number(t?.minReferrals) || 0;
-            if (t?.id && min > 0 && count >= min) {
-              grants.push([code, Number(t.bonusReward) || 0, `referral_tier_${String(t.id).slice(0, 40)}`, `โบนัสแนะนำเพื่อนครบ ${min} คน${t.label ? ` (${cleanLine(t.label, 60)})` : ""}`]);
-            }
-          }
-          for (const [uid, amount, ref, description] of grants) {
-            if (amount <= 0) continue;
-            const isTier = ref.startsWith("referral_tier_");
-            const refId = isTier ? `${ref}_${code}` : `${ref}_${caller.uid}`;
-            const txType = isTier ? "referral_tier_bonus" : ref;
-            const r = await creditWallet({
-              uid, amount, type: "referral", method: "referral",
-              refId, description, meta: { referee: caller.uid, referrer: code, ...(isTier ? { tier: ref.slice(14) } : {}) },
-            });
-            if (r.ok) {
-              await insertDoc("wallet_transactions", {
-                id: newId(), user_id: uid, type: txType, amount, description, ref_id: refId, source: "server", created_at: NOW(),
-              });
-              if (isTier) {
-                await insertDoc("referral_rewards", { id: newId(), referrer_id: code, referee_id: caller.uid, amount, type: "tier_bonus", created_at: NOW() });
-              }
-            }
-          }
-        }
-        return json({ success: true });
+        return json({ success: true, pending: true });
       }
 
       // ── Notifications (write) ────────────────────────────────────────────────
@@ -1124,24 +1077,27 @@ async function handle(req: Request): Promise<Response> {
         const [top, recent, totals] = await Promise.all([
           d.prepare(
             `SELECT r.referred_by AS uid, COUNT(*) AS referrals, MAX(r.created_at) AS last, u.email, u.display_name,
+                    (SELECT COUNT(*) FROM referral_rewards x WHERE x.referrer_id = r.referred_by AND x.${REFERRAL_ROWS} AND x.status = 'paid') AS qualified,
                     (SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions t WHERE t.user_id = r.referred_by AND t.type IN (${REFERRER_EARNINGS})) AS earned
              FROM users r LEFT JOIN users u ON u.uid = r.referred_by
              WHERE r.referred_by IS NOT NULL AND r.referred_by != ''
-             GROUP BY r.referred_by ORDER BY referrals DESC LIMIT 100`,
+             GROUP BY r.referred_by ORDER BY qualified DESC, referrals DESC LIMIT 100`,
           ).bind().all<Record<string, unknown>>(),
           d.prepare(
-            `SELECT x.id, x.referrer_id, x.referee_id, x.amount, x.type, x.created_at,
+            `SELECT x.id, x.referrer_id, x.referee_id, x.amount, x.referee_amount, x.type, x.status, x.paid_at, x.created_at,
                     a.email AS referrer_email, a.display_name AS referrer_name, b.email AS referee_email, b.display_name AS referee_name
              FROM referral_rewards x LEFT JOIN users a ON a.uid = x.referrer_id LEFT JOIN users b ON b.uid = x.referee_id
-             ORDER BY x.created_at DESC LIMIT 200`,
+             ORDER BY COALESCE(x.paid_at, x.created_at) DESC LIMIT 200`,
           ).bind().all<Record<string, unknown>>(),
           d.prepare(
             `SELECT (SELECT COUNT(*) FROM users WHERE referred_by IS NOT NULL AND referred_by != '') AS referred,
+                    (SELECT COUNT(*) FROM referral_rewards WHERE ${REFERRAL_ROWS} AND status = 'paid') AS qualified,
+                    (SELECT COUNT(*) FROM referral_rewards WHERE ${REFERRAL_ROWS} AND status = 'pending') AS pending,
                     (SELECT COUNT(DISTINCT referred_by) FROM users WHERE referred_by IS NOT NULL AND referred_by != '') AS referrers,
                     (SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE type IN (${REFERRER_EARNINGS}, 'referral_bonus')) AS paid`,
-          ).bind().first<{ referred: number; referrers: number; paid: number }>(),
+          ).bind().first<{ referred: number; qualified: number; pending: number; referrers: number; paid: number }>(),
         ]);
-        return json({ success: true, top: top.results ?? [], recent: recent.results ?? [], totals: totals ?? { referred: 0, referrers: 0, paid: 0 } });
+        return json({ success: true, top: top.results ?? [], recent: recent.results ?? [], totals: totals ?? { referred: 0, qualified: 0, pending: 0, referrers: 0, paid: 0 } });
       }
 
       case "admin-stock-summary": {

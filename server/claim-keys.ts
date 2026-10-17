@@ -18,6 +18,7 @@ import { getBindings } from "./_shared/runtime.ts";
 import { quoteCheckout, findCoupon, FREE_CLAIM_ROLES, type CartItemInput } from "./_shared/pricing.ts";
 import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
 import { promoUsage, redemptionStmts } from "./_shared/promos.ts";
+import { payReferralMilestones, pendingReferral, referralPaidBy, referralPayoutStmts } from "./_shared/referral.ts";
 import { purgeStockCache, readStockFor } from "./_shared/stock.ts";
 import type { RequestCtx } from "./_shared/runtime.ts";
 
@@ -193,6 +194,10 @@ export default async function handler(req: Request, _ctx?: RequestCtx): Promise<
     const guard = (step: string, expected: number) =>
       db.prepare("INSERT INTO checkout_guards (order_id, step, ok) VALUES (?, ?, changes() = ?)").bind(orderId, step, expected);
 
+    // Referral payout on the buyer's first paid purchase (see _shared/referral.ts).
+    // Before this order's wallet_transactions row: the first-purchase check looks for earlier ones.
+    const referral = charge > 0 && settings.referral?.enabled ? await pendingReferral(uid) : null;
+
     if (charge > 0) {
       stmts.push(db.prepare(
         // wallets has no total_spent column (spend lives in wallet_ledger); writing it
@@ -200,6 +205,12 @@ export default async function handler(req: Request, _ctx?: RequestCtx): Promise<
         `UPDATE wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?`,
       ).bind(charge, now, uid, charge));
       stmts.push(guard("wallet", 1));
+    }
+
+    if (referral) {
+      stmts.push(...(referralPayoutStmts(db, {
+        referral, referee: { uid, email, name: displayName }, orderId, settings: settings.referral, now,
+      }) as BoundStmt[]));
     }
 
     for (const l of quote.lines) {
@@ -289,13 +300,26 @@ export default async function handler(req: Request, _ctx?: RequestCtx): Promise<
     // so this purchase shows up now rather than after the TTL.
     if (quote.purchaseType !== "free") await purgeLeaderboardCache().catch((e) => console.warn("[claim-keys] leaderboard purge failed", e));
 
+    // Paid a referral with this order? Milestone bonuses are idempotent credits; the
+    // buyer's own welcome bonus already landed in their wallet in the batch.
+    let referralBonus = 0;
+    if (referral) {
+      const paid = await referralPaidBy(orderId).catch(() => null);
+      if (paid) {
+        referralBonus = Number(paid.referee_amount) || 0;
+        await payReferralMilestones(paid.referrer_id, settings.referral, uid)
+          .catch((e) => console.warn("[claim-keys] referral milestone payout failed", e));
+      }
+    }
+
     return ok({
       success: true,
       orderId,
       groups,
       charged: charge,
       balanceBefore: balance,
-      balanceAfter,
+      balanceAfter: balanceAfter + referralBonus,
+      referralBonus,
       purchaseType: quote.purchaseType,
       quote,
       stock,

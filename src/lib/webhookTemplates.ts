@@ -292,29 +292,6 @@ export const wrongAccountTrueWalletEmbed = (p: {
   ...meta(p.brandName),
 });
 
-export const autoBanEmbed = (p: {
-  userName: string;
-  totalCount: number;
-  wrongCount: number;
-  dupCount: number;
-  lastReason: string;
-  brandName: string;
-}): WebhookEmbed => ({
-  title: "🔨 แบนอัตโนมัติ!",
-  color: WEBHOOK_COLORS.ban,
-  description: `ผู้ใช้ **${p.userName}** ถูกแบนอัตโนมัติ`,
-  fields: [
-    { name: "👤 ผู้ใช้", value: p.userName, inline: true },
-    { name: "🔢 รวมทั้งหมด", value: `${p.totalCount} ครั้ง`, inline: true },
-    { name: "❌ บัญชีผิด", value: `${p.wrongCount} ครั้ง`, inline: true },
-    { name: "🔁 สลิปซ้ำ", value: `${p.dupCount} ครั้ง`, inline: true },
-    { name: "⚠️ ครั้งล่าสุด", value: p.lastReason.slice(0, 200), inline: false },
-  ],
-  ...meta(p.brandName),
-});
-
-// ─── Slip Verify Log Templates ───
-
 export const slipVerifyEmbed = (p: {
   result: "success" | "duplicate" | "failed";
   userDisplay: string;

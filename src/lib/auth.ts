@@ -58,15 +58,6 @@ export async function refreshAccessToken(): Promise<{ user: AuthUser; accessToke
   }
 }
 
-export async function getMe(accessToken: string): Promise<AuthUser | null> {
-  try {
-    const res = await authPost<{ user: AuthUser }>("me", {}, accessToken);
-    return res.user;
-  } catch {
-    return null;
-  }
-}
-
 export async function loginWithGoogle(
   googleIdToken: string,
 ): Promise<{ user: AuthUser; accessToken: string }> {
@@ -79,10 +70,6 @@ export async function forgotPassword(email: string): Promise<void> {
 
 export async function resetPassword(token: string, password: string): Promise<void> {
   await authPost("reset-password", { token, password });
-}
-
-export async function verifyEmail(token: string): Promise<void> {
-  await authPost("verify-email", { token });
 }
 
 export async function updateUserProfile(
@@ -126,10 +113,4 @@ export function decodeToken(token: string): { uid: string; email: string; role: 
   } catch {
     return null;
   }
-}
-
-export function isTokenExpired(token: string): boolean {
-  const p = decodeToken(token);
-  if (!p) return true;
-  return p.exp < Math.floor(Date.now() / 1000) + 60;
 }

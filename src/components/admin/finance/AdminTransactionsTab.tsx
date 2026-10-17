@@ -3,11 +3,10 @@
 // purchases are the newest wallet transactions, searched in the browser.
 
 import { useCallback, useEffect, useState } from "react";
-import { FileDown, Receipt, RefreshCw, ShoppingCart, Trash2, Wallet } from "lucide-react";
+import { FileDown, Receipt, RefreshCw, ShoppingCart, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import type { AdminTabProps } from "../shared/AdminTabProps";
 import { adminGetTopUpHistory, adminGetWalletTransactions, toTopUpDoc, type TopUpSummary } from "@/lib/db";
-import { cleanupOldTopUpHistory } from "@/lib/activityLogger";
 import { downloadCSV } from "@/lib/csvExport";
 import { cn } from "@/lib/utils";
 import { AdminBadge, AdminDataTable, AdminPageHeader, type AdminColumn, type BadgeTone } from "../ui/AdminDataTable";
@@ -59,7 +58,6 @@ function TopUpTable() {
   const [summary, setSummary] = useState<TopUpSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [cleaning, setCleaning] = useState(false);
 
   const { status } = t.filters;
   const { method, from, to } = t.debouncedFilters;
@@ -103,20 +101,6 @@ function TopUpTable() {
       toast.success(`ส่งออก ${Math.min(res.total, 500).toLocaleString()} รายการ`);
     } catch (e) {
       toast.error(`ส่งออกไม่สำเร็จ: ${(e as Error).message}`);
-    }
-  };
-
-  const cleanup = async () => {
-    if (!confirm("ลบประวัติเติมเงินเก่าที่ไม่สำเร็จ/ซ้ำ ตามระยะเวลาที่ตั้งไว้?")) return;
-    setCleaning(true);
-    try {
-      const deleted = await cleanupOldTopUpHistory();
-      toast.success(`ลบประวัติเติมเงินเก่า ${deleted} รายการ`);
-      if (deleted > 0) load();
-    } catch {
-      toast.error("ลบไม่สำเร็จ");
-    } finally {
-      setCleaning(false);
     }
   };
 
@@ -183,7 +167,6 @@ function TopUpTable() {
           <>
             <button type="button" onClick={load} className="btn-glass px-3 py-2 text-xs flex items-center gap-1"><RefreshCw size={12} /> รีเฟรช</button>
             <button type="button" onClick={exportCsv} disabled={!total} className="btn-glass px-3 py-2 text-xs flex items-center gap-1"><FileDown size={12} /> CSV</button>
-            <button type="button" onClick={cleanup} disabled={cleaning} className="btn-glass px-3 py-2 text-xs flex items-center gap-1 text-amber-400"><Trash2 size={12} /> Cleanup</button>
           </>
         }
         empty={{ icon: <Receipt size={28} />, title: "ยังไม่มีประวัติเติมเงิน" }}

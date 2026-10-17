@@ -1,5 +1,3 @@
-import { mediaKeyFromUrl } from "@/lib/links";
-
 const API_BASE =(import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
 
 let _accessToken: string | null = null;
@@ -79,11 +77,4 @@ export async function uploadMedia(bucket: MediaBucket, file: Blob, name?: string
   const data = fromEnvelope(await res.json().catch(() => ({})));
   if (!data?.success) throw new Error(apiErrorMessage(data, `upload failed (HTTP ${res.status})`));
   return { url: data.url, key: data.key };
-}
-
-/** Delete one of our R2 uploads (by key or public URL). URLs on other hosts are ignored. */
-export async function deleteMedia(keyOrUrl: string): Promise<void> {
-  const key = mediaKeyFromUrl(keyOrUrl);
-  if (!key) return;
-  await api.functions.invoke("upload-media", { body: { action: "delete", key } });
 }

@@ -25,16 +25,3 @@ export const classifyClaim = (k: ClaimLike): ClaimBucket => {
   if (!pt && (Number(k?.price) || 0) === 0) return "free";
   return "normal";
 };
-
-/** Whether a claim represents real revenue (paid in THB/credit deducted) */
-export const isRevenueClaim = (k: ClaimLike): boolean => {
-  const b = classifyClaim(k);
-  return b === "normal" || b === "reseller";
-};
-
-export const BUCKET_LABEL_TH: Record<ClaimBucket, string> = {
-  wheel: "วงล้อ",
-  free: "ฟรี",
-  reseller: "ตัวแทน",
-  normal: "ปกติ",
-};

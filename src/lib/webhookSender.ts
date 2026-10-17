@@ -59,13 +59,6 @@ export interface SendOptions {
 }
 
 
-/**
- * Get all webhook URLs for a given type from settings.
- * @deprecated URLs are no longer stored in client-readable settings; this kept
- * only for legacy callers that inspected presence. Always returns [].
- */
-export const getWebhookUrls = (_settings: any, _type: WebhookType): string[] => [];
-
 /** Check whether this event type is enabled (default: true) */
 export const isEventEnabled = (settings: any, type: WebhookType): boolean => {
   if (type === "fallback") return true;

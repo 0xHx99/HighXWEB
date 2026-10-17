@@ -77,12 +77,3 @@ export const logActivity = async (
     console.error("Failed to log activity:", err);
   }
 };
-
-export const cleanupOldLogs = async () => {
-  // Cleanup is now handled server-side by the cleanup-logs cron job.
-};
-
-export const cleanupOldTopUpHistory = async () => {
-  // Cleanup is now handled server-side by the cleanup-logs cron job.
-  return 0;
-};

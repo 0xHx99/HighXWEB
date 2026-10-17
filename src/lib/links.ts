@@ -58,19 +58,6 @@ export const paths = {
   wheel: (slug: string) => `/wheel/${seg(slug)}`,
 } as const;
 
-// ─── Media (R2 public bucket) ───
-
-const mediaBase = () => String(import.meta.env.VITE_MEDIA_PUBLIC_URL || "").replace(/\/+$/, "");
-
-/** Object key inside the media bucket for one of our media URLs (or a bare key); null if foreign. */
-export function mediaKeyFromUrl(keyOrUrl: string): string | null {
-  const s = String(keyOrUrl || "").trim();
-  if (!s) return null;
-  if (!/^https?:\/\//i.test(s)) return s.replace(/^\/+/, "");
-  const base = mediaBase();
-  return base && s.startsWith(`${base}/`) ? s.slice(base.length + 1) : null;
-}
-
 // ─── User-entered links (social links, link pages, product redirects, notifications) ───
 
 /** A same-site path like "/store" — not "//evil.com" or "/\evil.com", which browsers treat as other hosts. */
