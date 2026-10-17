@@ -56,8 +56,6 @@ const AdminReconcilePage = () => {
 
   useEffect(() => { if (isAllowed) load(); }, [isAllowed]);
 
-  if (!user || !profile) return <RedirectToLogin />;
-  if (!isAllowed) return <Navigate to="/hub" replace />;
 
   const filtered = useMemo(() => records.filter(r => {
     if (!showResolved && (r.reviewStatus === "approved" || r.reviewStatus === "rejected")) return false;
@@ -66,6 +64,11 @@ const AdminReconcilePage = () => {
     return [r.userEmail, r.userName, r.transRef, r.attemptId, r.voucherUrl, r.errorMessage, r.error]
       .some(v => (v || "").toString().toLowerCase().includes(s));
   }), [records, search, showResolved]);
+
+  // Early returns go after every hook: returning before the useMemo calls above
+  // changed the hook count once auth finished loading (React error #310).
+  if (!user || !profile) return <RedirectToLogin />;
+  if (!isAllowed) return <Navigate to="/hub" replace />;
 
   const approve = async (r: ReviewRecord) => {
     if (busyId) return;

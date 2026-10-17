@@ -193,20 +193,6 @@ export interface LedgerResult {
   ledgerId: string;
 }
 
-export async function applyLedger(
-  entry: LedgerEntry,
-  accessToken?: string,
-): Promise<LedgerResult> {
-  return dbFetch<LedgerResult>("apply-ledger", entry, accessToken);
-}
-
-export async function recordLedgerOnly(
-  entry: LedgerEntry & { balanceBefore?: number; balanceAfter?: number },
-  accessToken?: string,
-): Promise<void> {
-  await dbFetch("record-ledger-only", entry, accessToken).catch(() => {});
-}
-
 export async function safeAddHistory(
   collectionName: string,
   payload: Record<string, any>,

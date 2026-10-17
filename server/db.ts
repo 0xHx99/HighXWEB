@@ -14,6 +14,7 @@ import { preservePrivateSettings, viewerSettings } from "./_shared/settingsPriva
 import { roleHasPermission } from "./_shared/pricing.ts";
 import { importLegacyLinkPages, isLegacyLinkPageRow } from "./_shared/linktreeLegacy.ts";
 import { purgeStockCache } from "./_shared/stock.ts";
+import { audit } from "./_shared/audit.ts";
 import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
 import { promoUsageAll } from "./_shared/promos.ts";
 import { REFERRER_EARNING_TYPES } from "./_shared/referral.ts";
@@ -143,27 +144,6 @@ function rawDb() {
   };
 }
 
-/**
- * Server-written audit entry for a staff action (migration 0008 adds `target`).
- * The actor comes from the live session, never the request body. Best-effort:
- * a failed audit write never fails the action it describes.
- */
-async function audit(req: Request, caller: LiveCaller, action: string, target: string, details: string): Promise<void> {
-  const ip = req.headers.get("CF-Connecting-IP");
-  await insertDoc("activity_logs", {
-    id: newId(),
-    user_id: caller.uid,
-    action,
-    target: cleanLine(target, 200) || null,
-    details: cleanText(details, 4000),
-    ip: isIpAddress(ip) ? ip : null,
-    user_email: caller.email || null,
-    user_name: caller.name || null,
-    user_agent: cleanLine(req.headers.get("user-agent") || "", 500) || null,
-    created_at: NOW(),
-  }).catch((e) => console.warn("[audit] write failed:", (e as Error)?.message));
-}
-
 /** Top-up status filter groups used by the admin history table. */
 const TOPUP_STATUS_GROUPS: Record<string, string> = {
   pending: "(th.status IN ('pending', 'failed_after_redeem') AND COALESCE(th.review_status, '') <> 'rejected')",
@@ -224,12 +204,18 @@ async function handle(req: Request): Promise<Response> {
         const settings = body.settings || {};
         const { _private, ...incoming } = settings;
         // Private fields the client didn't send keep their stored values.
-        const pub = preservePrivateSettings(await siteSettings(), incoming);
+        const before = await siteSettings();
+        const pub = preservePrivateSettings(before, incoming);
         // Referral rewards are cash only now; drop the removed reward-type field.
         if (pub.referral && typeof pub.referral === "object") delete (pub.referral as Record<string, unknown>).rewardType;
         await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(pub), updated_at: NOW() });
         if (_private && typeof _private === "object") {
           await setDoc("site_settings_private", "commerce", { id: "commerce", data: JSON.stringify(_private), updated_at: NOW() });
+        }
+        // Which top-level settings changed (values themselves aren't logged: some are secrets).
+        const changed = Object.keys({ ...before, ...pub }).filter((k) => JSON.stringify(before[k]) !== JSON.stringify((pub as Record<string, unknown>)[k]));
+        if (changed.length || _private) {
+          await audit(req, caller, "settings_save", "site_settings", `แก้ไขการตั้งค่า: ${changed.slice(0, 40).join(", ")}${changed.length > 40 ? ` และอีก ${changed.length - 40}` : ""}${_private ? " · ส่วนตัว (commerce)" : ""}`);
         }
         return json({ success: true });
       }
@@ -433,54 +419,6 @@ async function handle(req: Request): Promise<Response> {
         const data = geo && typeof geo === "object" ? JSON.stringify(geo) : "";
         if (!isIpAddress(ip) || !data || data.length > 2000) return json({ success: false, error: "invalid ip or geo" });
         await setDoc("ip_geo_cache", ip, { ip, data, updated_at: NOW() });
-        return json({ success: true });
-      }
-
-      // ── Ledger ────────────────────────────────────────────────────────────────
-      case "apply-ledger": {
-        // Credits real money — admins only. Customers are credited by the
-        // verify-slip / redeem-* / topup-qr handlers after provider checks.
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const targetUid = body.userId ? String(body.userId) : caller.uid;
-        const amount = Number(body.amount);
-        if (!amount || amount <= 0) return json({ success: false, error: "invalid amount" });
-        const VALID_TYPES = ["topup_bank", "topup_truewallet", "topup_voucher", "topup_giftcode", "topup_qr", "referral"] as const;
-        type TopupType = typeof VALID_TYPES[number];
-        const type: TopupType = VALID_TYPES.includes(body.type) ? body.type : "topup_bank";
-        const result = await creditWallet({
-          uid: targetUid,
-          email: body.userEmail ?? undefined,
-          userName: body.userName ?? undefined,
-          amount,
-          type,
-          method: String(body.method || "admin"),
-          refId: String(body.refId || `admin_${newId()}`),
-          description: String(body.description || ""),
-          meta: typeof body.meta === "object" ? body.meta : {},
-        });
-        if (!result.ok) return json({ success: false, error: result.code });
-        return json({ success: true, balanceBefore: result.balanceBefore, balanceAfter: result.balanceAfter, ledgerId: result.ledgerId });
-      }
-
-      case "record-ledger-only": {
-        // Ledger rows are what admins reconcile against; only admins may add one directly.
-        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        await insertDoc("wallet_ledger", {
-          id: newId(),
-          user_id: (body.userId && ADMIN_ROLES.includes(caller.role)) ? String(body.userId) : caller.uid,
-          type: String(body.type || ""),
-          amount: Number(body.amount || 0),
-          balance_before: Number(body.balanceBefore ?? 0),
-          balance_after: Number(body.balanceAfter ?? 0),
-          description: String(body.description || ""),
-          user_email: body.userEmail ?? null,
-          user_name: body.userName ?? null,
-          ref_id: body.refId ?? null,
-          method: body.method ?? null,
-          meta: JSON.stringify(typeof body.meta === "object" ? body.meta : {}),
-          source: "client",
-          created_at: NOW(),
-        });
         return json({ success: true });
       }
 
@@ -967,6 +905,7 @@ async function handle(req: Request): Promise<Response> {
           ref_id: `LEGACY_${Date.now()}`, admin_note: `[ย้ายระบบ] ${reason}`, admin_by: caller.uid,
           meta: JSON.stringify({ legacy: true }), source: "server", created_at: now,
         });
+        await audit(req, caller, "legacy_spend_add", String(target.email || userId), `บันทึกยอดซื้อจากระบบเดิม ฿${amount.toLocaleString()} (นับเข้า VIP) · ${reason}`);
         return json({ success: true });
       }
 
@@ -978,7 +917,9 @@ async function handle(req: Request): Promise<Response> {
         const res = body.productId
           ? await rawDb().prepare("DELETE FROM claim_history WHERE user_id = ? AND product_id = ?").bind(userId, String(body.productId)).run()
           : await rawDb().prepare("DELETE FROM claim_history WHERE user_id = ?").bind(userId).run();
-        return json({ success: true, deleted: Number((res as any)?.meta?.changes ?? 0) });
+        const deleted = Number((res as any)?.meta?.changes ?? 0);
+        await audit(req, caller, "cooldown_reset", userId, `รีเซ็ตคูลดาวน์${body.productId ? ` สินค้า ${String(body.productId)}` : "ทุกสินค้า"} (ลบประวัติกดคีย์ ${deleted} รายการ)`);
+        return json({ success: true, deleted });
       }
 
       // ── Keys (write) ─────────────────────────────────────────────────────────
@@ -1224,6 +1165,7 @@ async function handle(req: Request): Promise<Response> {
            FROM keys WHERE claimed = 1 AND claimed_at IS NOT NULL AND claimed_at < ?`,
         ).bind(`claimed > ${days} days`, now, cutoff).run();
         await d.prepare("DELETE FROM keys WHERE claimed = 1 AND claimed_at IS NOT NULL AND claimed_at < ?").bind(cutoff).run();
+        await audit(req, caller, "keys_archive", `older than ${days}d`, `ย้ายคีย์ที่ขายแล้ว ${ids.length.toLocaleString()} รายการไป Archive`);
         return json({ success: true, archived: ids.length });
       }
 
@@ -1329,10 +1271,12 @@ async function handle(req: Request): Promise<Response> {
           });
           if (!credit.ok) return json({ success: false, error: credit.code });
           await patchDoc("top_up_history", id, { review_status: "approved", reviewed_by: caller.uid, reviewed_by_name: actorName, reviewed_at: NOW(), status: "success" });
+          await audit(req, caller, "topup_approve", String(target?.email || row.user_id), `อนุมัติรายการเติมเงิน ${id} · เครดิต ฿${amount.toLocaleString()}`);
           return json({ success: true, balanceAfter: credit.balanceAfter });
         }
         if (body.decision === "reject") {
           await patchDoc("top_up_history", id, { review_status: "rejected", reviewed_by: caller.uid, reviewed_by_name: actorName, reviewed_at: NOW(), reject_reason: cleanText(body.reason, 500) });
+          await audit(req, caller, "topup_reject", String(row.user_email || row.user_id), `ปฏิเสธรายการเติมเงิน ${id}${body.reason ? ` · เหตุผล: ${cleanLine(body.reason, 200)}` : ""}`);
           return json({ success: true });
         }
         return json({ success: false, error: "decision must be approve or reject" });
@@ -1495,6 +1439,7 @@ async function handle(req: Request): Promise<Response> {
         const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
         const merged = deepMerge(await siteSettings(), patch);
         await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(merged), updated_at: NOW(), updated_by: caller.uid });
+        await audit(req, caller, "settings_save", "site_settings", `แก้ไขการตั้งค่าบางส่วน: ${Object.keys(patch).slice(0, 40).join(", ")}`);
         return json({ success: true });
       }
 
@@ -1507,6 +1452,8 @@ async function handle(req: Request): Promise<Response> {
         if (action === "get-private-settings") return json({ success: true, data: current });
         const next = { ...current, ...(body.data && typeof body.data === "object" ? body.data : {}) };
         await setDoc("site_settings_private", id, { id, data: JSON.stringify(next), updated_at: NOW() });
+        // Keys only — these docs hold webhook URLs and provider credentials.
+        await audit(req, caller, "private_settings_save", id, `แก้ไขการตั้งค่าส่วนตัว (${id}): ${Object.keys(body.data && typeof body.data === "object" ? body.data : {}).slice(0, 40).join(", ")}`);
         return json({ success: true, data: next });
       }
 
@@ -1539,6 +1486,7 @@ async function handle(req: Request): Promise<Response> {
           await deleteDoc(table, id);
           deleted++;
         }
+        await audit(req, caller, "finance_cleanup", table, `ลบ ${deleted} รายการจาก ${table}${body.reverseWallet ? ` · คืนยอดกระเป๋า ${reversed} รายการ` : ""}`);
         return json({ success: true, deleted, reversed });
       }
 
@@ -1579,6 +1527,7 @@ async function handle(req: Request): Promise<Response> {
           default:
             return json({ success: false, error: "unknown category" });
         }
+        await audit(req, caller, "data_reset", String(body.category || ""), `ล้างข้อมูล ${String(body.category || "")}${ranged ? ` (${from} ถึง ${to})` : " (ทั้งหมด)"} · ${count} รายการ`);
         return json({ success: true, count });
       }
 
@@ -1627,6 +1576,7 @@ async function handle(req: Request): Promise<Response> {
           ).bind(...cols.map((c) => row[c])).run();
           written++;
         }
+        await audit(req, caller, "backup_import", String(body.collection || ""), `นำเข้าข้อมูลสำรอง ${table}: เขียน ${written} · ข้าม ${skipped}`);
         return json({ success: true, written, skipped });
       }
 
@@ -1675,6 +1625,7 @@ async function handle(req: Request): Promise<Response> {
           ? db1.prepare("DELETE FROM secure_config WHERE id = ?").bind(RESTORE_POINT_ID)
           : upsert("secure_config", RESTORE_POINT_ID, restorePoint));
         await db1.batch(stmts);
+        await audit(req, caller, action === "owner-settings-restore" ? "settings_restore" : "settings_undo_restore", "settings", `${action === "owner-settings-restore" ? "กู้คืน" : "ย้อนการกู้คืน"}การตั้งค่า: ${names.join(", ")}`);
         return json({ success: true, sections: names, restorePointAt: action === "owner-settings-restore" ? restorePoint.takenAt : null });
       }
 

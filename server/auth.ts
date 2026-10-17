@@ -15,6 +15,7 @@ import {
   verifyPassword,
 } from "./_shared/jwtAuth.ts";
 import { cleanLine } from "./_shared/sanitize.ts";
+import { audit } from "./_shared/audit.ts";
 import {
   getDoc,
   insertDoc,
@@ -338,6 +339,7 @@ export default async function handler(req: Request): Promise<Response> {
         const sig = btoa(String.fromCharCode(...new Uint8Array(sigBuf))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
         return `${unsigned}.${sig}`;
       })();
+      await audit(req, caller, "impersonate", String(target.email || target.uid), `เข้าสู่ระบบแทนผู้ใช้ (${target.role || "user"}) — token 5 นาที`);
       return json(req, { success: true, user: userPayload(target), accessToken: shortToken });
     }
 
@@ -358,6 +360,7 @@ export default async function handler(req: Request): Promise<Response> {
         throw new AuthError("only owner can assign or change owner/admin roles", 403);
       }
       await patchDoc("users", String(uid), { role: String(role), updated_at: NOW_ISO() });
+      await audit(req, caller, "role_change", String(target.email || uid), `เปลี่ยนยศ ${target.role || "user"} → ${role}`);
       return json(req, { success: true });
     }
 

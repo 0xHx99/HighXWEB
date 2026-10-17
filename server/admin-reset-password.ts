@@ -4,6 +4,7 @@
 import { verifyJwtRequest, getCallerRole, hashPassword, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
 import { getBindings } from "./_shared/runtime.ts";
 import { getDoc, patchDoc } from "./_shared/d1.ts";
+import { audit } from "./_shared/audit.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -42,6 +43,9 @@ export default async function handler(req: Request): Promise<Response> {
     await patchDoc("users", uid, { password_hash: passwordHash, updated_at: new Date().toISOString() });
     // A reset password should end every existing session of that user.
     await getBindings().DB!.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ? AND revoked = 0").bind(uid).run();
+    const me = await getDoc("users", callerUid);
+    await audit(req, { uid: callerUid, email: me?.email as string | undefined, name: me?.display_name as string | undefined },
+      "password_reset", String(targetRow.email || uid), "แอดมินตั้งรหัสผ่านใหม่ให้ผู้ใช้ (ออกจากระบบทุกอุปกรณ์)");
     return json({ success: true });
   } catch (err: unknown) {
     console.error("admin-reset-password error:", err);

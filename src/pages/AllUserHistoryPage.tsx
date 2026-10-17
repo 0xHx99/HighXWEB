@@ -43,9 +43,6 @@ const AllUserHistoryPage = () => {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
-  if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground">กำลังโหลด...</p></div>;
-  if (!user) return <RedirectToLogin />;
-  if (!hasPermission("admin")) return <Navigate to="/" replace />;
 
   const search = async () => {
     const raw = input.trim();
@@ -171,6 +168,12 @@ const AllUserHistoryPage = () => {
     });
     return { topup, spend };
   }, [items]);
+
+  // Early returns go after every hook: returning before the useMemo calls above
+  // changed the hook count once auth finished loading (React error #310).
+  if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground">กำลังโหลด...</p></div>;
+  if (!user) return <RedirectToLogin />;
+  if (!hasPermission("admin")) return <Navigate to="/" replace />;
 
   const exportXLSX = () => {
     if (filtered.length === 0) { toast.error("ไม่มีข้อมูล"); return; }

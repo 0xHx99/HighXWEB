@@ -68,9 +68,6 @@ const AllWheelHistoryPage = () => {
 
   useEffect(() => { if (user && hasPermission("admin")) load(); }, [user]);
 
-  if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground">กำลังโหลด...</p></div>;
-  if (!user) return <RedirectToLogin />;
-  if (!hasPermission("admin")) return <Navigate to="/" replace />;
 
   const wheelOptions = useMemo(() => {
     const m = new Map<string, string>();
@@ -96,6 +93,12 @@ const AllWheelHistoryPage = () => {
       return true;
     });
   }, [rows, filterWheel, dateFrom, dateTo, searchQuery]);
+
+  // Early returns go after every hook: returning before the useMemo calls above
+  // changed the hook count once auth finished loading (React error #310).
+  if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground">กำลังโหลด...</p></div>;
+  if (!user) return <RedirectToLogin />;
+  if (!hasPermission("admin")) return <Navigate to="/" replace />;
 
   const totalRev = filtered.reduce((s, r) => s + (r.costCredit || 0), 0);
   const uniqueUsers = new Set(filtered.map(r => r.userId).filter(Boolean)).size;

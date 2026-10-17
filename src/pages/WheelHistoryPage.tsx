@@ -59,7 +59,6 @@ const WheelHistoryPage = () => {
     })();
   }, [user?.uid]);
 
-  if (!authLoading && !user) return <RedirectToLogin />;
 
   const wheelOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -77,6 +76,10 @@ const WheelHistoryPage = () => {
     if (filterStock === "unlimited" && s.stockDecremented) return false;
     return true;
   }), [spins, filterWheel, filterType, filterCost, filterStock]);
+
+  // Early returns go after every hook: returning before the useMemo calls above
+  // changed the hook count once auth finished loading (React error #310).
+  if (!authLoading && !user) return <RedirectToLogin />;
 
   const hasActiveFilter = filterWheel !== "all" || filterType !== "all" || filterCost !== "all" || filterStock !== "all";
   const resetFilters = () => { setFilterWheel("all"); setFilterType("all"); setFilterCost("all"); setFilterStock("all"); };

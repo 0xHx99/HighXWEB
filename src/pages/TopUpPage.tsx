@@ -13,7 +13,7 @@ import TopUpVoucher from "@/components/topup/TopUpVoucher";
 import TopUpGiftCode from "@/components/topup/TopUpGiftCode";
 import TopUpQR from "@/components/topup/TopUpQR";
 
-import { applyLedger, generateAttemptId } from "@/lib/walletLedger";
+import { generateAttemptId } from "@/lib/walletLedger";
 import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
@@ -311,7 +311,7 @@ const TopUpPage = () => {
 
       const voucherAttemptId = generateAttemptId("voucher");
       const voucherCredit = amount; // server credits gross amount; fee setting kept for legacy UI only
-      void topUpSettings; void applyLedger; // (no client-side ledger here)
+      void topUpSettings; // (no client-side ledger: the server credited)
       await safeAddHistory({ userId: user!.uid, userEmail: user!.email, userName: userDisplay, amount, transRef, status: "success", slipData, method: "voucher", voucherUrl: voucherUrl.trim(), creditAmount: voucherCredit, attemptId: voucherAttemptId, serverCredited: true });
 
       await logActivity(user!, profile, "topup", `เติมเงินซองอั่งเปา ฿${amount.toLocaleString()} จาก ${ownerName} (Code: ${transRef.substring(0, 8)}...)`);

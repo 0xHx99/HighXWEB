@@ -1,4 +1,4 @@
-import { applyLedger as applyLedgerApi, recordLedgerOnly as recordLedgerOnlyApi, safeAddHistory as safeAddHistoryApi } from "@/lib/db";
+import { safeAddHistory as safeAddHistoryApi } from "@/lib/db";
 import type { LedgerEntry, LedgerResult } from "@/lib/db";
 import { getAccessToken } from "@/lib/api";
 import { logError } from "@/lib/errorLogger";
@@ -19,31 +19,6 @@ export type LedgerType =
   | "adjust";
 
 export type { LedgerEntry, LedgerResult };
-
-/**
- * Atomically updates wallet balance and writes a ledger record server-side.
- * Returns balance before/after. Throws on failure.
- */
-export async function applyLedger(entry: LedgerEntry): Promise<LedgerResult> {
-  const token = getAccessToken();
-  if (!token) throw new Error("walletLedger: not authenticated");
-  return applyLedgerApi(entry, token);
-}
-
-/**
- * Writes a walletLedger record WITHOUT touching the wallet balance.
- */
-export async function recordLedgerOnly(
-  entry: LedgerEntry & { balanceBefore?: number; balanceAfter?: number },
-): Promise<void> {
-  const token = getAccessToken();
-  if (!token) return;
-  try {
-    await recordLedgerOnlyApi(entry, token);
-  } catch (e) {
-    logError("recordLedgerOnly", e);
-  }
-}
 
 /**
  * Defensive history writer with one retry. Never throws.
