@@ -8,7 +8,10 @@
 
 import { verifyJwtRequest, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
 import { creditWallet } from "./_shared/wallet.ts";
-import { getDoc, patchDoc } from "./_shared/d1.ts";
+import { getDoc } from "./_shared/d1.ts";
+import { getBindings } from "./_shared/runtime.ts";
+import { isExpired } from "./_shared/pricing.ts";
+import { promoUsage, redemptionStmts } from "./_shared/promos.ts";
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -67,10 +70,11 @@ export default async function handler(req: Request): Promise<Response> {
     if (idx < 0) return json({ success: false, message: "Gift Code ไม่ถูกต้องหรือถูกปิดใช้งาน" });
 
     const gc = giftCodes[idx];
-    const usedCount = Number(gc.usedCount || 0);
     const maxUses = Number(gc.maxUses || 0);
-    if (maxUses > 0 && usedCount >= maxUses) return json({ success: false, message: "Gift Code นี้ถูกใช้ครบจำนวนแล้ว" });
-    if (gc.expiresAt && new Date(gc.expiresAt) < new Date()) return json({ success: false, message: "Gift Code หมดอายุแล้ว" });
+    // Uses = frozen legacy counter + promo_redemptions rows (the credit below re-checks inside its transaction).
+    const used = await promoUsage("giftcode", gc, uid);
+    if (maxUses > 0 && used.total >= maxUses) return json({ success: false, message: "Gift Code นี้ถูกใช้ครบจำนวนแล้ว" });
+    if (isExpired(gc.expiresAt)) return json({ success: false, message: "Gift Code หมดอายุแล้ว" });
 
     const amount = Number(gc.amount || 0);
     if (!amount || amount <= 0) return json({ success: false, message: "จำนวนเงินของ Gift Code ไม่ถูกต้อง" });
@@ -86,25 +90,18 @@ export default async function handler(req: Request): Promise<Response> {
       description: `เติมเงินด้วย Gift Code (${rawCode})`,
       meta: { giftCodeId: String(gc.id || ""), code: rawCode },
       history: { giftCodeId: String(gc.id || ""), code: rawCode },
+      // Usage row in the credit's own transaction: over maxUses → no credit at all.
+      // (Once per user is the processed_slips ref above.)
+      extra: (ledgerId, now) => redemptionStmts(getBindings().DB!, {
+        kind: "giftcode", promo: { ...gc, perUserLimit: 0 }, uid, email, orderId: ledgerId, amount, now, guardId: ledgerId,
+      }),
     });
 
     if (!result.ok) {
       if (result.code === "DUPLICATE_REF") return json({ success: false, message: "คุณเคยใช้ Gift Code นี้แล้ว" });
+      if (result.code === "LIMIT_REACHED") return json({ success: false, message: "Gift Code นี้ถูกใช้ครบจำนวนแล้ว" });
       return json({ success: false, message: "บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่" });
     }
-
-    // Bump usedCount in the settings doc (best-effort, non-atomic with credit)
-    const updatedCodes = giftCodes.map((c: any, i: number) =>
-      i === idx ? { ...c, usedCount: usedCount + 1 } : c
-    );
-    const updatedData = usePriv
-      ? { ...privData, giftCodes: updatedCodes }
-      : { ...pubData, giftCodes: updatedCodes };
-    const table = usePriv ? "site_settings_private" : "site_settings";
-    const docId = usePriv ? "commerce" : "site";
-    await patchDoc(table, docId, { data: JSON.stringify(updatedData) }).catch((e: any) => {
-      console.warn("redeem-giftcode: failed to bump usedCount:", e?.message);
-    });
 
     return json({ success: true, amount, code: rawCode, id: gc.id || "", balanceAfter: result.balanceAfter, message: "OK" });
   } catch (e) {

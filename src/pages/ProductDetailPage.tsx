@@ -14,6 +14,7 @@ import { getMyClaims } from "@/lib/db";
 import { toast } from "sonner";
 import { absoluteUrl, openLink, paths, safeHref } from "@/lib/links";
 import { useSiteOrigin } from "@/hooks/useSiteOrigin";
+import { catalogUnitPrice } from "../../server/_shared/pricing";
 
 const ProductDetailPage = () => {
   const { productId } = useParams<{ productId: string }>();
@@ -179,24 +180,8 @@ const ProductDetailPage = () => {
 
   if (!product) return <Navigate to="/store" replace />;
 
-  const getEffectivePrice = (dur: ProductDuration) => {
-    if (canFreeClaim) return 0;
-    const disc = settings.discount;
-    let basePrice = dur.price || 0;
-    if (isReseller && dur.resellerPrice !== undefined && dur.resellerPrice !== null) {
-      basePrice = dur.resellerPrice;
-    }
-    if (disc?.enabled && product) {
-      if (isReseller && disc.resellerGlobalPercent > 0) {
-        const isApplied = disc.resellerApplyTo === "all" || disc.resellerSelectedProductIds?.includes(product.id);
-        if (isApplied) return Math.round(basePrice * (1 - disc.resellerGlobalPercent / 100));
-      } else if (!isReseller && disc.globalPercent > 0) {
-        const isApplied = disc.applyTo === "all" || disc.selectedProductIds?.includes(product.id);
-        if (isApplied) return Math.round(basePrice * (1 - disc.globalPercent / 100));
-      }
-    }
-    return basePrice;
-  };
+  // Store-wide discount via the same function checkout uses (server/_shared/pricing.ts).
+  const getEffectivePrice = (dur: ProductDuration) => catalogUnitPrice(settings, product, dur, { free: canFreeClaim, isReseller });
 
   const productAvailability = product?.availability || "available";
   const isProductHiddenStatus = productAvailability === "hidden";

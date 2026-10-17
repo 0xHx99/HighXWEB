@@ -3,7 +3,7 @@ import { Save, Plus, Trash2, Search, Package, Clock, ArrowUp, ArrowDown, Edit3, 
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type Product, type ProductDuration } from "@/contexts/SiteSettingsContext";
 import { siteOrigin } from "@/lib/links";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AdminDrawer } from "../ui/AdminModal";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { uploadMedia } from "@/lib/api";
 import { toast } from "sonner";
@@ -236,15 +236,17 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
             if (!product) return null;
             const idx = products.findIndex((p: Product) => p.id === product.id);
             return (
-              <Dialog open={!!expandedProduct} onOpenChange={(o) => !o && setExpandedProduct(null)}>
-                <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto">
-                  <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2 text-base">
-                      <Edit3 size={16} className="text-primary" />
-                      แก้ไขสินค้า: {product.name || `สินค้า #${idx + 1}`}
-                    </DialogTitle>
-                  </DialogHeader>
-                  <div className="space-y-4 pt-2">
+              <AdminDrawer
+                open={!!expandedProduct}
+                onClose={() => setExpandedProduct(null)}
+                width="xl"
+                title={<span className="flex items-center gap-2 text-base"><Edit3 size={16} className="text-primary shrink-0" /> <span className="truncate">แก้ไขสินค้า: {product.name || `สินค้า #${idx + 1}`}</span></span>}
+                description="การแก้ไขมีผลเมื่อกดบันทึก"
+                cancelLabel="ปิด"
+                confirmLabel="บันทึกสินค้า"
+                onConfirm={() => { handleSave(); setExpandedProduct(null); }}
+              >
+                  <div className="space-y-4">
 
 
 
@@ -764,8 +766,7 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                       </div>
                     </div>
                   </div>
-                </DialogContent>
-              </Dialog>
+              </AdminDrawer>
             );
           })()}
       <button onClick={handleSave} className="btn-gradient w-full py-3.5 text-sm flex items-center justify-center gap-2"><Save size={16} /> บันทึกสินค้า</button>

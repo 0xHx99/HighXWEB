@@ -9,10 +9,10 @@ import { sendDailySummary } from "@/hooks/useDailySummaryScheduler";
 import type { AdminNavSection } from "./layout/adminNav";
 
 const AdminWebhooks = lazy(() => import("@/components/admin/system/AdminWebhooks"));
-const AdminCoupons = lazy(() => import("@/components/admin/finance/AdminCoupons"));
-const AdminReferral = lazy(() => import("@/components/admin/finance/AdminReferral"));
-const AdminVipTiers = lazy(() => import("@/components/admin/finance/AdminVipTiers"));
-const AdminLeaderboard = lazy(() => import("@/components/admin/finance/AdminLeaderboard"));
+const AdminCouponsTab = lazy(() => import("@/components/admin/promotions/AdminCouponsTab"));
+const AdminReferralTab = lazy(() => import("@/components/admin/promotions/AdminReferralTab"));
+const AdminVipTab = lazy(() => import("@/components/admin/promotions/AdminVipTab"));
+const AdminLeaderboardTab = lazy(() => import("@/components/admin/promotions/AdminLeaderboardTab"));
 const AdminDataReset = lazy(() => import("@/components/admin/system/AdminDataReset"));
 const AdminFinanceCleanup = lazy(() => import("@/components/admin/finance/AdminFinanceCleanup"));
 const AdminBackup = lazy(() => import("@/components/admin/system/AdminBackup"));
@@ -32,7 +32,7 @@ const AdminQuickNavTab = lazy(() => import("@/components/admin/catalog/AdminQuic
 const AdminServicesTab = lazy(() => import("@/components/admin/catalog/AdminServicesTab"));
 const AdminWheelsTab = lazy(() => import("@/components/admin/catalog/AdminWheelsTab"));
 const AdminWheelClaimsTab = lazy(() => import("@/components/admin/catalog/AdminWheelClaimsTab"));
-const AdminDiscountTab = lazy(() => import("@/components/admin/finance/AdminDiscountTab"));
+const AdminDiscountTab = lazy(() => import("@/components/admin/promotions/AdminDiscountTab"));
 const AdminTransactionsTab = lazy(() => import("@/components/admin/finance/AdminTransactionsTab"));
 const AdminLinkPagesTab = lazy(() => import("@/components/admin/catalog/AdminLinkPagesTab"));
 const AdminAuditLogTab = lazy(() => import("@/components/admin/system/AdminAuditLogTab"));
@@ -54,7 +54,7 @@ export interface AdminUser {
 export interface AdminTabEnv {
   form: any;
   setForm: (f: any) => void;
-  handleSave: (overrideForm?: any) => void;
+  handleSave: (overrideForm?: any) => Promise<boolean> | void;
   settings: any;
   updateSettings: (s: any) => void;
   user: AuthUser;
@@ -97,27 +97,10 @@ export const TAB_RENDERERS: Record<string, (e: AdminTabEnv) => ReactNode> = {
   wheels: (e) => <AdminWheelsTab {...settingsProps(e)} />,
   wheelclaims: () => <AdminWheelClaimsTab />,
   discount: (e) => <AdminDiscountTab {...settingsProps(e)} />,
-  coupons: (e) => (
-    <AdminCoupons
-      coupons={e.form.coupons || []}
-      products={(e.form.products || []).filter((p: { enabled?: boolean; name?: string }) => p.enabled && p.name)}
-      onUpdate={(coupons) => e.setForm({ ...e.form, coupons })}
-      onSave={e.handleSave}
-    />
-  ),
-  viptier: (e) => (
-    <AdminVipTiers vipTiers={e.form.vipTiers || { enabled: false, tiers: [] }} onUpdate={(vipTiers) => e.setForm({ ...e.form, vipTiers })} onSave={e.handleSave} />
-  ),
-  referral: (e) => (
-    <AdminReferral
-      referral={e.form.referral || { enabled: false, referrerReward: 10, refereeReward: 10, maxReferrals: 50, rewardType: "credit", leaderboardEnabled: true, rewardTiers: [] }}
-      onUpdate={(referral) => e.setForm({ ...e.form, referral })}
-      onSave={e.handleSave}
-    />
-  ),
-  leaderboard: (e) => (
-    <AdminLeaderboard leaderboard={e.form.leaderboard || { enabled: true, rewards: [] }} onUpdate={(leaderboard) => e.setForm({ ...e.form, leaderboard })} onSave={e.handleSave} />
-  ),
+  coupons: (e) => <AdminCouponsTab {...settingsProps(e)} />,
+  viptier: (e) => <AdminVipTab {...settingsProps(e)} />,
+  referral: (e) => <AdminReferralTab {...settingsProps(e)} />,
+  leaderboard: (e) => <AdminLeaderboardTab {...settingsProps(e)} />,
   topup: (e) => <AdminTopUpTab {...settingsProps(e)} />,
   transactions: (e) => <AdminTransactionsTab {...settingsProps(e)} />,
   users: (e) => (

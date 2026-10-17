@@ -6,6 +6,7 @@ import { logActivity } from "@/lib/activityLogger";
 import type { AuthUser as User } from "@/lib/auth";
 
 import type { UserProfile } from "@/contexts/AuthContext";
+import { AdminModal } from "../ui/AdminModal";
 
 interface ResetCategory {
   id: string;
@@ -251,58 +252,37 @@ export default function AdminDataReset({ user, profile }: Props) {
       </button>
 
       {/* Confirm Dialog */}
-      {showConfirm && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-4">
-          <div className="bg-card rounded-2xl border border-destructive/30 shadow-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-full bg-destructive/10">
-                <AlertTriangle className="text-destructive" size={24} />
-              </div>
-              <div>
-                <h3 className="font-bold text-foreground">ยืนยันการรีเซ็ตข้อมูล</h3>
-                <p className="text-xs text-muted-foreground">การกระทำนี้ไม่สามารถย้อนกลับได้</p>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-destructive/5 border border-destructive/20 space-y-1">
-              <p className="text-xs font-semibold text-destructive">ข้อมูลที่จะถูกรีเซ็ต:</p>
-              {RESET_CATEGORIES.filter((c) => selected.has(c.id)).map((cat) => (
-                <p key={cat.id} className="text-xs text-muted-foreground">
-                  {cat.icon} {cat.label} {mode === "range" ? `(${dateFrom} ถึง ${dateTo})` : "(ทั้งหมด)"}
-                </p>
-              ))}
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">พิมพ์ <strong className="text-destructive">RESET</strong> เพื่อยืนยัน</label>
-              <input
-                type="text"
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                placeholder="RESET"
-                className="w-full p-2.5 rounded-lg bg-background border border-destructive/30 text-sm text-foreground font-mono text-center tracking-widest"
-                autoFocus
-              />
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                onClick={() => setShowConfirm(false)}
-                className="flex-1 p-2.5 rounded-xl border border-border/40 text-sm font-medium text-muted-foreground hover:bg-muted/30 transition-all"
-              >
-                ยกเลิก
-              </button>
-              <button
-                onClick={executeReset}
-                disabled={confirmText !== "RESET"}
-                className="flex-1 p-2.5 rounded-xl bg-destructive text-destructive-foreground text-sm font-bold disabled:opacity-40 hover:bg-destructive/90 transition-all"
-              >
-                ยืนยันรีเซ็ต
-              </button>
-            </div>
-          </div>
+      <AdminModal
+        open={showConfirm}
+        onClose={() => setShowConfirm(false)}
+        tone="danger"
+        title={<span className="flex items-center gap-2"><AlertTriangle className="text-destructive" size={20} /> ยืนยันการรีเซ็ตข้อมูล</span>}
+        description="การกระทำนี้ไม่สามารถย้อนกลับได้"
+        confirmLabel="ยืนยันรีเซ็ต"
+        confirmDisabled={confirmText !== "RESET"}
+        onConfirm={executeReset}
+      >
+        <div className="p-3 rounded-xl bg-destructive/5 border border-destructive/20 space-y-1">
+          <p className="text-xs font-semibold text-destructive">ข้อมูลที่จะถูกรีเซ็ต:</p>
+          {RESET_CATEGORIES.filter((c) => selected.has(c.id)).map((cat) => (
+            <p key={cat.id} className="text-xs text-muted-foreground">
+              {cat.icon} {cat.label} {mode === "range" ? `(${dateFrom} ถึง ${dateTo})` : "(ทั้งหมด)"}
+            </p>
+          ))}
         </div>
-      )}
+        <div className="space-y-1">
+          <label htmlFor="reset-confirm" className="text-xs text-muted-foreground">พิมพ์ <strong className="text-destructive">RESET</strong> เพื่อยืนยัน</label>
+          <input
+            id="reset-confirm"
+            type="text"
+            value={confirmText}
+            onChange={(e) => setConfirmText(e.target.value)}
+            placeholder="RESET"
+            className="w-full p-2.5 rounded-lg bg-background border border-destructive/30 text-sm text-foreground font-mono text-center tracking-widest"
+            autoFocus
+          />
+        </div>
+      </AdminModal>
     </div>
   );
 }

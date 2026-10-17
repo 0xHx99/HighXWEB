@@ -53,13 +53,14 @@ const CUSTOMER_PAYMENT_KEYS = ["bankAccounts", "bankAccountInfo", "truewalletPho
 
 /**
  * What a non-admin viewer may see: publicSettings() minus payment details when
- * signed out, never a duration's costPrice (admin-only margin data), and minus
+ * signed out, never a duration's costPrice (admin-only margin data), minus
  * reseller prices/discounts unless their role has the store_reseller_price
- * permission (same rule checkout uses).
+ * permission (same rule checkout uses), and only the viewer's own per-user
+ * discount rules — without the admin's label (a customer's name or email).
  */
 export function viewerSettings(
   settings: Record<string, unknown>,
-  viewer: { signedIn: boolean; resellerPricing: boolean },
+  viewer: { signedIn: boolean; resellerPricing: boolean; uid?: string },
 ): Record<string, unknown> {
   const out: Record<string, unknown> = publicSettings(settings);
   if (!viewer.signedIn) for (const k of CUSTOMER_PAYMENT_KEYS) delete out[k];
@@ -73,6 +74,13 @@ export function viewerSettings(
         return viewer.resellerPricing && resellerPrice !== undefined ? { ...rest, resellerPrice } : rest;
       }) };
     });
+  }
+  if (Array.isArray(out.userDiscounts)) {
+    out.userDiscounts = viewer.uid
+      ? out.userDiscounts
+        .filter((r) => !!r && typeof r === "object" && (r as { userId?: unknown }).userId === viewer.uid)
+        .map((r) => { const { userLabel: _l, ...rest } = r as Record<string, unknown>; return rest; })
+      : [];
   }
   if (!viewer.resellerPricing) {
     if (out.discount && typeof out.discount === "object") {

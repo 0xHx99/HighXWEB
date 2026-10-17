@@ -6,7 +6,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Archive, BarChart3, Bell, CircleDot, ClipboardList, Database, DatabaseZap, FileText, History, Image, Key, KeyRound,
   LayoutDashboard, LayoutGrid, Link2, Megaphone, Monitor, Music, Navigation, Package, Palette, Percent, PieChart, Receipt,
-  ScrollText, Search, Settings, Share2, Shield, ShieldBan, ShoppingBag, Sparkles, Star, Ticket, Trophy, UserPlus, Users,
+  Gift, ScrollText, Search, Settings, Share2, Shield, ShieldBan, ShoppingBag, Sparkles, Star, Ticket, Trophy, UserPlus, Users,
   Wallet, Wrench, Scale, Boxes,
 } from "lucide-react";
 import { canAccess, type Access, type AccessContext } from "@/lib/adminAccess";
@@ -57,11 +57,16 @@ export const ADMIN_NAV: AdminNavSection[] = [
       { id: "goto-archived", label: "คีย์ Archive", icon: Archive, access: "admin", href: "/archived-keys", group: "คีย์ & สต็อก" },
       { id: "wheels", label: "วงล้อสุ่ม", icon: CircleDot, access: "admin", group: "วงล้อ" },
       { id: "wheelclaims", label: "ตรวจ Wheel Claims", icon: ClipboardList, access: "admin", group: "วงล้อ" },
-      { id: "discount", label: "ส่วนลด", icon: Percent, access: "owner", group: "โปรโมชัน" },
-      { id: "coupons", label: "คูปอง", icon: Ticket, access: "owner", group: "โปรโมชัน" },
-      { id: "viptier", label: "VIP Tier", icon: Star, access: "owner", group: "โปรโมชัน" },
-      { id: "referral", label: "Referral", icon: UserPlus, access: "owner", group: "โปรโมชัน" },
-      { id: "leaderboard", label: "Leaderboard", icon: Trophy, access: "owner", group: "โปรโมชัน" },
+    ],
+  },
+  {
+    id: "promotions", label: "โปรโมชัน", icon: Gift,
+    items: [
+      { id: "discount", label: "ส่วนลด", icon: Percent, access: "owner", keywords: "discount bundle category ส่วนลดหมวดหมู่ ชุดสินค้า" },
+      { id: "coupons", label: "คูปอง", icon: Ticket, access: "owner", keywords: "coupon code โค้ด" },
+      { id: "viptier", label: "VIP Tier", icon: Star, access: "owner", keywords: "vip tier ระดับ" },
+      { id: "referral", label: "Referral", icon: UserPlus, access: "owner", keywords: "referral แนะนำเพื่อน" },
+      { id: "leaderboard", label: "Leaderboard", icon: Trophy, access: "owner", keywords: "leaderboard อันดับ" },
     ],
   },
   {

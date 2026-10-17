@@ -1,7 +1,9 @@
-// Server-side cart pricing. Mirrors GlobalCartPanel's display math so the
-// price the customer sees is the price the server charges — but here the
-// inputs (settings, role, spend) come from D1, never from the browser.
-// Pure function: no I/O, runs on any runtime.
+// Cart pricing — one implementation for checkout (server/claim-keys.ts), the
+// cart (GlobalCartPanel) and the storefront prices (StorePage,
+// ProductDetailPage), so the price a customer sees is the price they are
+// charged. On the server the inputs (settings, role, spend) come from D1,
+// never from the browser. Pure functions: no I/O, run on any runtime.
+/* eslint-disable @typescript-eslint/no-explicit-any -- settings are untyped JSON (D1 blob / SiteSettings) */
 
 export const FREE_CLAIM_ROLES = ["hightxcrew", "moderator", "admin", "owner"];
 
@@ -48,6 +50,136 @@ export interface CheckoutQuote {
 }
 export interface CheckoutError { ok: false; error: string }
 
+// ── discounts ────────────────────────────────────────────────────────────────
+
+type ApplyTo = "all" | "selected" | "categories";
+
+/** The product's category and all of its ancestors (a parent category's discount covers its children). */
+function categoryChain(settings: any, product: any): Set<string> {
+  const cats: any[] = Array.isArray(settings?.categories) ? settings.categories : [];
+  const out = new Set<string>();
+  let id: string | null | undefined = product?.categoryId;
+  while (id && !out.has(id)) {
+    out.add(id);
+    id = cats.find((c) => c?.id === id)?.parentId;
+  }
+  return out;
+}
+
+function targets(settings: any, product: any, applyTo: ApplyTo | undefined, productIds: unknown, categoryIds: unknown): boolean {
+  if (!applyTo || applyTo === "all") return true;
+  if (applyTo === "selected") return Array.isArray(productIds) && productIds.includes(product?.id);
+  if (applyTo === "categories") {
+    if (!Array.isArray(categoryIds) || !categoryIds.length) return false;
+    const chain = categoryChain(settings, product);
+    return categoryIds.some((c) => chain.has(c));
+  }
+  return false;
+}
+
+/** Percent (rounded to whole baht, like every other price) or a fixed baht amount off. */
+function applyOff(price: number, type: unknown, percent: unknown, amount: unknown): number {
+  if (type === "fixed") return Math.max(0, price - (Number(amount) || 0));
+  const pct = Math.min(100, Math.max(0, Number(percent) || 0));
+  return Math.round(price * (1 - pct / 100));
+}
+
+/** Store-wide discount for this role group, or null when none applies. */
+function storeDiscount(disc: any, isReseller: boolean) {
+  if (!disc?.enabled) return null;
+  const d = isReseller
+    ? { type: disc.resellerGlobalType, percent: disc.resellerGlobalPercent, amount: disc.resellerGlobalAmount, applyTo: disc.resellerApplyTo, productIds: disc.resellerSelectedProductIds, categoryIds: disc.resellerSelectedCategoryIds }
+    : { type: disc.globalType, percent: disc.globalPercent, amount: disc.globalAmount, applyTo: disc.applyTo, productIds: disc.selectedProductIds, categoryIds: disc.selectedCategoryIds };
+  const size = d.type === "fixed" ? Number(d.amount) || 0 : Number(d.percent) || 0;
+  return size > 0 ? d : null;
+}
+
+export interface PriceContext {
+  /** Staff free claim: everything costs 0. */
+  free: boolean;
+  /** Role has store_reseller_price: reseller prices + the reseller discount, no VIP tier. */
+  isReseller: boolean;
+}
+
+/**
+ * Catalog price: the duration's price (or reseller price) with the store-wide
+ * discount. The same for every customer of a role group — what product pages show.
+ */
+export function catalogUnitPrice(settings: any, product: any, dur: any, ctx: PriceContext): number {
+  if (ctx.free) return 0;
+  let p = Number(dur?.price) || 0;
+  if (ctx.isReseller && dur?.resellerPrice !== undefined && dur?.resellerPrice !== null) p = Number(dur.resellerPrice) || 0;
+  const d = storeDiscount(settings?.discount, ctx.isReseller);
+  if (d && targets(settings, product, d.applyTo, d.productIds, d.categoryIds)) p = applyOff(p, d.type, d.percent, d.amount);
+  return Math.max(0, p);
+}
+
+/** The VIP tier a lifetime spend reaches (highest minSpend ≤ spend), or null. */
+export function vipTierFor(settings: any, totalSpend: number): { id: string; name: string; discountPercent: number; minSpend: number } | null {
+  if (!settings?.vipTiers?.enabled) return null;
+  const tiers: any[] = Array.isArray(settings.vipTiers.tiers) ? settings.vipTiers.tiers : [];
+  return [...tiers]
+    .filter((t) => t && Number.isFinite(Number(t.minSpend)))
+    .sort((a, b) => Number(b.minSpend) - Number(a.minSpend))
+    .find((t) => totalSpend >= Number(t.minSpend)) ?? null;
+}
+
+/** One customer's checkout price: catalog price, then their VIP tier, then admin per-user rules. */
+export function unitPriceFor(settings: any, product: any, dur: any, ctx: PriceContext & { uid?: string; totalSpend?: number }): number {
+  if (ctx.free) return 0;
+  let p = catalogUnitPrice(settings, product, dur, ctx);
+  if (!ctx.isReseller) {
+    const tier = vipTierFor(settings, Number(ctx.totalSpend) || 0);
+    if (tier && Number(tier.discountPercent) > 0) p = applyOff(p, "percent", tier.discountPercent, 0);
+  }
+  for (const r of (Array.isArray(settings?.userDiscounts) ? settings.userDiscounts : [])) {
+    if (!r?.enabled || !ctx.uid || r.userId !== ctx.uid) continue;
+    if (!(r.applyTo === "all" || (r.productIds || []).includes(product?.id))) continue;
+    p = applyOff(p, r.type === "percent" ? "percent" : "fixed", r.value, r.value);
+  }
+  return Math.max(0, p);
+}
+
+/** Bundle discounts whose required products are all in the cart, summed. */
+export function bundleDiscountFor(settings: any, cartProductIds: Set<string>, subtotal: number): number {
+  return (Array.isArray(settings?.bundleDiscounts) ? settings.bundleDiscounts : [])
+    .filter((b: any) => b?.enabled && (b.requiredProductIds || []).length >= 2 && b.requiredProductIds.every((pid: string) => cartProductIds.has(pid)))
+    .reduce((s: number, b: any) => s + (b.type === "percent" ? Math.round(subtotal * (Number(b.value) || 0) / 100) : Number(b.value) || 0), 0);
+}
+
+// ── coupons ──────────────────────────────────────────────────────────────────
+
+/** An enabled coupon by code (case-insensitive). */
+export function findCoupon(settings: any, code: string): any | null {
+  const c = String(code || "").trim().toUpperCase();
+  if (!c) return null;
+  return (Array.isArray(settings?.coupons) ? settings.coupons : []).find((x: any) => x?.enabled && String(x.code || "").toUpperCase() === c) ?? null;
+}
+
+/**
+ * Expiry of a coupon / gift code. The admin form used to store the raw
+ * <input type="datetime-local"> value ("2026-10-20T23:59"), which has no time
+ * zone — on the server that meant UTC, 7 hours after the Bangkok time the
+ * admin picked. Zone-less values are read as Bangkok time; new values are
+ * saved as full ISO timestamps.
+ */
+export function parseExpiry(value: unknown): Date | null {
+  const s = String(value ?? "").trim();
+  if (!s) return null;
+  const local = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s) ? `${s}+07:00`
+    : /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59+07:00`
+    : s;
+  const d = new Date(local);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function isExpired(value: unknown, now = new Date()): boolean {
+  const d = parseExpiry(value);
+  return !!d && d < now;
+}
+
+// ── checkout quote ───────────────────────────────────────────────────────────
+
 export function quoteCheckout(input: {
   settings: any;
   role: string;
@@ -64,7 +196,6 @@ export function quoteCheckout(input: {
 
   const free = FREE_CLAIM_ROLES.includes(role) && roleHasPermission(settings, role, "store_free_claim") && !input.useCredits;
   const isReseller = roleHasPermission(settings, role, "store_reseller_price");
-  const disc = settings.discount;
   const products: any[] = Array.isArray(settings.products) ? settings.products : [];
 
   // Merge duplicate lines so per-claim limits can't be dodged by splitting.
@@ -78,28 +209,7 @@ export function quoteCheckout(input: {
   }
   if (!merged.size) return { ok: false, error: "ตะกร้าว่าง" };
 
-  const unitPrice = (dur: any, product: any): number => {
-    if (free) return 0;
-    let p = Number(dur.price) || 0;
-    if (isReseller && dur.resellerPrice !== undefined && dur.resellerPrice !== null) p = Number(dur.resellerPrice) || 0;
-    if (disc?.enabled) {
-      if (isReseller && disc.resellerGlobalPercent > 0) {
-        if (disc.resellerApplyTo === "all" || disc.resellerSelectedProductIds?.includes(product.id)) p = Math.round(p * (1 - disc.resellerGlobalPercent / 100));
-      } else if (!isReseller && disc.globalPercent > 0) {
-        if (disc.applyTo === "all" || disc.selectedProductIds?.includes(product.id)) p = Math.round(p * (1 - disc.globalPercent / 100));
-      }
-    }
-    if (!isReseller && settings.vipTiers?.enabled && totalSpend > 0) {
-      const tier = [...(settings.vipTiers.tiers || [])].sort((a: any, b: any) => b.minSpend - a.minSpend).find((t: any) => totalSpend >= t.minSpend);
-      if (tier && tier.discountPercent > 0) p = Math.round(p * (1 - tier.discountPercent / 100));
-    }
-    for (const r of (settings.userDiscounts || [])) {
-      if (!r?.enabled || r.userId !== uid || !(r.applyTo === "all" || (r.productIds || []).includes(product.id))) continue;
-      if (r.type === "percent") p = Math.round(p * (1 - Math.min(100, r.value) / 100));
-      else p = Math.max(0, p - r.value);
-    }
-    return Math.max(0, p);
-  };
+  const unitPrice = (dur: any, product: any): number => unitPriceFor(settings, product, dur, { free, isReseller, uid, totalSpend });
 
   const lines: PricedLine[] = [];
   for (const it of merged.values()) {
@@ -124,17 +234,15 @@ export function quoteCheckout(input: {
 
   const subtotal = lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
   const cartIds = new Set(lines.map((l) => l.productId));
-  const bundleDiscount = free ? 0 : (settings.bundleDiscounts || [])
-    .filter((b: any) => b?.enabled && (b.requiredProductIds || []).length >= 2 && b.requiredProductIds.every((pid: string) => cartIds.has(pid)))
-    .reduce((s: number, b: any) => s + (b.type === "percent" ? Math.round(subtotal * b.value / 100) : Number(b.value) || 0), 0);
+  const bundleDiscount = free ? 0 : bundleDiscountFor(settings, cartIds, subtotal);
   const beforeCoupon = Math.max(0, subtotal - bundleDiscount);
 
   let coupon: CheckoutQuote["coupon"] = null;
   const code = String(input.couponCode || "").trim().toUpperCase();
   if (code && !free && beforeCoupon > 0) {
-    const found = (settings.coupons || []).find((c: any) => c?.enabled && String(c.code || "").toUpperCase() === code);
+    const found = findCoupon(settings, code);
     if (!found) return { ok: false, error: "คูปองไม่ถูกต้องหรือหมดอายุ" };
-    if (found.expiresAt && new Date(found.expiresAt) < now) return { ok: false, error: "คูปองหมดอายุแล้ว" };
+    if (isExpired(found.expiresAt, now)) return { ok: false, error: "คูปองหมดอายุแล้ว" };
     if (found.maxUses > 0 && (found.usedCount || 0) >= found.maxUses) return { ok: false, error: "คูปองถูกใช้ครบจำนวนแล้ว" };
     const mine = (found.usedBy || []).filter((u: string) => u === uid).length;
     if (found.perUserLimit > 0 && mine >= found.perUserLimit) return { ok: false, error: "คุณใช้คูปองนี้ครบจำนวนแล้ว" };

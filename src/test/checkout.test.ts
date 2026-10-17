@@ -95,7 +95,9 @@ describe("stats", () => {
     expect(stats.bangkokMonth(new Date("2026-10-31T16:00:00Z"))).toBe("2026-10");
   });
 
-  it("names leaderboard docs per month", () => {
-    expect(stats.leaderboardDocId("2026-10")).toBe("leaderboard_2026-10");
+  it("bounds a Bangkok month in UTC", () => {
+    expect(stats.bangkokMonthRange("2026-10")).toEqual({ start: "2026-09-30T17:00:00.000Z", end: "2026-10-31T17:00:00.000Z" });
+    expect(stats.bangkokMonthRange("2026-12").end).toBe("2026-12-31T17:00:00.000Z");
+    expect(stats.bangkokMonthRange("2027-01").end).toBe("2027-01-31T17:00:00.000Z"); // not into March
   });
 });

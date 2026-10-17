@@ -53,8 +53,8 @@ const LeaderboardPage = () => {
   const loadLeaderboard = async () => {
     setLoading(true);
     try {
-      // Ranked on the server from a per-month totals doc (customers can't read
-      // other people's keys, and scanning every sold key cost 1 read per key).
+      // Ranked on the server (one GROUP BY over the month's paid keys); customers
+      // can't read other people's purchases.
       const month = `${selectedYear}-${String(selectedMonth + 1).padStart(2, "0")}`;
       const { data, error } = await api.functions.invoke("leaderboard", { body: { month } });
       if (error || !data?.success) throw error || new Error(data?.error || "leaderboard failed");

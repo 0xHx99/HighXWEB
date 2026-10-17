@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
 import { Save, Plus, Trash2, Wallet, CreditCard, Gift, Tag, Percent, DollarSign, XCircle, Eye, CheckCircle, AlertTriangle, Copy, Building2, Smartphone, QrCode, Info, CircleCheck, Megaphone, Bell, ShieldAlert } from "lucide-react";
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type TopUpSettings, type GiftCode } from "@/contexts/SiteSettingsContext";
 import { toast } from "sonner";
+import { adminPromoUsage, type PromoUsageStat } from "@/lib/db";
 import AdminTopUpProviders from "./AdminTopUpProviders";
 import SlipQuotaLive from "@/components/topup/SlipQuotaLive";
 import { absoluteUrl, siteOrigin } from "@/lib/links";
@@ -39,6 +41,13 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const topUp: TopUpSettings = form.topUp || { enabled: true, bankSlipEnabled: true, truewalletEnabled: true, voucherEnabled: true, giftCodeEnabled: false, truewalletFeeEnabled: false, truewalletFeePercent: 2.9, minTopUp: 0, maxTopUp: 0, qrEnabled: false, qrProvider: 'plernpay', qrPromptPayTarget: '', qrExpireMinutes: 15 };
   const updateTopUp = (updates: Partial<TopUpSettings>) => setForm({ ...form, topUp: { ...topUp, ...updates } });
   const giftCodes: GiftCode[] = form.giftCodes || [];
+  // Uses = legacy counter (frozen since migration 0009) + promo_redemptions rows.
+  const [giftUsage, setGiftUsage] = useState<Record<string, PromoUsageStat> | null>(null);
+  const giftEnabled = !!topUp.giftCodeEnabled;
+  useEffect(() => {
+    if (!giftEnabled) return;
+    adminPromoUsage().then((u) => setGiftUsage(u.giftcode)).catch(() => setGiftUsage({}));
+  }, [giftEnabled]);
   const addGiftCode = () => setForm({ ...form, giftCodes: [...giftCodes, { id: generateId(), code: Math.random().toString(36).substring(2, 10).toUpperCase(), amount: 100, maxUses: 1, usedCount: 0, enabled: true }] });
   const updateGiftCode = (id: string, updates: Partial<GiftCode>) => setForm({ ...form, giftCodes: giftCodes.map((g: GiftCode) => g.id === id ? { ...g, ...updates } : g) });
   const removeGiftCode = (id: string) => setForm({ ...form, giftCodes: giftCodes.filter((g: GiftCode) => g.id !== id) });
@@ -426,7 +435,10 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                           <input type="number" min="1" value={gc.maxUses} onChange={(e) => updateGiftCode(gc.id, { maxUses: parseInt(e.target.value) || 1 })} className="input-glass w-full px-3 py-2 text-xs" />
                         </div>
                       </div>
-                      <p className="text-[10px] text-muted-foreground mt-2">ใช้แล้ว: {gc.usedCount}/{gc.maxUses} ครั้ง</p>
+                      <p className="text-[10px] text-muted-foreground mt-2">
+                        ใช้แล้ว: {giftUsage ? ((Number(gc.usedCount) || 0) + (giftUsage[gc.id]?.count ?? 0)).toLocaleString() : "…"}/{gc.maxUses} ครั้ง
+                        {giftUsage?.[gc.id] && <> · เครดิตที่จ่าย ฿{giftUsage[gc.id].amount.toLocaleString()}</>}
+                      </p>
                     </div>
                   ))}
                 </div>

@@ -15,8 +15,9 @@
 import { corsHeaders, verifyJwtRequest, authErrorResponse, AuthError } from "./_shared/jwtAuth.ts";
 import { newId, getDoc, queryDocs, countDocs } from "./_shared/d1.ts";
 import { getBindings } from "./_shared/runtime.ts";
-import { quoteCheckout, FREE_CLAIM_ROLES, type CartItemInput } from "./_shared/pricing.ts";
-import { incrementLeaderboard, bangkokMonth } from "./_shared/stats.ts";
+import { quoteCheckout, findCoupon, FREE_CLAIM_ROLES, type CartItemInput } from "./_shared/pricing.ts";
+import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
+import { promoUsage, redemptionStmts } from "./_shared/promos.ts";
 import { purgeStockCache, readStockFor } from "./_shared/stock.ts";
 import type { RequestCtx } from "./_shared/runtime.ts";
 
@@ -47,7 +48,7 @@ function bump(map: Map<string, { c: number; ts: number }>, key: string, windowMs
   return rec.c > max;
 }
 
-export default async function handler(req: Request, ctx?: RequestCtx): Promise<Response> {
+export default async function handler(req: Request, _ctx?: RequestCtx): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const auth = await verifyJwtRequest(req);
@@ -85,16 +86,19 @@ export default async function handler(req: Request, ctx?: RequestCtx): Promise<R
     try { privData = typeof privRow?.data === "string" ? JSON.parse(privRow.data) : (privRow?.data ?? {}); } catch {}
 
     // Coupons: prefer private settings, fall back to public
-    const couponsArr = Array.isArray(privData.coupons) ? privData.coupons
+    let couponsArr: any[] = Array.isArray(privData.coupons) ? privData.coupons
       : (Array.isArray(settingsData.coupons) ? settingsData.coupons : []);
+    // Usage comes from promo_redemptions (+ the frozen legacy counters), not the
+    // JSON counters, so the quote's limit checks see every committed redemption.
+    const couponRow = findCoupon({ coupons: couponsArr }, couponCode);
+    if (couponRow) {
+      const used = await promoUsage("coupon", couponRow, uid);
+      couponsArr = couponsArr.map((c) => (c === couponRow ? { ...c, usedCount: used.total, usedBy: Array(used.mine).fill(uid) } : c));
+    }
     const settings: Record<string, any> = { ...settingsData, coupons: couponsArr };
 
-    // VIP tiers: sum purchase amounts from wallet_transactions
-    let totalSpend = 0;
-    if (settings.vipTiers?.enabled) {
-      const txRows = await queryDocs("wallet_transactions", [["user_id", "=", uid], ["type", "=", "purchase"]]);
-      totalSpend = txRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    }
+    // VIP tier: lifetime purchase spend
+    const totalSpend = settings.vipTiers?.enabled ? await userTotalSpend(uid) : 0;
 
     const quote = quoteCheckout({ settings, role, uid, totalSpend, useCredits, items, couponCode });
     if (!quote.ok) return ok({ success: false, error: (quote as any).error });
@@ -221,6 +225,15 @@ export default async function handler(req: Request, ctx?: RequestCtx): Promise<R
       ).bind(newId(), uid, email, displayName, charge, description, batchId, now));
     }
 
+    // Coupon use: recorded in the same transaction, and only while the coupon is
+    // still under maxUses / perUserLimit — the guard rolls the purchase back otherwise.
+    // Counted even when the coupon made the order free (charge 0).
+    if (quote.coupon && couponRow) {
+      stmts.push(...(redemptionStmts(db, {
+        kind: "coupon", promo: couponRow, uid, email, orderId, amount: quote.coupon.discount, now, guardId: orderId,
+      }) as BoundStmt[]));
+    }
+
     // Claim history straight from the keys this order actually claimed.
     for (const l of quote.lines) {
       stmts.push(db.prepare(
@@ -237,6 +250,13 @@ export default async function handler(req: Request, ctx?: RequestCtx): Promise<R
     } catch (e) {
       if (!/CHECK constraint failed/i.test(String((e as Error)?.message))) throw e;
       // Rolled back: nothing was charged or claimed. Say why.
+      if (quote.coupon && couponRow) {
+        const used = await promoUsage("coupon", couponRow, uid);
+        const max = Number(couponRow.maxUses) || 0, per = Number(couponRow.perUserLimit) || 0;
+        if ((max > 0 && used.total >= max) || (per > 0 && used.mine >= per)) {
+          return ok({ success: false, error: "คูปองถูกใช้ครบจำนวนแล้ว — ยังไม่ได้หักเงิน", code: "COUPON_EXHAUSTED" });
+        }
+      }
       const w = await getDoc("wallets", uid);
       if (charge > 0 && Number(w?.balance ?? 0) < charge) {
         return ok({ success: false, error: "ยอดเงินไม่เพียงพอ (เปลี่ยนแปลงระหว่างรอ) — ยังไม่ได้หักเงิน", code: "INSUFFICIENT_FUNDS" });
@@ -260,35 +280,14 @@ export default async function handler(req: Request, ctx?: RequestCtx): Promise<R
       };
     });
 
-    // ── Coupon usage counter (best-effort) ──
-    if (quote.coupon && charge > 0) {
-      try {
-        const freshPriv = await getDoc("site_settings_private", "commerce");
-        const freshPrivData: Record<string, any> = typeof freshPriv?.data === "string"
-          ? JSON.parse(freshPriv.data) : (freshPriv?.data ?? {});
-        const src = Array.isArray(freshPrivData.coupons) ? freshPrivData : settingsData;
-        const srcKey = Array.isArray(freshPrivData.coupons) ? "commerce" : "site";
-        const srcTable = Array.isArray(freshPrivData.coupons) ? "site_settings_private" : "site_settings";
-        const updatedCoupons = (src.coupons as any[]).map((c: any) =>
-          c?.id === quote.coupon!.id
-            ? { ...c, usedCount: (Number(c.usedCount) || 0) + 1, usedBy: [...(c.usedBy || []), uid] }
-            : c,
-        );
-        await db.prepare(`UPDATE ${srcTable} SET data=? WHERE id=?`)
-          .bind(JSON.stringify({ ...src, coupons: updatedCoupons }), srcKey).run();
-      } catch { /* non-fatal */ }
-    }
-
     // ── Stock the store should show now + leaderboard ──
     // Awaited (or handed to waitUntil): un-awaited work is cancelled when a
     // Worker returns — which is exactly how the old stock counter got lost.
     await purgeStockCache();
     const stock = await readStockFor(quote.lines);
-    if (quote.purchaseType !== "free") {
-      const lb = incrementLeaderboard(uid, quote.lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0), bangkokMonth())
-        .catch((e) => console.warn("[claim-keys] leaderboard update failed", e));
-      if (ctx) ctx.waitUntil(lb); else await lb;
-    }
+    // The leaderboard is aggregated live from wallet_transactions; drop its cache
+    // so this purchase shows up now rather than after the TTL.
+    if (quote.purchaseType !== "free") await purgeLeaderboardCache().catch((e) => console.warn("[claim-keys] leaderboard purge failed", e));
 
     return ok({
       success: true,

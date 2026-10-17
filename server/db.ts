@@ -14,6 +14,8 @@ import { preservePrivateSettings, viewerSettings } from "./_shared/settingsPriva
 import { roleHasPermission } from "./_shared/pricing.ts";
 import { importLegacyLinkPages, isLegacyLinkPageRow } from "./_shared/linktreeLegacy.ts";
 import { purgeStockCache } from "./_shared/stock.ts";
+import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
+import { promoUsageAll } from "./_shared/promos.ts";
 
 const NOW = () => new Date().toISOString();
 /** Audit details never carry a full sellable key. */
@@ -52,6 +54,9 @@ function pick(body: Record<string, any>, map: Record<string, string>): Record<st
 }
 
 // Columns safe to send to staff — never password_hash / google_id.
+// wallet_transactions types a referrer earns: per sign-up and milestone bonuses.
+const REFERRER_EARNINGS = "'referral_reward', 'referral_tier_bonus'";
+
 const USER_COLS = "uid, email, display_name, role, banned, banned_reason, banned_at, email_verified, referred_by, created_at, updated_at";
 
 async function publicUser(uid: string): Promise<Record<string, unknown> | null> {
@@ -201,6 +206,7 @@ async function handle(req: Request): Promise<Response> {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) {
           const view = viewerSettings(settings, {
             signedIn: !!caller,
+            uid: caller?.uid,
             resellerPricing: !!caller && roleHasPermission(settings, caller.role, "store_reseller_price"),
           });
           return json({ success: true, settings: view, full: false });
@@ -810,11 +816,11 @@ async function handle(req: Request): Promise<Response> {
         if (!caller) return json({ success: false, error: "unauthorized" });
         const d = rawDb();
         const [spend, refs, earned] = await Promise.all([
-          d.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type = 'purchase'").bind(caller.uid).first<{ n: number }>(),
+          userTotalSpend(caller.uid), // the same number checkout prices the VIP tier from
           d.prepare("SELECT COUNT(*) AS n FROM users WHERE referred_by = ?").bind(caller.uid).first<{ n: number }>(),
-          d.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type = 'referral_reward'").bind(caller.uid).first<{ n: number }>(),
+          d.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type IN (${REFERRER_EARNINGS})`).bind(caller.uid).first<{ n: number }>(),
         ]);
-        return json({ success: true, totalSpend: Number(spend?.n ?? 0), referralCount: Number(refs?.n ?? 0), referralEarned: Number(earned?.n ?? 0) });
+        return json({ success: true, totalSpend: spend, referralCount: Number(refs?.n ?? 0), referralEarned: Number(earned?.n ?? 0) });
       }
 
       // ── Referrals ────────────────────────────────────────────────────────────
@@ -823,12 +829,16 @@ async function handle(req: Request): Promise<Response> {
         const d = rawDb();
         const [rows, earned] = await Promise.all([
           d.prepare("SELECT uid, display_name, email, created_at FROM users WHERE referred_by = ? ORDER BY created_at DESC LIMIT 500").bind(caller.uid).all<Record<string, unknown>>(),
-          d.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type = 'referral_reward'").bind(caller.uid).first<{ n: number }>(),
+          d.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM wallet_transactions WHERE user_id = ? AND type IN (${REFERRER_EARNINGS})`).bind(caller.uid).first<{ n: number }>(),
         ]);
         return json({ success: true, referrals: rows.results ?? [], totalEarned: Number(earned?.n ?? 0) });
       }
 
       case "referral-leaderboard": {
+        // Switched off in Admin → Referral: only staff can still see it.
+        if ((await siteSettings()).referral?.leaderboardEnabled === false && !(caller && ADMIN_ROLES.includes(caller.role))) {
+          return json({ success: true, entries: [], disabled: true });
+        }
         const rows = await rawDb().prepare(
           `SELECT r.referred_by AS uid, COUNT(*) AS count, u.display_name, u.email
            FROM users r LEFT JOIN users u ON u.uid = r.referred_by
@@ -856,33 +866,58 @@ async function handle(req: Request): Promise<Response> {
         if (me.referred_by) return json({ success: false, error: "already referred" });
         const referrer = await publicUser(code);
         if (!referrer) return json({ success: false, error: "invalid referral code" });
-        const count = await countDocs("users", [["referred_by", "=", code]]);
-        if (count >= (Number(referral.maxReferrals) || 50)) return json({ success: false, error: "referrer limit reached" });
+        // No referral loops: A can't use B's code when B signed up with A's.
+        if (referrer.referred_by === caller.uid) return json({ success: false, error: "invalid referral code" });
+        const maxReferrals = Number(referral.maxReferrals) || 50;
 
-        // Claim the referral slot first; the `referred_by IS NULL` guard makes retries idempotent.
-        const claim = await rawDb().prepare("UPDATE users SET referred_by = ?, updated_at = ? WHERE uid = ? AND referred_by IS NULL")
-          .bind(code, NOW(), caller.uid).run() as { meta?: { changes?: number } };
-        if (!claim?.meta?.changes) return json({ success: false, error: "already referred" });
+        // Claim the referral slot. The cap is checked inside the same UPDATE, so
+        // simultaneous sign-ups can't push a referrer past maxReferrals, and the
+        // `referred_by IS NULL` guard makes retries idempotent.
+        const claim = await rawDb().prepare(
+          `UPDATE users SET referred_by = ?, updated_at = ?
+           WHERE uid = ? AND referred_by IS NULL AND (SELECT COUNT(*) FROM users WHERE referred_by = ?) < ?`,
+        ).bind(code, NOW(), caller.uid, code, maxReferrals).run() as { meta?: { changes?: number } };
+        if (!claim?.meta?.changes) {
+          const again = await getDoc("users", caller.uid);
+          return json({ success: false, error: again?.referred_by ? "already referred" : "referrer limit reached" });
+        }
 
+        const rewardType = String(referral.rewardType || "credit");
         await insertDoc("referral_rewards", {
           id: newId(), referrer_id: code, referee_id: caller.uid,
-          amount: Number(referral.referrerReward) || 0, type: String(referral.rewardType || "credit"), created_at: NOW(),
+          amount: Number(referral.referrerReward) || 0, type: rewardType, created_at: NOW(),
         });
-        if (referral.rewardType === "credit") {
+        if (rewardType === "credit") {
           const grants: Array<[string, number, string, string]> = [
             [code, Number(referral.referrerReward) || 0, "referral_reward", `รางวัลแนะนำเพื่อน: ${me.display_name || ""}`],
             [caller.uid, Number(referral.refereeReward) || 0, "referral_bonus", "รางวัลสมัครจากการแนะนำ"],
           ];
-          for (const [uid, amount, txType, description] of grants) {
+          // Milestone bonuses (Admin → Referral → reward tiers) the referrer reaches with
+          // this sign-up. Each is paid once per referrer: the ref id is unique in
+          // processed_slips, so recounts, retries and races can't pay it twice.
+          const count = await countDocs("users", [["referred_by", "=", code]]);
+          for (const t of (Array.isArray(referral.rewardTiers) ? referral.rewardTiers : [])) {
+            const min = Number(t?.minReferrals) || 0;
+            if (t?.id && min > 0 && count >= min) {
+              grants.push([code, Number(t.bonusReward) || 0, `referral_tier_${String(t.id).slice(0, 40)}`, `โบนัสแนะนำเพื่อนครบ ${min} คน${t.label ? ` (${cleanLine(t.label, 60)})` : ""}`]);
+            }
+          }
+          for (const [uid, amount, ref, description] of grants) {
             if (amount <= 0) continue;
+            const isTier = ref.startsWith("referral_tier_");
+            const refId = isTier ? `${ref}_${code}` : `${ref}_${caller.uid}`;
+            const txType = isTier ? "referral_tier_bonus" : ref;
             const r = await creditWallet({
               uid, amount, type: "referral", method: "referral",
-              refId: `${txType}_${caller.uid}`, description, meta: { referee: caller.uid, referrer: code },
+              refId, description, meta: { referee: caller.uid, referrer: code, ...(isTier ? { tier: ref.slice(14) } : {}) },
             });
             if (r.ok) {
               await insertDoc("wallet_transactions", {
-                id: newId(), user_id: uid, type: txType, amount, description, ref_id: `${txType}_${caller.uid}`, source: "server", created_at: NOW(),
+                id: newId(), user_id: uid, type: txType, amount, description, ref_id: refId, source: "server", created_at: NOW(),
               });
+              if (isTier) {
+                await insertDoc("referral_rewards", { id: newId(), referrer_id: code, referee_id: caller.uid, amount, type: "tier_bonus", created_at: NOW() });
+              }
             }
           }
         }
@@ -1032,6 +1067,81 @@ async function handle(req: Request): Promise<Response> {
         await audit(req, caller, "keys_import", `${productId}/${durationId}`,
           `นำเข้าคีย์ ${fresh.length} รายการ → ${productName || productId} (${durationLabel || durationId})${duplicates ? ` | ซ้ำ ${duplicates}` : ""}`);
         return json({ success: true, added: fresh.length, duplicates, logId });
+      }
+
+      // ── Promotions (admin reports) ───────────────────────────────────────────
+      case "admin-promo-usage": {
+        // Redemptions per coupon / gift code id (add the legacy usedCount on the client).
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const [coupon, giftcode] = await Promise.all([promoUsageAll("coupon"), promoUsageAll("giftcode")]);
+        return json({ success: true, coupon, giftcode });
+      }
+
+      case "admin-promo-redemptions": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const limit = Math.min(Math.max(Number(body.limit) || 25, 1), 200);
+        const page = Math.max(Number(body.page) || 1, 1);
+        const wheres: string[] = [];
+        const params: unknown[] = [];
+        if (body.kind === "coupon" || body.kind === "giftcode") { wheres.push("r.kind = ?"); params.push(body.kind); }
+        if (body.promoId) { wheres.push("r.promo_id = ?"); params.push(String(body.promoId)); }
+        const search = String(body.search || "").trim().toLowerCase();
+        if (search) {
+          const term = `%${search}%`;
+          wheres.push("(LOWER(r.code) LIKE ? OR LOWER(COALESCE(r.user_email, u.email, '')) LIKE ? OR LOWER(COALESCE(u.display_name, '')) LIKE ? OR r.user_id = ? OR r.order_id = ?)");
+          params.push(term, term, term, String(body.search).trim(), String(body.search).trim());
+        }
+        const w = wheres.length ? `WHERE ${wheres.join(" AND ")}` : "";
+        const d = rawDb();
+        const [rows, total] = await Promise.all([
+          d.prepare(`SELECT r.id, r.kind, r.promo_id, r.code, r.user_id, COALESCE(r.user_email, u.email) AS user_email, u.display_name AS user_name,
+                            r.order_id, r.amount, r.created_at
+                     FROM promo_redemptions r LEFT JOIN users u ON u.uid = r.user_id ${w}
+                     ORDER BY r.created_at DESC LIMIT ? OFFSET ?`).bind(...params, limit, (page - 1) * limit).all<Record<string, unknown>>(),
+          d.prepare(`SELECT COUNT(*) AS n FROM promo_redemptions r LEFT JOIN users u ON u.uid = r.user_id ${w}`).bind(...params).first<{ n: number }>(),
+        ]);
+        return json({ success: true, rows: rows.results ?? [], total: Number(total?.n ?? 0) });
+      }
+
+      case "admin-vip-summary": {
+        // Lifetime purchase spend per user (the VIP tier input) for the tier report.
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const rows = await rawDb().prepare(
+          `SELECT w.user_id AS uid, SUM(w.amount) AS spent, COUNT(*) AS orders, MAX(w.created_at) AS last,
+                  u.email, u.display_name, u.role
+           FROM wallet_transactions w LEFT JOIN users u ON u.uid = w.user_id
+           WHERE w.type = 'purchase'
+           GROUP BY w.user_id HAVING spent > 0
+           ORDER BY spent DESC LIMIT 5000`,
+        ).bind().all<Record<string, unknown>>();
+        const all = await rawDb().prepare("SELECT COUNT(*) AS n FROM users").bind().first<{ n: number }>();
+        return json({ success: true, users: rows.results ?? [], totalUsers: Number(all?.n ?? 0) });
+      }
+
+      case "admin-referral-summary": {
+        if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
+        const d = rawDb();
+        const [top, recent, totals] = await Promise.all([
+          d.prepare(
+            `SELECT r.referred_by AS uid, COUNT(*) AS referrals, MAX(r.created_at) AS last, u.email, u.display_name,
+                    (SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions t WHERE t.user_id = r.referred_by AND t.type IN (${REFERRER_EARNINGS})) AS earned
+             FROM users r LEFT JOIN users u ON u.uid = r.referred_by
+             WHERE r.referred_by IS NOT NULL AND r.referred_by != ''
+             GROUP BY r.referred_by ORDER BY referrals DESC LIMIT 100`,
+          ).bind().all<Record<string, unknown>>(),
+          d.prepare(
+            `SELECT x.id, x.referrer_id, x.referee_id, x.amount, x.type, x.created_at,
+                    a.email AS referrer_email, a.display_name AS referrer_name, b.email AS referee_email, b.display_name AS referee_name
+             FROM referral_rewards x LEFT JOIN users a ON a.uid = x.referrer_id LEFT JOIN users b ON b.uid = x.referee_id
+             ORDER BY x.created_at DESC LIMIT 200`,
+          ).bind().all<Record<string, unknown>>(),
+          d.prepare(
+            `SELECT (SELECT COUNT(*) FROM users WHERE referred_by IS NOT NULL AND referred_by != '') AS referred,
+                    (SELECT COUNT(DISTINCT referred_by) FROM users WHERE referred_by IS NOT NULL AND referred_by != '') AS referrers,
+                    (SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE type IN (${REFERRER_EARNINGS}, 'referral_bonus')) AS paid`,
+          ).bind().first<{ referred: number; referrers: number; paid: number }>(),
+        ]);
+        return json({ success: true, top: top.results ?? [], recent: recent.results ?? [], totals: totals ?? { referred: 0, referrers: 0, paid: 0 } });
       }
 
       case "admin-stock-summary": {
@@ -1440,7 +1550,7 @@ async function handle(req: Request): Promise<Response> {
             count += changes(ranged
               ? await d.prepare("DELETE FROM claim_history WHERE COALESCE(claimed_at, created_at) >= ? AND COALESCE(claimed_at, created_at) <= ?").bind(from, to).run()
               : await d.prepare("DELETE FROM claim_history").bind().run());
-            if (!ranged) await d.prepare("DELETE FROM stats WHERE id LIKE 'leaderboard_%'").bind().run();
+            await purgeLeaderboardCache();
             break;
           }
           case "wallet":

@@ -2,7 +2,7 @@
 // icon rail) and the mobile drawer, so both always show the same menu.
 
 import { Fragment, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronsLeft, ChevronsRight, ExternalLink, Pin, PinOff, Search, Settings, X } from "lucide-react";
 import { isTab, type AdminNavItem, type AdminNavSection } from "./adminNav";
@@ -141,7 +141,7 @@ function MenuBody(props: AdminSidebarProps & { onNavigate?: () => void; autoFocu
 export function AdminSidebar(props: AdminSidebarProps & { collapsed: boolean; onToggleCollapsed: () => void }) {
   const { collapsed, onToggleCollapsed, sections, activeTab, onSelect, roleLabel } = props;
   return (
-    <aside className={`hidden md:flex flex-col shrink-0 border-r border-border/40 bg-card/30 backdrop-blur-sm transition-[width] duration-300 ${collapsed ? "w-16" : "w-64"}`}>
+    <aside className={`hidden md:flex flex-col shrink-0 border-r border-border/40 bg-card/40 backdrop-blur-xl transition-[width] duration-300 ${collapsed ? "w-16" : "w-64"}`}>
       <div className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-border/40">
         <div className="w-8 h-8 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"><Settings size={15} /></div>
         {!collapsed && (
@@ -173,35 +173,32 @@ export function AdminSidebar(props: AdminSidebarProps & { collapsed: boolean; on
   );
 }
 
-/** Mobile drawer (below md): slides in from the left, closes on select / Escape / backdrop. */
+/** Mobile drawer (below md): Radix dialog — portaled, focus-trapped, scroll-locked; closes on select / Escape / backdrop. */
 export function AdminMobileNav(props: AdminSidebarProps & { open: boolean; onClose: () => void }) {
   const { open, onClose, roleLabel } = props;
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
-  }, [open, onClose]);
-  if (!open) return null;
-  // Portaled above the site navbar (z-50): the route transition wrapper has a
-  // transform, which would otherwise trap position:fixed under it.
-  return createPortal(
-    <div className="md:hidden fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-label="เมนูแอดมิน">
-      <button type="button" aria-label="ปิดเมนู" onClick={onClose} className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200" />
-      <div className="absolute inset-y-0 left-0 w-[86vw] max-w-xs bg-card border-r border-border/40 flex flex-col shadow-2xl animate-in slide-in-from-left duration-300">
-        <div className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-border/40">
-          <div className="w-8 h-8 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"><Settings size={15} /></div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-foreground truncate">แผงควบคุม</p>
-            <p className="text-[10px] text-muted-foreground truncate">{roleLabel}</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="ปิดเมนู" className="w-8 h-8 rounded-lg hover:bg-muted/40 flex items-center justify-center text-muted-foreground"><X size={16} /></button>
-        </div>
-        <MenuBody {...props} onNavigate={onClose} />
-      </div>
-    </div>,
-    document.body,
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="md:hidden fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0">
+          <DialogPrimitive.Content
+            aria-label="เมนูแอดมิน"
+            className="absolute inset-y-0 left-0 w-[86vw] max-w-xs bg-card/95 backdrop-blur-xl border-r border-border/40 flex flex-col shadow-2xl duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:slide-in-from-left data-[state=closed]:slide-out-to-left focus:outline-none"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+          >
+            <DialogPrimitive.Title className="sr-only">เมนูแอดมิน</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="sr-only">เลือกหน้าที่ต้องการจัดการ</DialogPrimitive.Description>
+            <div className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-border/40">
+              <div className="w-8 h-8 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"><Settings size={15} /></div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-foreground truncate">แผงควบคุม</p>
+                <p className="text-[10px] text-muted-foreground truncate">{roleLabel}</p>
+              </div>
+              <button type="button" onClick={onClose} aria-label="ปิดเมนู" className="w-8 h-8 rounded-lg hover:bg-muted/40 flex items-center justify-center text-muted-foreground"><X size={16} /></button>
+            </div>
+            <MenuBody {...props} onNavigate={onClose} />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Overlay>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

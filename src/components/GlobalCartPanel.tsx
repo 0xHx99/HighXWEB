@@ -7,7 +7,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { useCart } from "@/contexts/CartContext";
 import { useNavigate } from "react-router-dom";
 import { Clock, Send, X, Image as ImageIcon, ShoppingCart, Trash2, Plus, MessageSquare, Package, Minus, AlertTriangle, CheckCircle, Tag, ToggleLeft, ToggleRight, Wallet, Zap, ShieldCheck } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { getMyClaims, getMyStats } from "@/lib/db";
 import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
@@ -18,6 +18,7 @@ import { notifyWalletChanged } from "@/lib/walletEvents";
 import { useNotifications } from "@/components/NotificationPanel";
 import { safeAddHistory, generateAttemptId } from "@/lib/walletLedger";
 import { freeClaimEmbed, keyStockActivityEmbed } from "@/lib/webhookTemplates";
+import { bundleDiscountFor, unitPriceFor } from "../../server/_shared/pricing";
 
 const GlobalCartPanel = () => {
   const { user, profile } = useAuth();
@@ -92,51 +93,18 @@ const GlobalCartPanel = () => {
     cartUpdateQuantity(itemId, delta, maxPC, maxPU, availableCounts, claimedCount);
   };
 
-  const getEffectivePrice = (dur: ProductDuration, product?: Product) => {
-    if (canFreeClaim) return 0;
-    const disc = settings.discount;
-    let basePrice = dur.price || 0;
-    if (isReseller && dur.resellerPrice !== undefined && dur.resellerPrice !== null) basePrice = dur.resellerPrice;
-    if (disc?.enabled && product) {
-      if (isReseller && disc.resellerGlobalPercent > 0) {
-        const isApplied = disc.resellerApplyTo === "all" || disc.resellerSelectedProductIds?.includes(product.id);
-        if (isApplied) basePrice = Math.round(basePrice * (1 - disc.resellerGlobalPercent / 100));
-      } else if (!isReseller && disc.globalPercent > 0) {
-        const isApplied = disc.applyTo === "all" || disc.selectedProductIds?.includes(product.id);
-        if (isApplied) basePrice = Math.round(basePrice * (1 - disc.globalPercent / 100));
-      }
-    }
-    // Apply VIP tier discount
-    if (!isReseller && settings.vipTiers?.enabled && totalSpend > 0) {
-      const currentTier = [...(settings.vipTiers.tiers || [])].sort((a, b) => b.minSpend - a.minSpend).find(t => totalSpend >= t.minSpend);
-      if (currentTier && currentTier.discountPercent > 0) {
-        basePrice = Math.round(basePrice * (1 - currentTier.discountPercent / 100));
-      }
-    }
-    // Apply per-user discount rules (set by admin in Discount tab)
-    if (user && product) {
-      const rules = (settings.userDiscounts || []).filter(r =>
-        r.enabled && r.userId === user.uid && (r.applyTo === "all" || r.productIds.includes(product.id))
-      );
-      for (const r of rules) {
-        if (r.type === "percent") basePrice = Math.round(basePrice * (1 - Math.min(100, r.value) / 100));
-        else basePrice = Math.max(0, basePrice - r.value);
-      }
-    }
-    return basePrice;
-  };
+  // Same functions checkout prices with (server/_shared/pricing.ts).
+  const getEffectivePrice = (dur: ProductDuration, product?: Product) =>
+    unitPriceFor(settings, product, dur, { free: canFreeClaim, isReseller, uid: user?.uid, totalSpend });
 
   const totalCartPriceBeforeBundle = cart.reduce((sum, c) => sum + getEffectivePrice(c.duration, c.product) * c.quantity, 0);
 
-  // Bundle discount: apply when ALL required products of an enabled bundle are in cart
-  const cartProductIds = new Set(cart.map(c => c.product.id));
-  const activeBundles = (settings.bundleDiscounts || []).filter(b =>
-    b.enabled && b.requiredProductIds.length >= 2 && b.requiredProductIds.every(pid => cartProductIds.has(pid))
+  // Bundle discount: when every required product of an enabled bundle is in the cart
+  const cartProductIds = new Set(cart.map((c) => c.product.id));
+  const activeBundles = (settings.bundleDiscounts || []).filter((b) =>
+    b.enabled && b.requiredProductIds.length >= 2 && b.requiredProductIds.every((pid) => cartProductIds.has(pid)),
   );
-  const bundleDiscount = activeBundles.reduce((sum, b) => {
-    if (b.type === "percent") return sum + Math.round(totalCartPriceBeforeBundle * b.value / 100);
-    return sum + b.value;
-  }, 0);
+  const bundleDiscount = canFreeClaim ? 0 : bundleDiscountFor(settings, cartProductIds, totalCartPriceBeforeBundle);
   const totalCartPriceBeforeCoupon = Math.max(0, totalCartPriceBeforeBundle - bundleDiscount);
 
   // Coupon discount calculation
@@ -701,12 +669,14 @@ const GlobalCartPanel = () => {
       {/* Purchase Confirmation Dialog */}
       {showConfirmDialog && createPortal(
         <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
-          <DialogContent className="max-w-sm !rounded-2xl z-[10001]">
+          {/* Above the cart panel (z-9999): the overlay is the layer now that it contains the dialog. */}
+          <DialogContent overlayClassName="z-[10001]" className="max-w-sm !rounded-2xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base">
                 <ShieldCheck size={18} className="text-primary" />
                 {canFreeClaim ? "ยืนยันการกดคีย์" : "ยืนยันการซื้อ"}
               </DialogTitle>
+              <DialogDescription className="sr-only">ตรวจสอบรายการและยอดชำระก่อนยืนยัน</DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
               <div className="p-3 rounded-xl bg-muted/10 border border-border/15 space-y-1.5">

@@ -29,8 +29,9 @@ describe("admin nav registry", () => {
     for (const i of allItems.filter((x) => !isTab(x))) expect(i.href).toMatch(/^\/[a-z]/);
   });
 
-  it("covers the seven requested sections", () => {
-    expect(ADMIN_NAV.map((s) => s.id)).toEqual(["overview", "shop", "finance", "users", "links", "system", "data"]);
+  it("covers the requested sections, promotions grouped in their own", () => {
+    expect(ADMIN_NAV.map((s) => s.id)).toEqual(["overview", "shop", "promotions", "finance", "users", "links", "system", "data"]);
+    expect(ADMIN_NAV.find((s) => s.id === "promotions")!.items.map((i) => i.id)).toEqual(["discount", "coupons", "viptier", "referral", "leaderboard"]);
   });
 });
 

@@ -7,7 +7,7 @@ import logo from "@/assets/logo.png";
 import { LogIn, UserPlus, ArrowLeft, Mail, KeyRound, RefreshCw, CheckCircle, Gift, Link2, ScrollText } from "lucide-react";
 import { checkRateLimit, formatRetryTime, resetRateLimit } from "@/lib/rateLimiter";
 import { applyReferral } from "@/lib/db";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 
 const LoginPage = () => {
   const location = useLocation();
@@ -343,6 +343,7 @@ const LoginPage = () => {
               <ScrollText size={18} className="text-primary" />
               ข้อตกลงการใช้บริการ
             </DialogTitle>
+            <DialogDescription className="sr-only">อ่านและยอมรับข้อตกลงก่อนดำเนินการต่อ</DialogDescription>
           </DialogHeader>
           <div className="flex-1 overflow-y-auto pr-1 -mr-1">
             <div className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed p-3 rounded-xl bg-muted/10 border border-border/15 max-h-[40vh] overflow-y-auto">

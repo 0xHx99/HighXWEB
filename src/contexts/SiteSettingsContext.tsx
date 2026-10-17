@@ -103,14 +103,24 @@ export interface GiftCode {
   expiresAt?: string;
 }
 
+/** Which products a store-wide discount covers. "categories" includes sub-categories. */
+export type DiscountScope = "all" | "selected" | "categories";
+
 export interface DiscountSettings {
   enabled: boolean;
+  /** "percent" (default) uses globalPercent; "fixed" takes globalAmount baht off each item. */
+  globalType?: "percent" | "fixed";
   globalPercent: number;
-  resellerGlobalPercent: number;
-  applyTo: "all" | "selected";
+  globalAmount?: number;
+  applyTo: DiscountScope;
   selectedProductIds: string[];
-  resellerApplyTo: "all" | "selected";
+  selectedCategoryIds?: string[];
+  resellerGlobalType?: "percent" | "fixed";
+  resellerGlobalPercent: number;
+  resellerGlobalAmount?: number;
+  resellerApplyTo: DiscountScope;
   resellerSelectedProductIds: string[];
+  resellerSelectedCategoryIds?: string[];
 }
 
 export interface Coupon {
@@ -559,7 +569,8 @@ interface SiteSettings {
 
 interface SiteSettingsContextType {
   settings: SiteSettings;
-  updateSettings: (newSettings: Partial<SiteSettings>) => void;
+  /** Resolves false when the save failed (the local copy is still updated). */
+  updateSettings: (newSettings: Partial<SiteSettings>) => Promise<boolean>;
   loading: boolean;
   /** Live preview override (does not persist). Pass null to clear. */
   setLivePreview: (patch: Partial<SiteSettings> | null) => void;
@@ -862,7 +873,7 @@ export const SITE_SETTINGS_DEFAULTS = defaultSettings;
 
 const SiteSettingsContext = createContext<SiteSettingsContextType>({
   settings: defaultSettings,
-  updateSettings: () => {},
+  updateSettings: async () => false,
   loading: true,
   setLivePreview: () => {},
   isLivePreviewing: false,
@@ -1108,8 +1119,10 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       // so the server keeps its stored values instead of our defaults.
       const payload = hasPrivateRef.current ? merged : withoutPrivateSettings(merged as Record<string, unknown>);
       await saveSettings(payload as Record<string, any>, token);
+      return true;
     } catch (err) {
       console.error("Failed to save settings:", err);
+      return false;
     }
   };
 

@@ -5,7 +5,7 @@
 // checked with the same role sets the API enforces (lib/adminAccess.ts).
 // Every hook runs before the auth/permission early returns (Rules of Hooks).
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -28,6 +28,31 @@ const readJson = <T,>(key: string, fallback: T): T => {
 const writeJson = (key: string, value: unknown) => {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not persisted */ }
 };
+
+/**
+ * Sizes the admin shell to exactly the viewport below the site navbar (and the
+ * announcement bar, when shown), so the page itself never scrolls: only the
+ * menu and the content pane do. A page-level scrollbar used to appear (the
+ * shell assumed a 4rem navbar and the footer sat underneath), and scrolling
+ * it shrank the sticky navbar, which shifted the whole panel.
+ */
+function useFillViewport(ref: RefObject<HTMLElement>, active: boolean) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!active || !el) return;
+    const fit = () => {
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      el.style.height = `${Math.max(360, window.innerHeight - top)}px`;
+    };
+    fit();
+    window.scrollTo(0, 0);
+    const ro = new ResizeObserver(fit);
+    // Whatever sits above <main> (navbar, announcement bar) can change height.
+    for (let s = el.closest("main")?.previousElementSibling; s; s = s.previousElementSibling) ro.observe(s);
+    window.addEventListener("resize", fit);
+    return () => { ro.disconnect(); window.removeEventListener("resize", fit); };
+  }, [ref, active]);
+}
 
 const AdminPage = () => {
   const { user, profile, loading: authLoading } = useAuth();
@@ -62,6 +87,7 @@ const AdminPage = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [slideDir, setSlideDir] = useState<"left" | "right" | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
 
   const filteredSections = useMemo(() => searchNav(sections, query), [sections, query]);
 
@@ -118,6 +144,8 @@ const AdminPage = () => {
   useEffect(() => { if (isAdmin && user && activeTab === "users") loadUsers(); }, [isAdmin, user, activeTab, loadUsers]);
 
   useEffect(() => { contentRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }, [activeTab]);
+  const shellVisible = !authLoading && !!user && !!profile && hasLevel(role, "linkEditor") && tabItems.length > 0;
+  useFillViewport(shellRef, shellVisible);
   useDailySummaryScheduler(settings, updateSettings);
 
   // Swipe between in-page tabs on touch screens.
@@ -128,13 +156,16 @@ const AdminPage = () => {
   }, [tabItems, activeTab, openTab]);
   const { onTouchStart, onTouchEnd } = useSwipeNavigation({ onSwipeLeft: () => swipe("left"), onSwipeRight: () => swipe("right") });
 
-  const handleSave = useCallback((overrideForm?: unknown) => {
-    if (settingsLoading || !formReady) { toast.error("ยังโหลดค่าระบบไม่เสร็จ กรุณารอสักครู่"); return; }
+  /** Saves the form (or `overrideForm`, for editors that commit straight away). Resolves to whether it saved. */
+  const handleSave = useCallback(async (overrideForm?: unknown): Promise<boolean> => {
+    if (settingsLoading || !formReady) { toast.error("ยังโหลดค่าระบบไม่เสร็จ กรุณารอสักครู่"); return false; }
     const isForm = overrideForm && typeof overrideForm === "object" && !("nativeEvent" in (overrideForm as object));
-    updateSettings(isForm ? (overrideForm as typeof form) : form);
+    const ok = await updateSettings(isForm ? (overrideForm as typeof form) : form);
+    if (!ok) { toast.error("บันทึกไม่สำเร็จ — ตรวจสอบการเชื่อมต่อหรือเข้าสู่ระบบใหม่"); return false; }
     setSaved(true);
     toast.success("บันทึกสำเร็จ!");
     setTimeout(() => setSaved(false), 2000);
+    return true;
   }, [settingsLoading, formReady, updateSettings, form]);
 
   // ── Early returns: AFTER every hook ──
@@ -153,7 +184,7 @@ const AdminPage = () => {
   };
 
   return (
-    <div className="relative z-10 h-[calc(100dvh-4rem)] overflow-hidden flex">
+    <div ref={shellRef} className="relative z-10 h-[calc(100dvh-5rem)] overflow-hidden flex">
       <AdminSidebar {...navProps} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
       <AdminMobileNav {...navProps} open={mobileOpen} onClose={closeMobile} />
 
@@ -221,11 +252,13 @@ const AdminPage = () => {
 
         <div ref={contentRef} className="flex-1 overflow-y-auto overflow-x-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="max-w-6xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 pb-24 md:pb-8">
+            {/* Opacity only: a transform here would become the containing block
+                for any position:fixed descendant and pull it off-centre. */}
             <motion.div
               key={activeTab}
-              initial={{ opacity: 0, x: slideDir === "left" ? 60 : slideDir === "right" ? -60 : 0, y: slideDir ? 0 : 8 }}
-              animate={{ opacity: 1, x: 0, y: 0 }}
-              transition={{ duration: 0.18, ease: "easeOut" }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: slideDir ? 0.12 : 0.18, ease: "easeOut" }}
               onAnimationComplete={() => setSlideDir(null)}
             >
               <ErrorBoundary compact resetKey={activeTab} label={activeItem?.label}>

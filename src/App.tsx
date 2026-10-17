@@ -140,6 +140,8 @@ const PerformanceBackdrops = () => {
 const AnimatedRoutes = () => {
   const location = useLocation();
   const isLinkView = location.pathname.startsWith("/l/");
+  // /admin is an app shell that fills the viewport (see AdminPage); no footer under it.
+  const isAdminShell = location.pathname === "/admin";
   return (
     <>
       {!isLinkView && <Navbar />}
@@ -196,7 +198,7 @@ const AnimatedRoutes = () => {
         </ErrorBoundary>
         </Suspense>
       </main>
-      {!isLinkView && <Footer />}
+      {!isLinkView && !isAdminShell && <Footer />}
     </>
   );
 };

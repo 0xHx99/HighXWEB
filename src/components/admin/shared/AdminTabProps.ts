@@ -7,7 +7,8 @@ import { UserProfile, UserRole } from "@/contexts/AuthContext";
 export interface AdminTabProps {
   form: any;
   setForm: (form: any) => void;
-  handleSave: () => void;
+  /** Saves the form, or `overrideForm` for editors that commit straight away; resolves false on failure. */
+  handleSave: (overrideForm?: unknown) => Promise<boolean> | void;
 }
 
 /**

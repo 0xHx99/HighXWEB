@@ -20,12 +20,18 @@ export interface CreditInput {
   description: string;
   meta?: Record<string, unknown>;
   history?: Record<string, unknown>;
+  /**
+   * More statements for the same transaction (e.g. a gift code's redemption
+   * row + guard). They may insert checkout_guards rows keyed by the ledger id;
+   * a failed guard rolls the credit back and returns LIMIT_REACHED.
+   */
+  extra?: (ledgerId: string, now: string) => unknown[];
 }
 
 export type CreditResult =
   // code?: never keeps `result.code` readable under non-strict configs (the app tsconfig type-checks server code imported by tests).
   | { ok: true; balanceBefore: number; balanceAfter: number; ledgerId: string; code?: never }
-  | { ok: false; code: "DUPLICATE_REF" | "BAD_AMOUNT" | "BUSY" };
+  | { ok: false; code: "DUPLICATE_REF" | "BAD_AMOUNT" | "BUSY" | "LIMIT_REACHED" };
 
 export const guardId = (ref: string) => String(ref).replace(/[\/#?\[\]*`.]/g, "_").slice(0, 400);
 
@@ -73,12 +79,16 @@ export async function creditWallet(input: CreditInput): Promise<CreditResult> {
   ).bind(newId(), input.uid, input.type, input.gross ?? input.amount, input.amount,
     input.refId, ledgerId, JSON.stringify(input.history ?? {}), now);
 
+  const extra = input.extra?.(ledgerId, now) ?? [];
+  const cleanup = extra.length ? [db.prepare("DELETE FROM checkout_guards WHERE order_id = ?").bind(ledgerId)] : [];
+
   try {
-    await db.batch([walletStmt, ledgerStmt, slipStmt, histStmt]);
+    await db.batch([walletStmt, ledgerStmt, slipStmt, histStmt, ...extra, ...cleanup]);
   } catch (e: any) {
     if (String(e?.message).includes("UNIQUE constraint failed: processed_slips")) {
       return { ok: false, code: "DUPLICATE_REF" };
     }
+    if (extra.length && /CHECK constraint failed/i.test(String(e?.message))) return { ok: false, code: "LIMIT_REACHED" };
     throw e;
   }
 

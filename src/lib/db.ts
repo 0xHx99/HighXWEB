@@ -815,3 +815,50 @@ export async function ownerSettingsUndoRestore(): Promise<void> {
   const res = await dbFetch<{ success: boolean }>("owner-settings-undo-restore", {});
   if (!res.success) throw new Error("undo failed");
 }
+
+// ── Promotions (admin reports) ────────────────────────────────────────────────
+
+export interface PromoUsageStat { count: number; amount: number; users: number; last: string | null }
+export type PromoKind = "coupon" | "giftcode";
+
+/** Redemptions per coupon / gift code id since migration 0009 (add each promo's legacy usedCount). */
+export async function adminPromoUsage(): Promise<Record<PromoKind, Record<string, PromoUsageStat>>> {
+  const res = await dbFetch<{ coupon: Record<string, PromoUsageStat>; giftcode: Record<string, PromoUsageStat> }>("admin-promo-usage", {});
+  return { coupon: res.coupon ?? {}, giftcode: res.giftcode ?? {} };
+}
+
+export interface PromoRedemption {
+  id: string; kind: PromoKind; promoId: string; code: string; userId: string; userEmail: string | null; userName: string | null;
+  orderId: string | null; amount: number; createdAt: string;
+}
+
+export async function adminPromoRedemptions(opts: { kind?: PromoKind; promoId?: string; search?: string; page?: number; limit?: number } = {}): Promise<{ rows: PromoRedemption[]; total: number }> {
+  const res = await dbFetch<{ rows: Row[]; total: number }>("admin-promo-redemptions", opts);
+  return { rows: camelRows<PromoRedemption>(res.rows).map((r) => ({ ...r, amount: Number(r.amount) || 0 })), total: Number(res.total) || 0 };
+}
+
+export interface SpenderRow { uid: string; spent: number; orders: number; last: string | null; email: string | null; displayName: string | null; role: string | null }
+
+/** Lifetime purchase spend per buyer — the VIP tier input. */
+export async function adminVipSummary(): Promise<{ users: SpenderRow[]; totalUsers: number }> {
+  const res = await dbFetch<{ users: Row[]; totalUsers: number }>("admin-vip-summary", {});
+  return {
+    users: camelRows<SpenderRow>(res.users).map((u) => ({ ...u, spent: Number(u.spent) || 0, orders: Number(u.orders) || 0 })),
+    totalUsers: Number(res.totalUsers) || 0,
+  };
+}
+
+export interface ReferrerRow { uid: string; referrals: number; earned: number; last: string | null; email: string | null; displayName: string | null }
+export interface ReferralRewardRow {
+  id: string; referrerId: string; refereeId: string; amount: number; type: string; createdAt: string;
+  referrerEmail: string | null; referrerName: string | null; refereeEmail: string | null; refereeName: string | null;
+}
+
+export async function adminReferralSummary(): Promise<{ top: ReferrerRow[]; recent: ReferralRewardRow[]; totals: { referred: number; referrers: number; paid: number } }> {
+  const res = await dbFetch<{ top: Row[]; recent: Row[]; totals: { referred: number; referrers: number; paid: number } }>("admin-referral-summary", {});
+  return {
+    top: camelRows<ReferrerRow>(res.top).map((r) => ({ ...r, referrals: Number(r.referrals) || 0, earned: Number(r.earned) || 0 })),
+    recent: camelRows<ReferralRewardRow>(res.recent).map((r) => ({ ...r, amount: Number(r.amount) || 0 })),
+    totals: { referred: Number(res.totals?.referred) || 0, referrers: Number(res.totals?.referrers) || 0, paid: Number(res.totals?.paid) || 0 },
+  };
+}

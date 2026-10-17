@@ -13,6 +13,7 @@ import PageBreadcrumb from "@/components/PageBreadcrumb";
 import StoreSkeleton from "@/components/StoreSkeleton";
 import { getMyClaims } from "@/lib/db";
 import { cachedQuery } from "@/lib/queryCache";
+import { catalogUnitPrice } from "../../server/_shared/pricing";
 
 const StorePage = () => {
   const { user, profile } = useAuth();
@@ -209,22 +210,8 @@ const StorePage = () => {
 
 
 
-  const getEffectivePrice = (dur: ProductDuration, product?: Product) => {
-    if (canFreeClaim) return 0;
-    const disc = settings.discount;
-    let basePrice = dur.price || 0;
-    if (isReseller && dur.resellerPrice !== undefined && dur.resellerPrice !== null) basePrice = dur.resellerPrice;
-    if (disc?.enabled && product) {
-      if (isReseller && disc.resellerGlobalPercent > 0) {
-        const isApplied = disc.resellerApplyTo === "all" || disc.resellerSelectedProductIds?.includes(product.id);
-        if (isApplied) return Math.round(basePrice * (1 - disc.resellerGlobalPercent / 100));
-      } else if (!isReseller && disc.globalPercent > 0) {
-        const isApplied = disc.applyTo === "all" || disc.selectedProductIds?.includes(product.id);
-        if (isApplied) return Math.round(basePrice * (1 - disc.globalPercent / 100));
-      }
-    }
-    return basePrice;
-  };
+  // Store-wide discount via the same function checkout uses (server/_shared/pricing.ts).
+  const getEffectivePrice = (dur: ProductDuration, product?: Product) => catalogUnitPrice(settings, product, dur, { free: canFreeClaim, isReseller });
 
   return (
     <div ref={pageRef} className={`relative z-10 ${maxWidthClass()} mx-auto px-4 sm:px-6 py-6 scroll-mt-24`}>
