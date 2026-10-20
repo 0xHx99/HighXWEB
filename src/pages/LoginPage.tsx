@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
@@ -9,12 +9,82 @@ import { checkRateLimit, formatRetryTime, resetRateLimit } from "@/lib/rateLimit
 import { applyReferral } from "@/lib/db";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 
+type EmailAction = "verify" | "signin" | "reset";
+const EMAIL_ACTIONS: readonly string[] = ["verify", "signin", "reset"];
+
+/** Landing for links in emails: /login?mode=verify|signin|reset&token=… (server/_shared/mailer.ts authLink). */
+const EmailActionCard = ({ action, token }: { action: EmailAction; token: string }) => {
+  const { confirmEmail, completeEmailLink, setNewPassword } = useAuth();
+  const [state, setState] = useState<"working" | "form" | "done" | "error">(action === "reset" ? "form" : "working");
+  const [message, setMessage] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const started = useRef(false);
+
+  useEffect(() => {
+    // Tokens are single-use: never send one twice (StrictMode runs effects twice in dev).
+    if (action === "reset" || started.current) return;
+    started.current = true;
+    (action === "verify" ? confirmEmail(token) : completeEmailLink(token))
+      .then(() => setState("done"))
+      .catch((e: Error) => { setMessage(e?.message || ""); setState("error"); });
+  }, [action, token, confirmEmail, completeEmailLink]);
+
+  const submitReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password.length < 6) { setMessage("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร"); return; }
+    if (password !== confirmPassword) { setMessage("รหัสผ่านไม่ตรงกัน"); return; }
+    setState("working"); setMessage("");
+    try { await setNewPassword(token, password); setState("done"); }
+    catch (err) { setMessage((err as Error)?.message || ""); setState("error"); }
+  };
+
+  const title = action === "verify" ? "ยืนยันอีเมล" : action === "signin" ? "เข้าสู่ระบบด้วยลิงก์" : "ตั้งรหัสผ่านใหม่";
+  const doneText = action === "verify" ? "ยืนยันอีเมลสำเร็จ! เริ่มใช้งานได้เลย" : action === "signin" ? "เข้าสู่ระบบสำเร็จ" : "ตั้งรหัสผ่านใหม่สำเร็จ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่";
+  const inputCls = "input-glass w-full px-4 py-3 text-xs";
+
+  return (
+    <div className="relative z-10 min-h-[80vh] flex items-center justify-center px-4">
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="glass-card w-full max-w-sm !rounded-2xl text-center space-y-4">
+        <div>
+          {action === "reset" ? <KeyRound size={40} className="mx-auto text-primary mb-3" /> : <Mail size={40} className="mx-auto text-primary mb-3" />}
+          <h1 className="text-xl font-bold gradient-text">{title}</h1>
+        </div>
+        {state === "working" && <p className="text-xs text-muted-foreground flex items-center justify-center gap-2"><RefreshCw size={13} className="animate-spin" /> กำลังดำเนินการ...</p>}
+        {state === "form" && (
+          <form onSubmit={submitReset} className="space-y-3 text-left">
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)" autoComplete="new-password" required />
+            <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className={inputCls} placeholder="ยืนยันรหัสผ่านใหม่" autoComplete="new-password" required />
+            {message && <div className="bg-destructive/10 text-destructive border border-destructive/20 rounded-xl px-3 py-2 text-xs">{message}</div>}
+            <button type="submit" className="btn-gradient w-full py-3 text-xs flex items-center justify-center gap-2"><KeyRound size={15} /> บันทึกรหัสผ่านใหม่</button>
+          </form>
+        )}
+        {state === "done" && <div className="bg-success/10 text-foreground border border-success/20 rounded-xl px-3 py-2 text-xs flex items-start gap-1.5 text-left"><CheckCircle size={13} className="shrink-0 mt-0.5 text-success" />{doneText}</div>}
+        {state === "error" && (
+          <div className="bg-destructive/10 text-destructive border border-destructive/20 rounded-xl px-3 py-2 text-xs text-left">
+            ลิงก์ไม่ถูกต้องหรือหมดอายุแล้ว กรุณาขอลิงก์ใหม่อีกครั้ง{message ? ` (${message})` : ""}
+          </div>
+        )}
+        {state !== "working" && state !== "form" && (
+          <Link to={action === "reset" || state === "error" ? "/login" : "/"} replace className="btn-glass w-full py-3 text-xs flex items-center justify-center gap-2">
+            <ArrowLeft size={15} /> {action === "reset" || state === "error" ? "ไปหน้าเข้าสู่ระบบ" : "ไปหน้าแรก"}
+          </Link>
+        )}
+      </motion.div>
+    </div>
+  );
+};
+
 const LoginPage = () => {
   const location = useLocation();
   const redirectTo = (location.state as any)?.from?.pathname || "/";
   const { user, loading: authLoading, login, register, resetPassword, resendVerification, sendEmailLink, signInWithGoogle, isEmailVerified, logout } = useAuth();
   const { settings } = useSiteSettings();
-  const initialMode = new URLSearchParams(location.search).get("mode") === "signup" ? "register" : "login";
+  const query = new URLSearchParams(location.search);
+  const linkAction = query.get("mode") || "";
+  const linkToken = query.get("token") || "";
+  const [resendState, setResendState] = useState<{ busy: boolean; note: string; ok: boolean }>({ busy: false, note: "", ok: false });
+  const initialMode = query.get("mode") === "signup" ? "register" : "login";
   const [mode, setMode] = useState<"login" | "register" | "forgot" | "verify" | "emaillink">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,6 +100,10 @@ const LoginPage = () => {
 
   if (authLoading) return <div className="min-h-[80vh] flex items-center justify-center"><p className="text-muted-foreground text-sm">กำลังโหลด...</p></div>;
 
+  // Email links come first: a verification link must work for the unverified
+  // user who is signed in (they used to be stuck on the "verify" screen).
+  if (linkToken && EMAIL_ACTIONS.includes(linkAction)) return <EmailActionCard action={linkAction as EmailAction} token={linkToken} />;
+
   // Block unverified users - show verify screen
   if (user && !isEmailVerified) {
     return (
@@ -42,14 +116,24 @@ const LoginPage = () => {
           </div>
           <div className="space-y-3">
             <button
+              disabled={resendState.busy}
               onClick={async () => {
-                try { await resendVerification(); }
-                catch (err) { const { logError } = await import("@/lib/errorLogger"); logError("LoginPage.resendVerification", err, "warn"); }
+                setResendState({ busy: true, note: "", ok: false });
+                try {
+                  await resendVerification();
+                  setResendState({ busy: false, note: "ส่งอีเมลยืนยันแล้ว กรุณาตรวจสอบกล่องจดหมาย (รวมถึง Spam)", ok: true });
+                } catch (err) {
+                  const { logError } = await import("@/lib/errorLogger"); logError("LoginPage.resendVerification", err, "warn");
+                  setResendState({ busy: false, note: (err as Error)?.message || "ส่งอีเมลไม่สำเร็จ กรุณาลองใหม่", ok: false });
+                }
               }}
-              className="btn-gradient w-full py-3 text-xs flex items-center justify-center gap-2"
+              className="btn-gradient w-full py-3 text-xs flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              <RefreshCw size={15} /> ส่งอีเมลยืนยันอีกครั้ง
+              <RefreshCw size={15} className={resendState.busy ? "animate-spin" : ""} /> ส่งอีเมลยืนยันอีกครั้ง
             </button>
+            {resendState.note && (
+              <div className={`rounded-xl px-3 py-2 text-xs border ${resendState.ok ? "bg-success/10 border-success/20 text-foreground" : "bg-destructive/10 border-destructive/20 text-destructive"}`}>{resendState.note}</div>
+            )}
             <button onClick={logout} className="btn-glass w-full py-3 text-xs flex items-center justify-center gap-2">
               <ArrowLeft size={15} /> ออกจากระบบ
             </button>
@@ -150,7 +234,7 @@ const LoginPage = () => {
     catch (err: any) {
       if (err.code === "auth/user-not-found") setError("ไม่พบบัญชีที่ใช้อีเมลนี้");
       else if (err.code === "auth/too-many-requests") setError("ส่งคำขอมากเกินไป กรุณารอสักครู่");
-      else setError("เกิดข้อผิดพลาด กรุณาลองใหม่");
+      else setError(err?.message || "เกิดข้อผิดพลาด กรุณาลองใหม่");
     } finally { setLoading(false); }
   };
 
@@ -313,7 +397,7 @@ const LoginPage = () => {
               console.error("Email link error:", err);
               if (err.code === "auth/invalid-email") setError("รูปแบบอีเมลไม่ถูกต้อง");
               else if (err.code === "auth/too-many-requests") setError("ส่งคำขอมากเกินไป กรุณารอสักครู่");
-              else setError("เกิดข้อผิดพลาด กรุณาลองใหม่");
+              else setError(err?.message || "เกิดข้อผิดพลาด กรุณาลองใหม่");
             } finally { setLoading(false); }
           }} className="space-y-4">
             <div>

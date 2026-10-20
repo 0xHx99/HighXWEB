@@ -3,7 +3,18 @@
 import { verifyJwtRequest, verifyLiveCaller, getCallerRole, corsHeaders } from "./_shared/jwtAuth.ts";
 import { creditWallet } from "./_shared/wallet.ts";
 import { getDoc, setDoc, patchDoc } from "./_shared/d1.ts";
+import { getBindings } from "./_shared/runtime.ts";
 import { loadStoredProviderConfig, saveStoredProviderConfig, type ProviderCreds } from "./_shared/providerConfig.ts";
+
+/**
+ * A QR session is held open for this long. The customer usually leaves for a
+ * banking app; the session stays `pending` (and its QR reusable) until it is
+ * paid, cancelled, or this window passes — then the status poll, the cron
+ * sweep or a late webhook settles it.
+ */
+export const QR_HOLD_MS = 15 * 60 * 1000;
+/** Upstream status checks the cron sweep may spend per run (PlernPay allows ~30/min). */
+const SWEEP_UPSTREAM_LIMIT = 20;
 
 
 // Provider credentials live in D1 secure_config (was Supabase Postgres).
@@ -91,7 +102,7 @@ async function createPlernPay(input: CreateInput): Promise<CreateOutput> {
   return {
     reference: ref,
     qrPayload: qrCode,
-    expiresAt: data.expires_at || data.expireAt || data.expiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    expiresAt: data.expires_at || data.expireAt || data.expiresAt || new Date(Date.now() + QR_HOLD_MS).toISOString(),
     providerRef: ref,
   };
 }
@@ -100,14 +111,14 @@ async function createRDCW(input: CreateInput): Promise<CreateOutput> {
   const cfg = await getProviderConfig();
   if (!cfg.rdcw?.clientId || !cfg.rdcw?.clientSecret) throw new Error('RDCW credentials ไม่ได้ตั้งค่า');
   if (!input.promptpayTarget) throw new Error('RDCW QR mode ต้องการ PromptPay target');
-  const reference = `RD${Date.now()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-  return { reference, qrPayload: generatePromptPayQR(input.promptpayTarget, input.amount), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };
+  const reference = `RD${Date.now()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+  return { reference, qrPayload: generatePromptPayQR(input.promptpayTarget, input.amount), expiresAt: new Date(Date.now() + QR_HOLD_MS).toISOString() };
 }
 
 async function createPromptPay(input: CreateInput): Promise<CreateOutput> {
   if (!input.promptpayTarget) throw new Error('PromptPay mode ต้องการ promptpayTarget (เลขบัญชี/เบอร์โทร)');
-  const reference = `QR${Date.now()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-  return { reference, qrPayload: generatePromptPayQR(input.promptpayTarget, input.amount), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };
+  const reference = `QR${Date.now()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+  return { reference, qrPayload: generatePromptPayQR(input.promptpayTarget, input.amount), expiresAt: new Date(Date.now() + QR_HOLD_MS).toISOString() };
 }
 
 // In-memory cache of PlernPay status per ref to avoid hitting their 30 req/min limit.
@@ -137,6 +148,82 @@ async function statusPlernPay(providerRef: string | undefined): Promise<'pending
     plernpayStatusCache.set(providerRef, { value: result, exp: Date.now() + ttl });
     return result;
   } catch { return 'pending'; }
+}
+
+// ─────────── Session lifecycle ───────────
+type Session = Record<string, unknown>;
+type SessionStatus = 'pending' | 'paid' | 'expired' | 'failed' | 'cancelled';
+
+const isPastHold = (s: Session, now = Date.now()) => !!s.expires_at && new Date(String(s.expires_at)).getTime() < now;
+const canCheckUpstream = (s: Session) => s.provider === 'plernpay' && !!s.provider_ref;
+
+/**
+ * Bring a session's status up to date and persist any change. A payment made
+ * just before the window closed may only be confirmed upstream afterwards, so
+ * an expired PlernPay session is asked about once more before it is closed —
+ * that late confirmation used to be lost. `closeAs` is the status a session
+ * that is still unpaid gets ('expired' past its window, 'cancelled' on cancel).
+ */
+async function settleSession(s: Session, closeAs?: 'expired' | 'cancelled'): Promise<SessionStatus> {
+  const reference = String(s.id);
+  const current = String(s.status || 'pending') as SessionStatus;
+  if (current === 'paid') return 'paid';
+  // Closed sessions are re-checked only when a provider can still confirm them.
+  if (current !== 'pending' && !canCheckUpstream(s)) return current;
+  const target = closeAs ?? (current === 'pending' && isPastHold(s) ? 'expired' : undefined);
+  const live = canCheckUpstream(s) ? await statusPlernPay(String(s.provider_ref)) : 'pending';
+  let next: SessionStatus = current;
+  if (live === 'paid') next = 'paid';
+  else if (live !== 'pending' && current === 'pending') next = live;
+  else if (target && current === 'pending') next = target;
+  if (next !== current) {
+    await patchDoc('qr_top_up_sessions', reference, { status: next, paid_at: next === 'paid' ? new Date().toISOString() : null });
+    s.status = next;
+  }
+  return next;
+}
+
+/** Credit a paid session's wallet exactly once (ref qr_<reference> makes it idempotent). */
+async function creditSession(s: Session): Promise<{ ok: boolean; alreadyCredited?: boolean; amount?: number; balanceAfter?: number; code?: string }> {
+  const reference = String(s.id);
+  if (Number(s.credited) === 1) return { ok: true, alreadyCredited: true };
+  const amount = Number(s.amount) || 0;
+  const credited = await creditWallet({
+    uid: String(s.user_id), amount, type: 'topup_qr', method: 'qr',
+    refId: `qr_${reference}`, description: `เติมเงิน QR (Ref: ${reference})`,
+    meta: { reference, provider: s.provider },
+    history: { provider: s.provider },
+  });
+  if (!credited.ok && credited.code !== 'DUPLICATE_REF') return { ok: false, code: credited.code };
+  await patchDoc('qr_top_up_sessions', reference, { credited: 1, credited_at: new Date().toISOString() });
+  s.credited = 1;
+  if (!credited.ok) return { ok: true, alreadyCredited: true };
+  return { ok: true, amount, balanceAfter: credited.balanceAfter };
+}
+
+/**
+ * Cron sweep: close pending sessions whose window has passed. Sessions that
+ * only exist locally are expired in one UPDATE; PlernPay ones are asked
+ * upstream first (capped per run) and credited if they were paid.
+ */
+async function sweepExpired(): Promise<{ expired: number; paid: number; checked: number }> {
+  const db = getBindings().DB!;
+  const nowIso = new Date().toISOString();
+  const local = await db.prepare(
+    `UPDATE qr_top_up_sessions SET status = 'expired'
+     WHERE status = 'pending' AND expires_at < ? AND (provider != 'plernpay' OR COALESCE(provider_ref, '') = '')`,
+  ).bind(nowIso).run();
+  const { results } = await db.prepare(
+    `SELECT * FROM qr_top_up_sessions WHERE status = 'pending' AND expires_at < ? ORDER BY expires_at LIMIT ?`,
+  ).bind(nowIso, SWEEP_UPSTREAM_LIMIT).all<Session>();
+  let expired = Number(local.meta?.changes) || 0;
+  let paid = 0;
+  for (const s of results ?? []) {
+    const status = await settleSession(s, 'expired');
+    if (status === 'paid') { paid++; await creditSession(s); }
+    else if (status !== 'pending') expired++;
+  }
+  return { expired, paid, checked: results?.length ?? 0 };
 }
 
 async function testProvider(provider: string): Promise<{ ok: boolean; message: string }> {
@@ -234,14 +321,27 @@ export default async function handler(req: Request): Promise<Response> {
       const session = await getDoc('qr_top_up_sessions', reference);
       if (!session) return err('session not found', 'NOT_FOUND');
       // Never trust the webhook body (anyone can POST here). Treat it only as
-      // a hint and ask the provider for the real status.
-      if (session.status !== 'pending' || session.provider !== 'plernpay' || !session.provider_ref) return ok({ ok: true });
-      const live = await statusPlernPay(String(session.provider_ref));
-      if (live !== 'pending') {
-        await patchDoc('qr_top_up_sessions', reference, { status: live, paid_at: live === 'paid' ? new Date().toISOString() : null });
+      // a hint and ask the provider for the real status. Expired/cancelled
+      // sessions are still checked: a payment can land after the window.
+      if (session.status === 'paid' && Number(session.credited) === 1) return ok({ ok: true });
+      if (!canCheckUpstream(session)) return ok({ ok: true });
+      const status = await settleSession(session);
+      // Credit here too, so the money arrives even if the customer closed the page.
+      if (status === 'paid') {
+        const c = await creditSession(session);
+        if (!c.ok) console.error(`[topup-qr] webhook ${reference}: credit failed (${c.code})`);
       }
-      console.log(`[topup-qr] webhook ${reference} -> verified ${live}`);
+      console.log(`[topup-qr] webhook ${reference} -> verified ${status}`);
       return ok({ ok: true });
+    }
+
+    // ── SWEEP (cron: close sessions whose 15-minute window has passed) ──
+    if (action === 'sweep') {
+      const cronSecret = Deno.env.get('CRON_SECRET') || '';
+      if (!cronSecret || req.headers.get('x-cron-secret') !== cronSecret) return err('forbidden', 'FORBIDDEN');
+      const result = await sweepExpired();
+      console.log(`[topup-qr] sweep expired=${result.expired} paid=${result.paid} checked=${result.checked}`);
+      return ok({ success: true, ...result });
     }
 
     // ── CREATE ──
@@ -262,6 +362,22 @@ export default async function handler(req: Request): Promise<Response> {
 
       let result: CreateOutput;
       const p = String(provider).toLowerCase();
+
+      // Same customer, provider and amount with an open window → hand back that
+      // QR instead of a new one (refreshing or coming back from the banking app
+      // must not orphan the QR they may already have paid).
+      const open = await getBindings().DB!.prepare(
+        `SELECT id, qr_payload, expires_at, provider_ref FROM qr_top_up_sessions
+         WHERE user_id = ? AND provider = ? AND amount = ? AND status = 'pending' AND expires_at > ?
+         ORDER BY created_at DESC LIMIT 1`,
+      ).bind(userId, p, Number(amount), new Date(Date.now() + 60_000).toISOString()).first<Session>();
+      if (open?.qr_payload) {
+        return ok({
+          success: true, reused: true, provider: p, reference: String(open.id), qrPayload: String(open.qr_payload),
+          expiresAt: String(open.expires_at), ...(open.provider_ref ? { providerRef: String(open.provider_ref) } : {}),
+        });
+      }
+
       if (p === 'plernpay') result = await createPlernPay({ provider: p, amount, userId, promptpayTarget });
       else if (p === 'rdcw') result = await createRDCW({ provider: p, amount, userId, promptpayTarget });
       else result = await createPromptPay({ provider: 'promptpay', amount, userId, promptpayTarget });
@@ -288,20 +404,29 @@ export default async function handler(req: Request): Promise<Response> {
       const session = await getDoc('qr_top_up_sessions', reference);
       if (!session) return err('session not found', 'NOT_FOUND');
 
-      // Local expiry check FIRST — avoid calling PlernPay for already-expired QR
-      if (session.status === 'pending' && session.expires_at && new Date(String(session.expires_at)).getTime() < Date.now()) {
-        await patchDoc('qr_top_up_sessions', reference, { status: 'expired' });
-        session.status = 'expired';
+      // Pending sessions are refreshed (upstream when the provider supports it;
+      // past the window they get one last upstream check before closing).
+      if (session.status === 'pending') await settleSession(session);
+      return ok({ success: true, status: session.status, amount: session.amount, credited: session.credited, reference, expiresAt: session.expires_at });
+    }
+
+    // ── CANCEL (customer gives up on this QR) ──
+    if (action === 'cancel') {
+      const body = await req.json().catch(() => ({}));
+      const reference = body.reference;
+      if (!reference) return err('reference required', 'BAD_REQUEST');
+      let callerUid: string;
+      try {
+        callerUid = (await verifyLiveCaller(req)).uid;
+      } catch {
+        return err('unauthorized', 'UNAUTHORIZED');
       }
-      // If still pending and provider supports polling, refresh from upstream
-      if (session.status === 'pending' && session.provider === 'plernpay' && session.provider_ref) {
-        const live = await statusPlernPay(String(session.provider_ref));
-        if (live !== 'pending') {
-          await patchDoc('qr_top_up_sessions', reference, { status: live, paid_at: live === 'paid' ? new Date().toISOString() : null });
-          session.status = live;
-        }
-      }
-      return ok({ success: true, status: session.status, amount: session.amount, credited: session.credited, reference });
+      const session = await getDoc('qr_top_up_sessions', reference);
+      if (!session) return err('session not found', 'NOT_FOUND');
+      if (session.user_id !== callerUid) return err('session does not belong to caller', 'FORBIDDEN');
+      // A paid QR is never cancelled: if the money already arrived, the client credits it instead.
+      const status = session.status === 'pending' ? await settleSession(session, 'cancelled') : String(session.status);
+      return ok({ success: true, status, reference });
     }
 
     // ── MARK CREDITED (called by client after wallet credited) ──
@@ -329,17 +454,10 @@ export default async function handler(req: Request): Promise<Response> {
       if (session.provider !== 'plernpay' || (await statusPlernPay(String(session.provider_ref))) !== 'paid') {
         return err('ยืนยันการชำระเงินกับผู้ให้บริการไม่ได้', 'NOT_VERIFIED');
       }
-      const amount = Number(session.amount) || 0;
-      const credited = await creditWallet({
-        uid: callerUid, amount, type: 'topup_qr', method: 'qr',
-        refId: `qr_${reference}`, description: `เติมเงิน QR (Ref: ${reference})`,
-        meta: { reference, provider: session.provider },
-        history: { provider: session.provider },
-      });
-      if (!credited.ok && credited.code !== 'DUPLICATE_REF') return err('เติมเงินไม่สำเร็จ กรุณาลองใหม่', credited.code);
-      await patchDoc('qr_top_up_sessions', reference, { credited: 1, credited_at: new Date().toISOString() });
-      if (!credited.ok) return ok({ success: true, alreadyCredited: true });
-      return ok({ success: true, amount, balanceAfter: credited.balanceAfter });
+      const credited = await creditSession(session);
+      if (!credited.ok) return err('เติมเงินไม่สำเร็จ กรุณาลองใหม่', credited.code);
+      if (credited.alreadyCredited) return ok({ success: true, alreadyCredited: true, amount: Number(session.amount) || 0 });
+      return ok({ success: true, amount: credited.amount, balanceAfter: credited.balanceAfter });
     }
 
     if (action === 'test_provider') {

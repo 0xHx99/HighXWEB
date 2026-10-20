@@ -16,6 +16,8 @@ import {
 } from "./_shared/jwtAuth.ts";
 import { cleanLine } from "./_shared/sanitize.ts";
 import { audit } from "./_shared/audit.ts";
+import { HttpError, errorResponse } from "./_shared/http.ts";
+import { authEmail, authLink, mailConfigured, publicOrigin, sendMail, type AuthMailKind } from "./_shared/mailer.ts";
 import {
   getDoc,
   insertDoc,
@@ -49,6 +51,80 @@ const rtCookie = (token: string, maxAge: number) =>
   `rt=${token}; HttpOnly; SameSite=Strict; Secure; Path=/api/auth; Max-Age=${maxAge}`;
 
 const NOW_ISO = () => new Date().toISOString();
+
+// ─── Email tokens (verify / reset / sign-in link) ────────────────────────────
+// Raw tokens only ever leave the server inside the email. (They used to be
+// returned in the API response, which let anyone reset any account's password.)
+
+const TOKEN_TABLE: Record<AuthMailKind, string> = {
+  verify: "email_verification_tokens",
+  reset: "password_reset_tokens",
+  signin: "email_login_tokens",
+};
+const TOKEN_TTL_MS: Record<AuthMailKind, number> = { verify: 24 * 3600_000, reset: 3600_000, signin: 15 * 60_000 };
+/** One email of each kind per user per minute. */
+const EMAIL_COOLDOWN_MS = 60_000;
+
+/** ISO or SQLite "YYYY-MM-DD HH:MM:SS" (UTC) → ms. */
+const toMs = (v: unknown) => {
+  const s = String(v ?? "");
+  return Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.replace(" ", "T")}Z`);
+};
+
+/** ms until this user may be sent another email of this kind (0 = now). */
+async function cooldownLeft(kind: AuthMailKind, uid: string): Promise<number> {
+  const [last] = await queryDocs(TOKEN_TABLE[kind], [["user_id", "=", uid]], { orderBy: "created_at", orderDir: "DESC", limit: 1 });
+  if (!last) return 0;
+  const left = toMs(last.created_at) + EMAIL_COOLDOWN_MS - Date.now();
+  return Number.isFinite(left) && left > 0 ? left : 0;
+}
+
+async function brandName(): Promise<string> {
+  try {
+    const row = await getDoc("site_settings", "site");
+    const s = typeof row?.data === "string" ? JSON.parse(row.data) : (row?.data as Record<string, unknown>) || {};
+    return typeof s.brandName === "string" ? s.brandName : "";
+  } catch {
+    return "";
+  }
+}
+
+const mailUnavailable = () => new HttpError(503, "MAIL_UNAVAILABLE", "ระบบส่งอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแล");
+
+/** Store a fresh single-use token and email its link. Throws HttpError if the mail can't go out. */
+async function sendAuthEmail(req: Request, kind: AuthMailKind, user: Record<string, unknown>): Promise<void> {
+  const raw = signRefreshToken();
+  await insertDoc(TOKEN_TABLE[kind], {
+    id: newId(),
+    user_id: String(user.uid),
+    token_hash: await hashToken(raw),
+    expires_at: new Date(Date.now() + TOKEN_TTL_MS[kind]).toISOString(),
+    created_at: NOW_ISO(),
+  });
+  const [origin, brand] = await Promise.all([publicOrigin(req), brandName()]);
+  const result = await sendMail(authEmail(kind, String(user.email), authLink(origin, kind, raw), brand));
+  if (!result.ok) {
+    throw result.code === "MAIL_NOT_CONFIGURED" ? mailUnavailable() : new HttpError(502, "MAIL_SEND_FAILED", "ส่งอีเมลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+  }
+}
+
+/** A valid, unused, unexpired token row of this kind, or an AuthError. */
+async function consumableToken(kind: AuthMailKind, token: unknown): Promise<Record<string, unknown>> {
+  if (!token) throw new AuthError("token required", 400);
+  const rows = await queryDocs(TOKEN_TABLE[kind], [["token_hash", "=", await hashToken(String(token))], ["used", "=", 0]]);
+  const row = rows[0];
+  if (!row) throw new AuthError("invalid or expired link", 400);
+  if (toMs(row.expires_at) < Date.now()) throw new AuthError("link expired", 400);
+  return row;
+}
+
+/** Fail fast (before any lookup, so it reveals nothing about accounts) when mail can't be sent. */
+function requireMail() {
+  if (!mailConfigured()) {
+    console.error("[auth] email action requested but RESEND_API_KEY / MAIL_FROM are not set");
+    throw mailUnavailable();
+  }
+}
 
 async function issueTokens(req: Request, uid: string, email: string, role: string, ip?: string) {
   const accessToken = await signAccessToken(uid, email, role);
@@ -132,18 +208,17 @@ export default async function handler(req: Request): Promise<Response> {
         updated_at: now,
       });
 
-      const verifyRaw = signRefreshToken();
-      const verifyHash = await hashToken(verifyRaw);
-      await insertDoc("email_verification_tokens", {
-        id: newId(),
-        user_id: uid,
-        token_hash: verifyHash,
-        expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-      });
-
       const user = await getDoc("users", uid);
+      // The account exists either way; a failed send is reported so the UI can offer "resend".
+      let verificationEmailSent = false;
+      try {
+        await sendAuthEmail(req, "verify", user!);
+        verificationEmailSent = true;
+      } catch (e) {
+        console.error(`[auth] register: verification email failed for uid=${uid}:`, e instanceof Error ? e.message : e);
+      }
       const { accessToken, refreshRaw } = await issueTokens(req, uid, String(email).toLowerCase(), "user", ip);
-      return new Response(JSON.stringify({ success: true, user: userPayload(user!), accessToken, verifyToken: verifyRaw }), {
+      return new Response(JSON.stringify({ success: true, user: userPayload(user!), accessToken, verificationEmailSent }), {
         status: 200,
         headers: { ...authCors(req), "Content-Type": "application/json", "Set-Cookie": rtCookie(refreshRaw, 7 * 86400) },
       });
@@ -211,20 +286,60 @@ export default async function handler(req: Request): Promise<Response> {
     // ── forgot-password ───────────────────────────────────────────────────────
     if (action === "forgot-password") {
       const { email } = await req.json();
-      const rows = await queryDocs("users", [["email", "=", String(email || "").toLowerCase()]]);
+      if (!email) throw new AuthError("email required", 400);
+      requireMail();
+      const rows = await queryDocs("users", [["email", "=", String(email).toLowerCase()]]);
       const user = rows[0];
-      if (!user) return json(req, { success: true }); // don't leak existence
+      // Same answer whether or not the account exists (no enumeration), and
+      // repeated requests inside the cooldown don't send more mail.
+      if (!user || user.banned || (await cooldownLeft("reset", String(user.uid))) > 0) return json(req, { success: true });
+      await sendAuthEmail(req, "reset", user);
+      return json(req, { success: true });
+    }
 
-      const tokenRaw = signRefreshToken();
-      const tokenHash = await hashToken(tokenRaw);
-      await insertDoc("password_reset_tokens", {
-        id: newId(),
-        user_id: user.uid,
-        token_hash: tokenHash,
-        expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    // ── send-verification (signed-in, unverified user asks for the email again) ──
+    if (action === "send-verification") {
+      const { uid } = await verifyJwtRequest(req);
+      const user = await getDoc("users", uid);
+      if (!user) throw new AuthError("user not found", 404);
+      if (Number(user.email_verified) === 1) return json(req, { success: true, alreadyVerified: true });
+      requireMail();
+      const wait = await cooldownLeft("verify", uid);
+      if (wait > 0) throw new HttpError(429, "RATE_LIMITED", `กรุณารอ ${Math.ceil(wait / 1000)} วินาทีก่อนส่งอีกครั้ง`, { retryAfterMs: wait });
+      await sendAuthEmail(req, "verify", user);
+      return json(req, { success: true });
+    }
+
+    // ── send-email-link (passwordless sign-in) ────────────────────────────────
+    if (action === "send-email-link") {
+      const { email } = await req.json();
+      if (!email) throw new AuthError("email required", 400);
+      requireMail();
+      const rows = await queryDocs("users", [["email", "=", String(email).toLowerCase()]]);
+      const user = rows[0];
+      if (!user || user.banned || (await cooldownLeft("signin", String(user.uid))) > 0) return json(req, { success: true });
+      await sendAuthEmail(req, "signin", user);
+      return json(req, { success: true });
+    }
+
+    // ── email-link-login (the link from send-email-link) ──────────────────────
+    if (action === "email-link-login") {
+      const { token } = await req.json();
+      const row = await consumableToken("signin", token);
+      const user = await getDoc("users", String(row.user_id));
+      if (!user) throw new AuthError("account not found");
+      if (user.banned) throw new AuthError("account suspended");
+      // Opening the link proves the mailbox is theirs.
+      await runTransaction(async (t) => {
+        t.patch("email_login_tokens", String(row.id), { used: 1 });
+        if (Number(user.email_verified) !== 1) t.patch("users", String(user.uid), { email_verified: 1, updated_at: NOW_ISO() });
       });
-      // TODO Phase 3: send email. For now return token for testing.
-      return json(req, { success: true, resetToken: tokenRaw });
+      user.email_verified = 1;
+      const { accessToken, refreshRaw } = await issueTokens(req, String(user.uid), String(user.email), String(user.role), ip);
+      return new Response(JSON.stringify({ success: true, user: userPayload(user), accessToken }), {
+        status: 200,
+        headers: { ...authCors(req), "Content-Type": "application/json", "Set-Cookie": rtCookie(refreshRaw, 7 * 86400) },
+      });
     }
 
     // ── reset-password ────────────────────────────────────────────────────────
@@ -232,12 +347,7 @@ export default async function handler(req: Request): Promise<Response> {
       const { token, password } = await req.json();
       if (!token || !password) throw new AuthError("token and password required", 400);
       if (String(password).length < 6) throw new AuthError("password too short", 400);
-
-      const tokenHash = await hashToken(String(token));
-      const rows = await queryDocs("password_reset_tokens", [["token_hash", "=", tokenHash], ["used", "=", 0]]);
-      const prt = rows[0];
-      if (!prt) throw new AuthError("invalid or expired reset token");
-      if (new Date(String(prt.expires_at)) < new Date()) throw new AuthError("reset token expired");
+      const prt = await consumableToken("reset", token);
 
       const hash = await hashPassword(String(password));
       await runTransaction(async (t) => {
@@ -254,13 +364,7 @@ export default async function handler(req: Request): Promise<Response> {
     // ── verify-email ──────────────────────────────────────────────────────────
     if (action === "verify-email") {
       const { token } = await req.json();
-      if (!token) throw new AuthError("token required", 400);
-
-      const tokenHash = await hashToken(String(token));
-      const rows = await queryDocs("email_verification_tokens", [["token_hash", "=", tokenHash], ["used", "=", 0]]);
-      const evt = rows[0];
-      if (!evt) throw new AuthError("invalid or expired verification token");
-      if (new Date(String(evt.expires_at)) < new Date()) throw new AuthError("token expired");
+      const evt = await consumableToken("verify", token);
 
       await runTransaction(async (t) => {
         t.patch("users", String(evt.user_id), { email_verified: 1, updated_at: NOW_ISO() });
@@ -421,6 +525,10 @@ export default async function handler(req: Request): Promise<Response> {
 
     throw new AuthError(`unknown action: ${action}`, 404);
   } catch (err) {
+    if (err instanceof HttpError) return errorResponse(err, "auth");
+    // Anything that isn't a deliberate auth failure (D1 down, bad JSON, …) is
+    // logged; it used to vanish into a generic 401.
+    if (!(err instanceof AuthError)) console.error(`[auth] ${action} failed:`, err);
     return authErrorResponse(err);
   }
 }

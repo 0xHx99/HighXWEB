@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { absoluteUrl, openLink, paths, safeHref } from "@/lib/links";
 import { useSiteOrigin } from "@/hooks/useSiteOrigin";
 import { catalogUnitPrice } from "../../server/_shared/pricing";
+import { productMeta, siteDefaultMeta, type Row } from "../../server/_shared/ogMeta";
 
 const ProductDetailPage = () => {
   const { productId } = useParams<{ productId: string }>();
@@ -137,10 +138,12 @@ const ProductDetailPage = () => {
   // Dynamic OG meta tags for product sharing
   useEffect(() => {
     if (!product) return;
-    const brandName = settings.brandName || "HightXClient";
-    const title = `${product.name} — ${brandName}`;
-    const description = product.description || `สินค้า ${product.name} จาก ${brandName}`;
-    const image = absoluteUrl(product.imageUrl || "", origin);
+    // Same rules as the server-rendered tags (functions/product/[productId].ts):
+    // product OG overrides, image fallback to the site default, absolute URLs.
+    const meta = productMeta(settings as unknown as Row, product.id, origin);
+    const title = meta?.title || product.name;
+    const description = meta?.description || "";
+    const image = meta?.image || "";
     // og:url / canonical are set for every route by <RouteCanonical />.
 
     document.title = title;
@@ -167,13 +170,13 @@ const ProductDetailPage = () => {
 
     return () => {
       // Restore defaults on unmount
-      const brand = settings.brandName || "HightXClient";
-      const defaultDesc = settings.ogDescription || "แหล่งรวมคีย์โปรแกรมเสริมเกมระดับพรีเมียม";
-      document.title = `${brand} — Beyond ur limits`;
-      setMeta("og:title", `${brand} — Beyond ur limits`);
+      const d = siteDefaultMeta(settings as unknown as Row, origin);
+      const defaultDesc = d.description || "แหล่งรวมคีย์โปรแกรมเสริมเกมระดับพรีเมียม";
+      document.title = d.title;
+      setMeta("og:title", d.title);
       setMeta("og:description", defaultDesc);
-      setMeta("og:image", absoluteUrl(settings.ogImage || "", origin));
-      setMeta("og:type", "website");
+      setMeta("og:image", d.image);
+      setMeta("og:type", d.type);
       setMeta("description", defaultDesc, true);
     };
   }, [product, settings, origin]);

@@ -6,6 +6,12 @@ import {
   refreshAccessToken,
   loginWithGoogle,
   impersonateUser,
+  sendVerificationEmail,
+  requestEmailLink,
+  loginWithEmailLink,
+  verifyEmailToken,
+  fetchCurrentUser,
+  resetPassword as resetPasswordWithToken,
   type AuthUser,
 } from "@/lib/auth";
 import { getUserBanStatus, getSettings } from "@/lib/db";
@@ -94,6 +100,10 @@ interface AuthContextType {
   resetPassword: (email: string) => Promise<void>;
   resendVerification: () => Promise<void>;
   sendEmailLink: (email: string) => Promise<void>;
+  /** Links from emails (/login?mode=…&token=…). */
+  completeEmailLink: (token: string) => Promise<void>;
+  confirmEmail: (token: string) => Promise<void>;
+  setNewPassword: (token: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   updateDisplayName: (displayName: string) => Promise<void>;
   hasPermission: (requiredRole: UserRole) => boolean;
@@ -114,6 +124,9 @@ const AuthContext = createContext<AuthContextType>({
   resetPassword: async () => {},
   resendVerification: async () => {},
   sendEmailLink: async () => {},
+  completeEmailLink: async () => {},
+  confirmEmail: async () => {},
+  setNewPassword: async () => {},
   signInWithGoogle: async () => {},
   updateDisplayName: async () => {},
   hasPermission: () => false,
@@ -139,8 +152,6 @@ declare global {
     };
   }
 }
-
-const API_BASE = (import.meta.env.VITE_API_BASE || "/api").replace(/\/+$/, "");
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -324,24 +335,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await forgotPassword(email);
   };
 
+  // These throw with the server's message (mail not configured, cooldown, …)
+  // so the login page can show it instead of a false "sent".
   const resendVerification = async () => {
     const token = accessTokenRef.current;
-    if (!token) return;
-    await fetch(`${API_BASE}/auth?action=send-verification`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      credentials: "include",
-      body: JSON.stringify({}),
-    });
+    if (!token) throw new Error("not authenticated");
+    await sendVerificationEmail(token);
   };
 
   const sendEmailLink = async (email: string) => {
-    await fetch(`${API_BASE}/auth?action=send-email-link`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
-    try { localStorage.setItem("emailForSignIn", email); } catch {}
+    await requestEmailLink(email);
+  };
+
+  const completeEmailLink = async (token: string) => {
+    const result = await loginWithEmailLink(token);
+    applySession(result.user, result.accessToken);
+    await fireLoginWebhook(result.user, result.accessToken, "Email Link");
+  };
+
+  const confirmEmail = async (token: string) => {
+    await verifyEmailToken(token);
+    const access = accessTokenRef.current;
+    if (access) setUser(await fetchCurrentUser(access));
+  };
+
+  const setNewPassword = async (token: string, password: string) => {
+    await resetPasswordWithToken(token, password);
   };
 
   const signInWithGoogle = async () => {
@@ -403,6 +422,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resetPassword,
       resendVerification,
       sendEmailLink,
+      completeEmailLink,
+      confirmEmail,
+      setNewPassword,
       signInWithGoogle,
       updateDisplayName,
       hasPermission,

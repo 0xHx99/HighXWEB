@@ -72,6 +72,30 @@ export async function resetPassword(token: string, password: string): Promise<vo
   await authPost("reset-password", { token, password });
 }
 
+/** Email the signed-in (unverified) user a new verification link. */
+export async function sendVerificationEmail(accessToken: string): Promise<void> {
+  await authPost("send-verification", {}, accessToken);
+}
+
+/** Email a passwordless sign-in link (silently does nothing for unknown addresses). */
+export async function requestEmailLink(email: string): Promise<void> {
+  await authPost("send-email-link", { email });
+}
+
+/** Exchange the token from a sign-in link for a session. */
+export async function loginWithEmailLink(token: string): Promise<{ user: AuthUser; accessToken: string }> {
+  return authPost("email-link-login", { token });
+}
+
+/** Mark the email verified using the token from the verification link. */
+export async function verifyEmailToken(token: string): Promise<void> {
+  await authPost("verify-email", { token });
+}
+
+export async function fetchCurrentUser(accessToken: string): Promise<AuthUser> {
+  return (await authPost<{ user: AuthUser }>("me", {}, accessToken)).user;
+}
+
 export async function updateUserProfile(
   accessToken: string,
   displayName: string,

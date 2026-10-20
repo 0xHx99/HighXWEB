@@ -13,6 +13,16 @@ JWT_SECRET=""
 # send-webhook). Must equal the cron Worker's CRON_SECRET.
 CRON_SECRET=""
 
+# ── Email (verification, password reset, sign-in links) ──
+# Required for any auth email; without them those actions answer 503
+# MAIL_UNAVAILABLE. Uses the Resend HTTP API (https://resend.com) — the
+# MAIL_FROM domain must be verified there. Failures are logged as [mailer].
+# RESEND_API_KEY=""
+# MAIL_FROM="HightXClient <no-reply@hightxclient.space>"
+# Public origin used in email links (optional; defaults to the admin Site URL
+# setting, then the request's own origin).
+# SITE_URL="https://hightxclient.space"
+
 # ── Payment / slip-verification providers (all optional) ──
 # Provider keys can also be saved from the Admin page, which takes priority.
 THUNDER_API_KEY=""

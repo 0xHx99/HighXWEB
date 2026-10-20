@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import type { DailyProductClaim } from "@/components/dashboard/DailyClaimBreakdown";
 import { motion } from "framer-motion";
@@ -286,7 +286,7 @@ const DashboardPage = () => {
     }
   };
 
-  // Auto-refresh every 30 seconds
+  // Auto-refresh every 60 seconds
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
 
@@ -294,17 +294,29 @@ const DashboardPage = () => {
     if (user) { loadStats(); loadThunderInfo(); }
   }, [user, profile]);
 
+  // Each refresh pages through every key / top-up, so it is skipped while the
+  // tab is hidden and never overlaps a refresh still running (slow D1 at peak
+  // hours used to stack them up, one more every 30s per open tab).
   useEffect(() => {
     if (!autoRefreshEnabled || !user) return;
-    const interval = setInterval(() => {
+    const refresh = () => {
+      if (document.hidden || statsInFlight.current) return;
       invalidateCache();
       loadStats();
       setLastRefresh(new Date());
-    }, 30000);
-    return () => clearInterval(interval);
+    };
+    const interval = setInterval(refresh, 60000);
+    const onVisible = () => { if (!document.hidden && Date.now() - lastStatsAt.current > 60000) refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
   }, [autoRefreshEnabled, user]);
 
+  const statsInFlight = useRef(false);
+  const lastStatsAt = useRef(0);
   const loadStats = async () => {
+    if (statsInFlight.current) return;
+    statsInFlight.current = true;
+    lastStatsAt.current = Date.now();
     try {
       const isAdminLike = profile?.role === "owner" || profile?.role === "admin";
       const [usersData, allKeys, topUpDocs] = await Promise.all([
@@ -540,7 +552,7 @@ const DashboardPage = () => {
             return a.available <= webhookThreshold;
           });
 
-          // Refresh runs every 30s: only alert again when the low-stock list changes.
+          // Refresh runs every 60s: only alert again when the low-stock list changes.
           const alertSig = webhookAlerts.map((a) => `${a.product}|${a.duration}|${a.available}`).sort().join(";");
           let alreadySent = false;
           try { alreadySent = localStorage.getItem("lowstock-webhook-sig") === alertSig; } catch { /* ignore */ }
@@ -584,6 +596,7 @@ const DashboardPage = () => {
     } catch (err) {
       console.error("Failed to load dashboard stats:", err);
     } finally {
+      statsInFlight.current = false;
       setLoading(false);
     }
   };
@@ -1217,7 +1230,7 @@ const DashboardPage = () => {
                       <div>
                         <p className="text-sm font-semibold text-foreground">Auto-refresh {autoRefreshEnabled ? "เปิด" : "ปิด"}</p>
                         <p className="text-[10px] text-muted-foreground">
-                          {autoRefreshEnabled ? `รีเฟรชทุก 30 วินาที • ล่าสุด ${lastRefresh.toLocaleTimeString("th-TH")}` : "คลิกเพื่อเปิด"}
+                          {autoRefreshEnabled ? `รีเฟรชทุก 60 วินาที • ล่าสุด ${lastRefresh.toLocaleTimeString("th-TH")}` : "คลิกเพื่อเปิด"}
                         </p>
                       </div>
                     </button>
