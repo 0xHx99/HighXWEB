@@ -2,7 +2,7 @@ import { verifyIdToken, requestToken, AuthError } from "./_shared/jwtAuth.ts";
 import { getDoc, queryDocs } from "./_shared/d1.ts";
 import { creditWallet, recordTopUpAttempt } from "./_shared/wallet.ts";
 import { checkBankReceiver, checkTrueWalletReceiver } from "./_shared/slipMatch.ts";
-import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
+import { loadProviderCreds } from "./_shared/providerConfig.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,13 +19,14 @@ type Creds = {
 let cachedCreds: { value: Creds; exp: number } | null = null;
 async function getCreds(): Promise<Creds> {
   if (cachedCreds && Date.now() < cachedCreds.exp) return cachedCreds.value;
-  // Provider credentials: D1 secure_config/topupProviders, env as fallback.
-  const fromDb: Creds = await loadStoredProviderConfig();
+  // Provider credentials: D1 secure_config/topupProviders (a cleared key stays
+  // cleared); env secrets only for fields that were never saved.
+  const c = await loadProviderCreds();
   const merged: Creds = {
-    thunder: { apiKey: fromDb.thunder?.apiKey || Deno.env.get('THUNDER_API_KEY') || '' },
-    rdcw: { clientId: fromDb.rdcw?.clientId || Deno.env.get('RDCW_CLIENT_ID') || '', clientSecret: fromDb.rdcw?.clientSecret || Deno.env.get('RDCW_CLIENT_SECRET') || '' },
-    slip2go: { apiKey: fromDb.slip2go?.apiKey || Deno.env.get('SLIP2GO_API_KEY') || '' },
-    plernpay: { clientId: fromDb.plernpay?.clientId || Deno.env.get('PLERNPAY_CLIENT_ID') || '', clientSecret: fromDb.plernpay?.clientSecret || Deno.env.get('PLERNPAY_CLIENT_SECRET') || '' },
+    thunder: { apiKey: c.thunder?.apiKey || '' },
+    rdcw: { clientId: c.rdcw?.clientId || '', clientSecret: c.rdcw?.clientSecret || '' },
+    slip2go: { apiKey: c.slip2go?.apiKey || '' },
+    plernpay: { clientId: c.plernpay?.clientId || '', clientSecret: c.plernpay?.clientSecret || '' },
   };
   cachedCreds = { value: merged, exp: Date.now() + 30_000 };
   return merged;

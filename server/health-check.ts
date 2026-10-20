@@ -2,6 +2,7 @@
 
 import { corsHeaders } from "./_shared/jwtAuth.ts";
 import { getDoc } from "./_shared/d1.ts";
+import { loadProviderCreds } from "./_shared/providerConfig.ts";
 
 interface ServiceStatus {
   name: string;
@@ -25,7 +26,8 @@ async function checkD1(): Promise<ServiceStatus> {
 async function checkThunderApi(): Promise<ServiceStatus> {
   const start = Date.now();
   try {
-    const thunderApiKey = Deno.env.get("THUNDER_API_KEY");
+    // The key in effect: Admin-saved (a cleared one counts as none), else the env secret.
+    const thunderApiKey = (await loadProviderCreds()).thunder?.apiKey;
     if (!thunderApiKey) {
       return { name: "Thunder API", status: "down", latencyMs: 0, message: "API Key not configured", checkedAt: new Date().toISOString() };
     }

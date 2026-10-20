@@ -4,7 +4,7 @@ import { verifyJwtRequest, verifyLiveCaller, getCallerRole, corsHeaders } from "
 import { creditWallet } from "./_shared/wallet.ts";
 import { getDoc, setDoc, patchDoc } from "./_shared/d1.ts";
 import { getBindings } from "./_shared/runtime.ts";
-import { loadStoredProviderConfig, saveStoredProviderConfig, type ProviderCreds } from "./_shared/providerConfig.ts";
+import { loadProviderCreds, loadStoredProviderConfig, saveStoredProviderConfig, type ProviderCreds } from "./_shared/providerConfig.ts";
 
 /**
  * A QR session is held open for this long. The customer usually leaves for a
@@ -61,13 +61,15 @@ function generatePromptPayQR(target: string, amount: number): string {
 let cachedConfig: { value: ProviderCreds; exp: number } | null = null;
 async function getProviderConfig(): Promise<ProviderCreds> {
   if (cachedConfig && Date.now() < cachedConfig.exp) return cachedConfig.value;
-  const fromDb = await loadConfigFromPg();
+  // Saved values win, cleared ("") included; env secrets only for never-saved fields.
+  const c = await loadProviderCreds();
   const merged: ProviderCreds = {
-    thunder: { apiKey: fromDb.thunder?.apiKey || Deno.env.get('THUNDER_API_KEY') || '', enabled: fromDb.thunder?.enabled ?? true },
-    rdcw: { clientId: fromDb.rdcw?.clientId || Deno.env.get('RDCW_CLIENT_ID') || '', clientSecret: fromDb.rdcw?.clientSecret || Deno.env.get('RDCW_CLIENT_SECRET') || '', enabled: fromDb.rdcw?.enabled ?? true },
-    slip2go: { apiKey: fromDb.slip2go?.apiKey || Deno.env.get('SLIP2GO_API_KEY') || '', enabled: fromDb.slip2go?.enabled ?? true },
-    plernpay: { clientId: fromDb.plernpay?.clientId || Deno.env.get('PLERNPAY_CLIENT_ID') || '', clientSecret: fromDb.plernpay?.clientSecret || Deno.env.get('PLERNPAY_CLIENT_SECRET') || '', enabled: fromDb.plernpay?.enabled ?? true },
-    truewallet: { apiUrl: fromDb.truewallet?.apiUrl || 'https://apiparkxd.pro/api/topup', enabled: fromDb.truewallet?.enabled ?? true },
+    thunder: { ...c.thunder, enabled: c.thunder?.enabled ?? true },
+    rdcw: { ...c.rdcw, enabled: c.rdcw?.enabled ?? true },
+    slip2go: { ...c.slip2go, enabled: c.slip2go?.enabled ?? true },
+    plernpay: { ...c.plernpay, enabled: c.plernpay?.enabled ?? true },
+    // An endpoint, not a secret: empty means the default service.
+    truewallet: { apiUrl: c.truewallet?.apiUrl || 'https://apiparkxd.pro/api/topup', enabled: c.truewallet?.enabled ?? true },
   };
   cachedConfig = { value: merged, exp: Date.now() + 30_000 };
   return merged;
@@ -483,32 +485,16 @@ export default async function handler(req: Request): Promise<Response> {
     if (action === 'load_config') {
       const v = await verifyOwner(req);
       if (!v.ok) return err(`unauthorized: ${v.reason}`, 'UNAUTHORIZED');
-      const stored = (await loadConfigFromPg()) as any;
-      const env = Deno.env.toObject();
-      const pick = (a: string, b: string) => (a && String(a).trim() ? a : (b || ''));
+      // Same resolution as the providers use, so the form shows what is really
+      // in effect: a cleared key stays empty instead of reappearing from env.
+      const stored = await loadConfigFromPg();
+      const c = await loadProviderCreds();
       const merged = {
-        thunder: {
-          apiKey: pick(stored?.thunder?.apiKey, env.THUNDER_API_KEY),
-          enabled: stored?.thunder?.enabled ?? true,
-        },
-        rdcw: {
-          clientId: pick(stored?.rdcw?.clientId, env.RDCW_CLIENT_ID),
-          clientSecret: pick(stored?.rdcw?.clientSecret, env.RDCW_CLIENT_SECRET),
-          enabled: stored?.rdcw?.enabled ?? false,
-        },
-        slip2go: {
-          apiKey: pick(stored?.slip2go?.apiKey, env.SLIP2GO_API_KEY),
-          enabled: stored?.slip2go?.enabled ?? false,
-        },
-        plernpay: {
-          clientId: pick(stored?.plernpay?.clientId, env.PLERNPAY_CLIENT_ID),
-          clientSecret: pick(stored?.plernpay?.clientSecret, env.PLERNPAY_CLIENT_SECRET),
-          enabled: stored?.plernpay?.enabled ?? false,
-        },
-        truewallet: {
-          apiUrl: pick(stored?.truewallet?.apiUrl, env.TRUEWALLET_API_URL || 'https://apiparkxd.pro/api/topup'),
-          enabled: stored?.truewallet?.enabled ?? true,
-        },
+        thunder: { apiKey: c.thunder?.apiKey || '', enabled: stored?.thunder?.enabled ?? true },
+        rdcw: { clientId: c.rdcw?.clientId || '', clientSecret: c.rdcw?.clientSecret || '', enabled: stored?.rdcw?.enabled ?? false },
+        slip2go: { apiKey: c.slip2go?.apiKey || '', enabled: stored?.slip2go?.enabled ?? false },
+        plernpay: { clientId: c.plernpay?.clientId || '', clientSecret: c.plernpay?.clientSecret || '', enabled: stored?.plernpay?.enabled ?? false },
+        truewallet: { apiUrl: c.truewallet?.apiUrl || 'https://apiparkxd.pro/api/topup', enabled: stored?.truewallet?.enabled ?? true },
       };
       return ok({ success: true, config: merged });
     }

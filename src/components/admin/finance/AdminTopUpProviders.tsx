@@ -113,6 +113,7 @@ export default function AdminTopUpProviders() {
     try {
       await saveConfig(creds);
       toast.success("บันทึกค่า API Providers สำเร็จ");
+      if (!creds.thunder.apiKey.trim()) toast.warning("ลบ Thunder API Key แล้ว — ระบบตรวจสลิปจะใช้งานไม่ได้จนกว่าจะใส่ Key ใหม่");
     } catch (e: any) {
       toast.error("บันทึกไม่สำเร็จ: " + (e?.message || e));
     } finally {
@@ -237,6 +238,8 @@ export default function AdminTopUpProviders() {
           const Icon = m.icon;
           const result = results[key];
           const isThunder = key === "thunder";
+          // Thunder has no on/off switch: an empty (cleared) key is what turns it off.
+          const thunderCleared = isThunder && !creds.thunder.apiKey.trim();
           return (
             <motion.div
               key={key}
@@ -254,7 +257,11 @@ export default function AdminTopUpProviders() {
                     <div className="min-w-0">
                       <h4 className="text-sm font-bold text-foreground truncate flex items-center gap-1.5">
                         {m.name}
-                        {creds[key].enabled && (
+                        {thunderCleared ? (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                            ยังไม่ได้ตั้งค่า
+                          </span>
+                        ) : creds[key].enabled && (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
                             {isThunder ? "บังคับใช้" : "กำลังใช้งาน"}
                           </span>
@@ -271,6 +278,9 @@ export default function AdminTopUpProviders() {
                 <p className="text-[10px] text-muted-foreground/80 leading-relaxed">{m.desc}</p>
 
                 {fields}
+                {thunderCleared && (
+                  <p className="text-[10px] text-amber-500">ไม่มี API Key — เมื่อบันทึก การตรวจสลิปธนาคาร/TrueWallet จะปิดใช้งาน (รวมถึง Key สำรองใน env)</p>
+                )}
 
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <button

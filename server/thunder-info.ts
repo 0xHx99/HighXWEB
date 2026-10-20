@@ -4,7 +4,7 @@
 
 import { verifyJwtRequest, authErrorResponse, getCallerRole } from "./_shared/jwtAuth.ts";
 import { CREW_ROLES } from "./_shared/roles.ts";
-import { loadStoredProviderConfig } from "./_shared/providerConfig.ts";
+import { loadProviderCreds } from "./_shared/providerConfig.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -18,9 +18,8 @@ export default async function handler(req: Request): Promise<Response> {
     return authErrorResponse(e);
   }
   try {
-    const stored = await loadStoredProviderConfig();
-    const key = stored.thunder?.apiKey || Deno.env.get("THUNDER_API_KEY");
-    if (!key) return json({ success: false, error: { code: "CONFIG_ERROR", message: "THUNDER_API_KEY not configured" } });
+    const key = (await loadProviderCreds()).thunder?.apiKey;
+    if (!key) return json({ success: false, error: { code: "CONFIG_ERROR", message: "Thunder API key not configured" } });
     const response = await fetch("https://api.thunder.in.th/v2/info", { headers: { Authorization: `Bearer ${key}` } });
     return json(await response.json());
   } catch (error: unknown) {
