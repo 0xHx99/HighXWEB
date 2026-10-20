@@ -72,7 +72,21 @@ const KEY_MAP: Record<string, string> = {
   freeClaim: "webhookFreeClaim",
 };
 
-export function resolveUrls(urls: Record<string, any>, type: string): string[] {
+/**
+ * Per-event URLs that can also come from the environment (Pages secret), used
+ * when the admin hasn't set one for that event — before the general fallback.
+ */
+export const ENV_URL_KEYS: Record<string, string> = {
+  topUp: "DISCORD_TOPUP_WEBHOOK_URL",
+};
+
+const envUrlFor = (type: string): string => {
+  const name = ENV_URL_KEYS[type];
+  const get = (globalThis as any).Deno?.env?.get;
+  return name && typeof get === "function" ? String(get(name) || "") : "";
+};
+
+export function resolveUrls(urls: Record<string, any>, type: string, envUrl = ""): string[] {
   const key = KEY_MAP[type];
   if (!key) return [];
   const out: string[] = [];
@@ -84,6 +98,7 @@ export function resolveUrls(urls: Record<string, any>, type: string): string[] {
   if (typeof single === "string" && single.trim().startsWith("http") && !out.includes(single.trim())) {
     out.push(single.trim());
   }
+  if (out.length === 0 && envUrl.trim().startsWith("http")) out.push(envUrl.trim());
   if (out.length === 0 && type !== "fallback") {
     const fb = urls.discordWebhookUrl;
     if (typeof fb === "string" && fb.trim().startsWith("http")) out.push(fb.trim());
@@ -203,7 +218,7 @@ export async function dispatchWebhook(
     const enabledMap = flags.webhookEventsEnabled || {};
     if (type !== "fallback" && enabledMap[type] === false) return { ok: true, status: "skipped", reason: "event disabled" };
 
-    const urls = resolveUrls(stored, type);
+    const urls = resolveUrls(stored, type, envUrlFor(type));
     console.log(`[webhooks] type=${type} resolved ${urls.length} URL(s)`);
     if (urls.length === 0) return { ok: true, status: "skipped", reason: "no URL configured" };
 

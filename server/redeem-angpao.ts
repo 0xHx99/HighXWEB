@@ -19,6 +19,7 @@
 
 import { verifyLiveCaller, corsHeaders, authErrorResponse } from "./_shared/jwtAuth.ts";
 import { creditWallet, processedRef, recordTopUpAttempt } from "./_shared/wallet.ts";
+import { dispatchWebhook } from "./_shared/webhooks.ts";
 import { getDoc } from "./_shared/d1.ts";
 import { getBindings, type RequestCtx } from "./_shared/runtime.ts";
 import { classifyRedeem, findShopTicket, normalizeMobile, ownerNameOf, parseVoucherCode } from "./_shared/angpao.ts";
@@ -99,7 +100,7 @@ async function setClaim(code: string, status: string, fields: { amount?: number;
 }
 
 // ─── Main flow ───
-async function redeem(uid: string, userEmail: string, voucherCode: string): Promise<Response> {
+async function redeem(uid: string, userEmail: string, voucherCode: string, ctx?: RequestCtx): Promise<Response> {
   const already = await processedRef(voucherCode);
   if (already) {
     return already.user_id === uid
@@ -124,7 +125,8 @@ async function redeem(uid: string, userEmail: string, voucherCode: string): Prom
   // Claim before touching TrueMoney. If D1 is down we stop here, before any
   // money moves.
   const claim = await acquireClaim(voucherCode, uid);
-  if (!claim.ok) return claim.res;
+  // `in`, not `!claim.ok`: the app tsconfig (tests import this file) has no strictNullChecks to narrow with.
+  if ("res" in claim) return claim.res;
 
   // ── Redeem with TrueMoney ──
   let twJson: any;
@@ -153,7 +155,7 @@ async function redeem(uid: string, userEmail: string, voucherCode: string): Prom
 
   if (outcome.kind === "success") {
     if (outcome.amount <= 0) return toReview(uid, voucherCode, mobile, 0, "zero_amount");
-    return credit(uid, userEmail, voucherCode, mobile, outcome.amount, ownerName, false);
+    return credit(uid, userEmail, voucherCode, mobile, outcome.amount, ownerName, false, ctx);
   }
 
   if (outcome.kind === "rejected") {
@@ -172,7 +174,7 @@ async function redeem(uid: string, userEmail: string, voucherCode: string): Prom
   const ticket = findShopTicket(twJson, mobile);
   if (ticket && claim.priorAttempt) {
     // This user's earlier attempt redeemed it and died before crediting.
-    return credit(uid, userEmail, voucherCode, mobile, ticket.amount, ownerName, true);
+    return credit(uid, userEmail, voucherCode, mobile, ticket.amount, ownerName, true, ctx);
   }
   if (ticket || claim.priorAttempt) {
     // Shop received it but we can't tie it to this user automatically.
@@ -184,7 +186,64 @@ async function redeem(uid: string, userEmail: string, voucherCode: string): Prom
 }
 
 /** Credit a redeemed voucher. Retries transient D1 errors; idempotent on processed_slips. */
-async function credit(uid: string, email: string, code: string, mobile: string, amount: number, ownerName: string, recovered: boolean): Promise<Response> {
+// ─── Discord notification ───
+
+/** The code is spent once credited, but a full code in a shared channel still invites mistakes. */
+export function redactVoucher(code: string): string {
+  const c = String(code || "");
+  return c.length > 8 ? `${c.slice(0, 4)}…${c.slice(-4)}` : `${c.slice(0, 2)}…`;
+}
+
+export function voucherTopUpEmbed(p: {
+  uid: string; displayName: string; email: string; maskPii: boolean;
+  amount: number; code: string; ownerName: string; recovered: boolean; balanceAfter?: number; brandName: string;
+  at?: Date;
+}): Record<string, unknown> {
+  const at = p.at ?? new Date();
+  const email = p.email ? (p.maskPii ? `${p.email.split("@")[0].slice(0, 2)}***@${p.email.split("@")[1] || ""}` : p.email) : "";
+  const user = [p.displayName, email && `(${email})`].filter(Boolean).join(" ") || "-";
+  const unix = Math.floor(at.getTime() / 1000);
+  return {
+    title: "🎉 เติมเงินสำเร็จ (ซองของขวัญ)",
+    color: 0xf97316,
+    fields: [
+      { name: "👤 ผู้ใช้", value: user, inline: true },
+      { name: "🆔 User ID", value: `\`${p.uid}\``, inline: true },
+      { name: "💰 จำนวนเงิน", value: `**฿${p.amount.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}**`, inline: true },
+      { name: "🎁 ซองของขวัญ", value: `\`gift.truemoney.com/campaign/?v=${redactVoucher(p.code)}\``, inline: false },
+      ...(p.ownerName && p.ownerName !== "-" ? [{ name: "🧧 ผู้ส่งซอง", value: p.ownerName, inline: true }] : []),
+      ...(typeof p.balanceAfter === "number" ? [{ name: "💳 ยอดคงเหลือ", value: `฿${p.balanceAfter.toLocaleString("th-TH")}`, inline: true }] : []),
+      ...(p.recovered ? [{ name: "♻️ หมายเหตุ", value: "กู้คืนอัตโนมัติ (รายการก่อนหน้าเติมไม่สำเร็จ)", inline: false }] : []),
+      { name: "⏰ เวลา", value: `<t:${unix}:F>`, inline: false },
+    ],
+    timestamp: at.toISOString(),
+    footer: { text: `${p.brandName ? `${p.brandName} • ` : ""}uid:${p.uid}` },
+  };
+}
+
+/** Never throws: a webhook problem must not touch a top-up that is already committed. */
+async function notifyVoucherTopUp(p: { uid: string; email: string; amount: number; code: string; ownerName: string; recovered: boolean; balanceAfter?: number }): Promise<void> {
+  try {
+    const [settingsRow, userRow] = await Promise.all([
+      getDoc("site_settings", "site").catch(() => null),
+      getDoc("users", p.uid).catch(() => null),
+    ]);
+    const s = (settingsRow?.data && typeof settingsRow.data === "object" ? settingsRow.data : {}) as Record<string, unknown>;
+    const embed = voucherTopUpEmbed({
+      ...p,
+      displayName: String(userRow?.display_name || ""),
+      email: p.email || String(userRow?.email || ""),
+      maskPii: s.webhookMaskPii === true,
+      brandName: String(s.brandName || ""),
+    });
+    const r = await dispatchWebhook("topUp", [embed], { dedupeKey: `voucher:${p.code}` });
+    if ("reason" in r && !r.ok) console.warn(`[redeem-angpao] top-up webhook not sent: ${r.reason}`);
+  } catch (e) {
+    console.warn("[redeem-angpao] top-up webhook failed:", e instanceof Error ? e.message : e);
+  }
+}
+
+async function credit(uid: string, email: string, code: string, mobile: string, amount: number, ownerName: string, recovered: boolean, ctx?: RequestCtx): Promise<Response> {
   let lastErr = "";
   for (let i = 0; i < CREDIT_TRIES; i++) {
     if (i) await sleep(300 * i);
@@ -204,6 +263,11 @@ async function credit(uid: string, email: string, code: string, mobile: string, 
       });
       if (result.ok) {
         await setClaim(code, "credited", { amount, ledgerId: result.ledgerId });
+        // Only a fresh credit notifies (retries answered as alreadyCredited don't),
+        // and off the response path: waitUntil keeps it alive after we answer.
+        const notify = notifyVoucherTopUp({ uid, email, amount, code, ownerName, recovered, balanceAfter: result.balanceAfter });
+        if (ctx) ctx.waitUntil(notify);
+        else await notify;
         return json({ success: true, amount, ownerName, recovered, balanceAfter: result.balanceAfter, message: `เติมเงิน ฿${amount.toLocaleString()} สำเร็จ` });
       }
       if (result.code === "DUPLICATE_REF") {
@@ -267,7 +331,7 @@ export default async function handler(req: Request, ctx?: RequestCtx): Promise<R
   const voucherCode = parseVoucherCode(body.voucherCode || "");
   if (!voucherCode) return json({ success: false, message: "ลิงก์/รหัสซองอั่งเปาไม่ถูกต้อง" }, 400);
 
-  const work = redeem(uid, userEmail, voucherCode).catch((e) => {
+  const work = redeem(uid, userEmail, voucherCode, ctx).catch((e) => {
     console.error("[redeem-angpao] unexpected:", e);
     return json({ success: false, message: "ระบบขัดข้อง กรุณาตรวจสอบยอดเงินก่อนลองใหม่อีกครั้ง", code: "RETRY" }, 500);
   });
