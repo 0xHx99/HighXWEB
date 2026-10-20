@@ -19,6 +19,7 @@ import { purgeLeaderboardCache, userTotalSpend } from "./_shared/stats.ts";
 import { promoUsageAll } from "./_shared/promos.ts";
 import { REFERRER_EARNING_TYPES } from "./_shared/referral.ts";
 import { adminOverview } from "./_shared/overview.ts";
+import { normalizeUiAccent } from "./_shared/uiAccent.ts";
 
 const NOW = () => new Date().toISOString();
 /** Audit details never carry a full sellable key. */
@@ -208,6 +209,8 @@ async function handle(req: Request): Promise<Response> {
         const pub = preservePrivateSettings(before, incoming);
         // Referral rewards are cash only now; drop the removed reward-type field.
         if (pub.referral && typeof pub.referral === "object") delete (pub.referral as Record<string, unknown>).rewardType;
+        // Accent colour: a preset name or "#rrggbb" — anything else is stored as the default.
+        if ("uiAccent" in pub) (pub as Record<string, unknown>).uiAccent = normalizeUiAccent((pub as Record<string, unknown>).uiAccent);
         await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(pub), updated_at: NOW() });
         if (_private && typeof _private === "object") {
           await setDoc("site_settings_private", "commerce", { id: "commerce", data: JSON.stringify(_private), updated_at: NOW() });
@@ -1438,6 +1441,7 @@ async function handle(req: Request): Promise<Response> {
         if (!caller || !ADMIN_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
         const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
         const merged = deepMerge(await siteSettings(), patch);
+        if ("uiAccent" in merged) merged.uiAccent = normalizeUiAccent(merged.uiAccent);
         await setDoc("site_settings", "site", { id: "site", data: JSON.stringify(merged), updated_at: NOW(), updated_by: caller.uid });
         await audit(req, caller, "settings_save", "site_settings", `แก้ไขการตั้งค่าบางส่วน: ${Object.keys(patch).slice(0, 40).join(", ")}`);
         return json({ success: true });

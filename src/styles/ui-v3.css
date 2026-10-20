@@ -3,8 +3,10 @@
 
    Active when <html data-ui-version="v3"> (src/lib/uiPreset.ts).
    - zinc surfaces: #09090b page, #111113 panels, #27272a hairlines
-   - one accent: emerald (default) or indigo, <html data-ui-accent>;
-     the other one is the secondary accent (badges, info states)
+   - one accent colour: emerald (default), indigo or any custom hex.
+     src/lib/uiPreset.ts writes its palette inline on <html>
+     (--v3-accent, -hover, -fg, -alpha, and --v3-accent-2 for the
+     secondary accent); the values below are the no-JS emerald fallback
    - compact controls, 6–8px radii, no glass / glow / 3D / gradients
    - dark only: the owner's theme colours and light mode don't apply
 
@@ -15,12 +17,13 @@
    ═══════════════════════════════════════════════════════════════ */
 
 [data-ui-version="v3"] {
-  /* accent palettes */
-  --v3-primary: 160 84% 39%;          /* emerald-500 #10b981 */
-  --v3-primary-hover: 161 94% 30%;    /* emerald-600 */
-  --v3-primary-fg: 240 10% 4%;
-  --v3-accent: 239 84% 67%;           /* indigo-500 #6366f1 */
-  --v3-accent-fg: 0 0% 100%;
+  /* accent palette (overridden inline by applyUiPreset) */
+  --v3-accent: 160 84% 39%;          /* emerald-500 #10b981 */
+  --v3-accent-hover: 160 84% 31%;
+  --v3-accent-fg: 240 10% 4%;
+  --v3-accent-alpha: 160 84% 39% / 0.2;
+  --v3-accent-2: 239 84% 67%;        /* indigo-500 #6366f1 */
+  --v3-accent-2-fg: 0 0% 100%;
 
   color-scheme: dark;
 
@@ -30,22 +33,22 @@
   --card-foreground: 0 0% 98% !important;
   --popover: 240 6% 8% !important;
   --popover-foreground: 0 0% 98% !important;
-  --primary: var(--v3-primary) !important;
-  --primary-foreground: var(--v3-primary-fg) !important;
-  --primary-glow: var(--v3-primary) !important;
+  --primary: var(--v3-accent) !important;
+  --primary-foreground: var(--v3-accent-fg) !important;
+  --primary-glow: var(--v3-accent) !important;
   --secondary: 240 4% 14% !important;
   --secondary-foreground: 0 0% 98% !important;
   --muted: 240 4% 12% !important;
   --muted-foreground: 240 5% 65% !important; /* zinc-400 */
-  --accent: var(--v3-accent) !important;
-  --accent-foreground: var(--v3-accent-fg) !important;
+  --accent: var(--v3-accent-2) !important;
+  --accent-foreground: var(--v3-accent-2-fg) !important;
   --destructive: 0 72% 51% !important;
   --destructive-foreground: 0 0% 100% !important;
   --success: 160 84% 39% !important;
   --warning: 38 92% 50% !important;
   --border: 240 4% 16% !important;          /* #27272a */
   --input: 240 4% 16% !important;
-  --ring: 240 4% 30% !important;            /* zinc-700-ish focus ring */
+  --ring: var(--v3-accent) !important;
   --radius: 0.5rem !important;
 
   --v3-border-strong: 240 5% 26%;           /* #3f3f46 */
@@ -53,9 +56,9 @@
   --v3-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 
   /* Effects off: flat gradients, no glow / tilt */
-  --gradient-primary: linear-gradient(hsl(var(--v3-primary)), hsl(var(--v3-primary))) !important;
-  --fx-grad-from: hsl(var(--v3-primary)) !important;
-  --fx-grad-to: hsl(var(--v3-primary)) !important;
+  --gradient-primary: linear-gradient(hsl(var(--v3-accent)), hsl(var(--v3-accent))) !important;
+  --fx-grad-from: hsl(var(--v3-accent)) !important;
+  --fx-grad-to: hsl(var(--v3-accent)) !important;
   --fx-glow: 0 !important;
   --fx-tilt: 0deg !important;
   --glow-1: 240 4% 16% !important;
@@ -66,13 +69,6 @@
   --font-button: var(--font-body);
   --font-product: var(--font-body);
   --font-brand: var(--font-body);
-}
-[data-ui-version="v3"][data-ui-accent="indigo"] {
-  --v3-primary: 239 84% 67%;
-  --v3-primary-hover: 243 75% 59%;
-  --v3-primary-fg: 0 0% 100%;
-  --v3-accent: 160 84% 39%;
-  --v3-accent-fg: 240 10% 4%;
 }
 
 /* ── Page ── */
@@ -94,7 +90,7 @@
   font-family: var(--font-heading);
   letter-spacing: -0.015em;
 }
-[data-ui-version="v3"] ::selection { background: hsl(var(--primary) / 0.3); }
+[data-ui-version="v3"] ::selection { background: hsl(var(--v3-accent-alpha)); }
 
 /* ── Surfaces ── */
 [data-ui-version="v3"] .glass-card {
@@ -196,7 +192,7 @@
 [data-ui-version="v3"] .btn-primary {
   background: hsl(var(--primary));
   color: hsl(var(--primary-foreground));
-  border: 1px solid hsl(var(--v3-primary-hover));
+  border: 1px solid hsl(var(--v3-accent-hover));
   border-radius: 0.375rem;
   box-shadow: none;
   font-weight: 500;
@@ -205,7 +201,7 @@
 }
 [data-ui-version="v3"] .btn-gradient:hover,
 [data-ui-version="v3"] .btn-primary:hover {
-  background: hsl(var(--v3-primary-hover));
+  background: hsl(var(--v3-accent-hover));
   transform: none;
   filter: none;
   box-shadow: none;
@@ -230,7 +226,7 @@
 [data-ui-version="v3"] a:focus-visible,
 [data-ui-version="v3"] [role="button"]:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 1px hsl(var(--background)), 0 0 0 2px hsl(var(--primary) / 0.7);
+  box-shadow: 0 0 0 1px hsl(var(--background)), 0 0 0 3px hsl(var(--v3-accent-alpha));
 }
 
 /* ── Inputs: border-zinc-800, focus ring-1 ring-zinc-700 ── */
@@ -259,8 +255,8 @@
 [data-ui-version="v3"] select:focus,
 [data-ui-version="v3"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):focus {
   outline: none;
-  border-color: hsl(var(--v3-border-strong));
-  box-shadow: 0 0 0 1px hsl(var(--ring));
+  border-color: hsl(var(--v3-accent) / 0.6);
+  box-shadow: 0 0 0 2px hsl(var(--v3-accent-alpha));
 }
 [data-ui-version="v3"] input::placeholder,
 [data-ui-version="v3"] textarea::placeholder { color: hsl(240 4% 46%); }
@@ -350,7 +346,7 @@
 [data-ui-version="v3"] [role="tab"][aria-selected="true"] {
   background: hsl(var(--secondary));
   color: hsl(var(--foreground));
-  box-shadow: inset 0 0 0 1px hsl(var(--v3-border-strong));
+  box-shadow: inset 0 0 0 1px hsl(var(--v3-accent) / 0.45), inset 0 -2px 0 hsl(var(--v3-accent));
 }
 
 /* ── Tables ── */

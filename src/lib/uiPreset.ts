@@ -5,11 +5,18 @@
 //   v1  Liquid Glass — the original glass look, owner theme colours
 //   v2  Main Preset Hx — solid dark cards, neon pills, owner theme colours
 //   v3  Minimal Dark — Supabase / Cloudflare-style console: zinc surfaces,
-//       hairline borders, compact controls, one emerald or indigo accent.
+//       hairline borders, compact controls, one accent colour (emerald,
+//       indigo or any custom hex — server/_shared/uiAccent.ts).
 //       Locked to dark; owner theme colours and decorative effects are off.
+//
+// The accent palette is written to <html> as CSS variables on every preset:
+// the V3 storefront and the admin console (any preset) both read them.
+
+import { accentKind, accentPalette, normalizeUiAccent, type UIAccent } from "../../server/_shared/uiAccent";
 
 export type UIVersion = "v1" | "v2" | "v3";
-export type UIAccent = "emerald" | "indigo";
+export type { UIAccent };
+export { normalizeUiAccent };
 
 export const UI_VERSIONS: readonly UIVersion[] = ["v1", "v2", "v3"];
 
@@ -17,17 +24,20 @@ export function normalizeUiVersion(raw: unknown): UIVersion {
   return UI_VERSIONS.includes(raw as UIVersion) ? (raw as UIVersion) : "v1";
 }
 
-export function normalizeUiAccent(raw: unknown): UIAccent {
-  return raw === "indigo" ? "indigo" : "emerald";
-}
-
 /** V3 replaces the owner's theme with its own, dark-only, effect-free look. */
 export const isMinimalPreset = (v: unknown) => normalizeUiVersion(v) === "v3";
 
-/** Write the preset to <html> (also used for the admin's live hover preview). */
-export function applyUiPreset(version: UIVersion, accent: UIAccent, root: HTMLElement = document.documentElement): void {
+/** The accent CSS variables (see ui-v3.css / admin-theme.css). */
+export const ACCENT_VARS = ["--v3-accent", "--v3-accent-hover", "--v3-accent-fg", "--v3-accent-alpha", "--v3-accent-2", "--v3-accent-2-fg"] as const;
+
+/** Write the preset + accent to <html> (also used for the admin's live preview). */
+export function applyUiPreset(version: UIVersion, accent: unknown, root: HTMLElement = document.documentElement): void {
   root.setAttribute("data-ui-version", version);
-  root.setAttribute("data-ui-accent", accent);
+  root.setAttribute("data-ui-accent", accentKind(accent));
+  // Only computed channel numbers reach the style attribute — never the raw setting.
+  const p = accentPalette(normalizeUiAccent(accent));
+  const values = [p.accent, p.hover, p.fg, p.alpha, p.accent2, p.accent2Fg];
+  ACCENT_VARS.forEach((name, i) => root.style.setProperty(name, values[i]));
   // Tailwind's `dark:` variants and native controls follow the V3 lock too;
   // other presets get the visitor's own light/dark choice back (ThemeContext's
   // saved mode), so leaving a V3 preview doesn't strand light-mode users in dark.

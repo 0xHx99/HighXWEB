@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import type { BackgroundEffect, LoaderStyle } from "@/contexts/SiteSettingsContext";
@@ -6,8 +6,10 @@ import Loader from "@/components/Loader";
 import { Sparkles, Grid3x3, Waves, CircleDot, Layers, Terminal, Command, UserCog, LogOut, Save, Zap, Gauge, Leaf, Cpu, Eye, EyeOff, Palette, RefreshCw, Stars, Cloud, CloudRain } from "lucide-react";
 import { usePerformanceMode, setPerformancePreview, type PerformanceMode } from "@/hooks/usePerformanceMode";
 import { RangeSlider } from "@/components/ui/range-slider";
-import { AdminSegmented } from "@/components/admin/ui/AdminParts";
+import AccentPicker from "@/components/admin/main/AccentPicker";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { applyUiPreset, normalizeUiAccent, normalizeUiVersion, type UIVersion } from "@/lib/uiPreset";
+import { accentHex, accentKind } from "../../../../server/_shared/uiAccent";
 
 interface Props {
   form: any;
@@ -84,18 +86,23 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
     }
   };
 
-  // Global UI preset (src/lib/uiPreset.ts) with live hover preview
+  // Global UI preset + accent (src/lib/uiPreset.ts), previewed live: the
+  // hovered preset, else the form's unsaved choice, always with the form's
+  // accent — the storefront and this admin console repaint immediately.
   const uiVersion = normalizeUiVersion(form.uiVersion);
   const uiAccent = normalizeUiAccent(form.uiAccent);
   const [uiPreview, setUiPreview] = useState<UIVersion | null>(null);
   const setUiVersion = (v: UIVersion) => setForm({ ...form, uiVersion: v });
   useEffect(() => {
-    if (uiPreview) applyUiPreset(uiPreview, uiAccent);
-    return () => {
-      // restore saved (the light/dark class comes back from ThemeContext on reload)
-      applyUiPreset(uiVersion, uiAccent);
-    };
+    applyUiPreset(uiPreview ?? uiVersion, uiAccent);
   }, [uiPreview, uiVersion, uiAccent]);
+  // Leaving the tab without saving puts the saved look back.
+  const { settings: savedSettings } = useSiteSettings();
+  const savedRef = useRef(savedSettings);
+  savedRef.current = savedSettings;
+  useEffect(() => () => {
+    applyUiPreset(normalizeUiVersion(savedRef.current.uiVersion), savedRef.current.uiAccent);
+  }, []);
 
   const UI_PRESETS = [
     {
@@ -114,7 +121,7 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
       id: "v3" as const,
       label: "V3 — Minimal Dark",
       desc: "สไตล์คอนโซล Supabase / Cloudflare — พื้น zinc เส้นขอบบาง ปุ่มกะทัดรัด สีเน้นเดียว ไม่มีเอฟเฟกต์ (ล็อกโหมดมืด)",
-      swatch: uiAccent === "indigo" ? ["#6366f1", "#10b981", "#27272a", "#09090b"] : ["#10b981", "#6366f1", "#27272a", "#09090b"],
+      swatch: [accentHex(uiAccent), accentKind(uiAccent) === "indigo" ? "#10b981" : "#6366f1", "#27272a", "#09090b"],
     },
   ];
 
@@ -180,20 +187,18 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
           })}
         </div>
 
-        {uiVersion === "v3" && (
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border/40">
-            <span className="text-xs font-semibold text-foreground">สีเน้นของ V3</span>
-            <AdminSegmented
-              value={uiAccent}
-              onChange={(v) => setForm({ ...form, uiAccent: v })}
-              options={[
-                { value: "emerald", label: <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />Emerald</span> },
-                { value: "indigo", label: <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />Indigo</span> },
-              ]}
-            />
-            <span className="text-[10px] text-muted-foreground">ใช้กับปุ่มหลัก สถานะที่เลือก และป้าย — หน้าแอดมินใช้สีเดียวกัน · V3 ไม่ใช้สีธีม/พื้นหลัง/เอฟเฟกต์ที่ตั้งไว้ (ค่าเดิมยังเก็บไว้ เปลี่ยนกลับเมื่อไรก็ได้)</span>
+        <div className="space-y-2 pt-3 border-t border-border/40">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-xs font-semibold text-foreground">สีเน้น (Accent)</span>
+            <span className="text-[10px] text-muted-foreground">
+              ปุ่มหลัก แท็บที่เลือก วงโฟกัส สไลเดอร์ และป้าย — หน้าแอดมินใช้สีนี้เสมอ, หน้าร้านใช้เมื่อเลือก V3 · เห็นผลทันที กดบันทึกเพื่อใช้จริง
+            </span>
           </div>
-        )}
+          <AccentPicker value={form.uiAccent} onChange={(accent) => setForm({ ...form, uiAccent: accent })} />
+          {uiVersion === "v3" && (
+            <p className="text-[10px] text-muted-foreground">V3 ไม่ใช้สีธีม/พื้นหลัง/เอฟเฟกต์ที่ตั้งไว้ (ค่าเดิมยังเก็บไว้ เปลี่ยนกลับเมื่อไรก็ได้)</p>
+          )}
+        </div>
 
         <div className="flex items-center gap-2 pt-2 border-t border-border/40">
           <button

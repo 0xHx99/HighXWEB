@@ -128,7 +128,7 @@ describe("ui-v3.css scope", () => {
   });
 
   it("theme tokens beat the inline owner colours (!important)", () => {
-    expect(css).toMatch(/--primary:\s*var\(--v3-primary\)\s*!important/);
+    expect(css).toMatch(/--primary:\s*var\(--v3-accent\)\s*!important/);
     expect(css).toMatch(/--background:\s*240 10% 3\.9%\s*!important/);
   });
 });
