@@ -4,6 +4,7 @@ import AdminSection from "../shared/AdminSection";
 import { AdminTabProps } from "../shared/AdminTabProps";
 import { type ParticlesConfig } from "@/contexts/SiteSettingsContext";
 import ImageUploadField from "../shared/ImageUploadField";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 const hslToHex = (hslStr: string): string => {
   try {
@@ -255,12 +256,12 @@ const AdminThemeTab = ({ form, setForm, handleSave }: AdminTabProps) => {
           </div>
         )}
         <div>
-          <label className="block text-xs font-semibold text-foreground mb-2">ความโปร่งแสง ({Math.round((form.theme?.backgroundOpacity || 0.3) * 100)}%)</label>
-          <input type="range" min="0" max="1" step="0.05" value={form.theme?.backgroundOpacity || 0.3} onChange={(e) => setForm({ ...form, theme: { ...form.theme, backgroundOpacity: parseFloat(e.target.value) } })} className="w-full accent-primary" />
+          <label className="block text-xs font-semibold text-foreground mb-2">ความโปร่งแสง</label>
+          <RangeSlider display={`${Math.round((form.theme?.backgroundOpacity || 0.3) * 100)}%`} min="0" max="1" step="0.05" value={form.theme?.backgroundOpacity || 0.3} onChange={(e) => setForm({ ...form, theme: { ...form.theme, backgroundOpacity: parseFloat(e.target.value) } })} className="w-full accent-primary" />
         </div>
         <div>
-          <label className="block text-xs font-semibold text-foreground mb-2">ความเบลอ ({form.theme?.backgroundBlur || 0}px)</label>
-          <input type="range" min="0" max="20" step="1" value={form.theme?.backgroundBlur || 0} onChange={(e) => setForm({ ...form, theme: { ...form.theme, backgroundBlur: parseInt(e.target.value) } })} className="w-full accent-primary" />
+          <label className="block text-xs font-semibold text-foreground mb-2">ความเบลอ</label>
+          <RangeSlider display={`${form.theme?.backgroundBlur || 0}px`} min="0" max="20" step="1" value={form.theme?.backgroundBlur || 0} onChange={(e) => setForm({ ...form, theme: { ...form.theme, backgroundBlur: parseInt(e.target.value) } })} className="w-full accent-primary" />
         </div>
       </AdminSection>
 
@@ -268,10 +269,10 @@ const AdminThemeTab = ({ form, setForm, handleSave }: AdminTabProps) => {
         <p className="text-xs text-muted-foreground -mt-1">ควบคุมความแรง glow, มุมเอียง tilt และสี gradient — มีผลทั้งเว็บทันที</p>
         <div>
           <label className="block text-xs font-semibold text-foreground mb-2">
-            ความแรง Glow ({form.theme?.fx3d?.glow ?? 55}%)
+            ความแรง Glow
           </label>
-          <input
-            type="range" min="0" max="100" step="5"
+          <RangeSlider
+            display={`${form.theme?.fx3d?.glow ?? 55}%`} min="0" max="100" step="5"
             value={form.theme?.fx3d?.glow ?? 55}
             onChange={(e) => setForm({ ...form, theme: { ...form.theme, fx3d: { ...(form.theme?.fx3d || { glow: 55, tilt: 3, gradientFrom: "#6366f1", gradientTo: "#a855f7" }), glow: parseInt(e.target.value) } } })}
             className="w-full accent-primary"
@@ -279,10 +280,10 @@ const AdminThemeTab = ({ form, setForm, handleSave }: AdminTabProps) => {
         </div>
         <div>
           <label className="block text-xs font-semibold text-foreground mb-2">
-            มุมเอียง Tilt ({form.theme?.fx3d?.tilt ?? 3}°)
+            มุมเอียง Tilt
           </label>
-          <input
-            type="range" min="0" max="8" step="0.5"
+          <RangeSlider
+            display={`${form.theme?.fx3d?.tilt ?? 3}°`} min="0" max="8" step="0.5"
             value={form.theme?.fx3d?.tilt ?? 3}
             onChange={(e) => setForm({ ...form, theme: { ...form.theme, fx3d: { ...(form.theme?.fx3d || { glow: 55, tilt: 3, gradientFrom: "#6366f1", gradientTo: "#a855f7" }), tilt: parseFloat(e.target.value) } } })}
             className="w-full accent-primary"
@@ -347,20 +348,20 @@ const AdminThemeTab = ({ form, setForm, handleSave }: AdminTabProps) => {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-2">จำนวน ({form.theme.particles.count ?? 40})</label>
-              <input type="range" min="5" max="150" step="5" value={form.theme.particles.count ?? 40} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, count: parseInt(e.target.value) } } })} className="w-full accent-primary" />
+              <label className="block text-xs font-semibold text-foreground mb-2">จำนวน</label>
+              <RangeSlider display={`${form.theme.particles.count ?? 40}`} min="5" max="150" step="5" value={form.theme.particles.count ?? 40} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, count: parseInt(e.target.value) } } })} className="w-full accent-primary" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-2">ความเร็ว ({form.theme.particles.speed ?? 0.5})</label>
-              <input type="range" min="0.1" max="3" step="0.1" value={form.theme.particles.speed ?? 0.5} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, speed: parseFloat(e.target.value) } } })} className="w-full accent-primary" />
+              <label className="block text-xs font-semibold text-foreground mb-2">ความเร็ว</label>
+              <RangeSlider display={`${form.theme.particles.speed ?? 0.5}`} min="0.1" max="3" step="0.1" value={form.theme.particles.speed ?? 0.5} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, speed: parseFloat(e.target.value) } } })} className="w-full accent-primary" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-2">ขนาด ({form.theme.particles.size ?? 2})</label>
-              <input type="range" min="0.5" max="6" step="0.5" value={form.theme.particles.size ?? 2} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, size: parseFloat(e.target.value) } } })} className="w-full accent-primary" />
+              <label className="block text-xs font-semibold text-foreground mb-2">ขนาด</label>
+              <RangeSlider display={`${form.theme.particles.size ?? 2}`} min="0.5" max="6" step="0.5" value={form.theme.particles.size ?? 2} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, size: parseFloat(e.target.value) } } })} className="w-full accent-primary" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-2">ความโปร่งแสง ({Math.round((form.theme.particles.opacity ?? 0.5) * 100)}%)</label>
-              <input type="range" min="0.05" max="1" step="0.05" value={form.theme.particles.opacity ?? 0.5} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, opacity: parseFloat(e.target.value) } } })} className="w-full accent-primary" />
+              <label className="block text-xs font-semibold text-foreground mb-2">ความโปร่งแสง</label>
+              <RangeSlider display={`${Math.round((form.theme.particles.opacity ?? 0.5) * 100)}%`} min="0.05" max="1" step="0.05" value={form.theme.particles.opacity ?? 0.5} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, opacity: parseFloat(e.target.value) } } })} className="w-full accent-primary" />
             </div>
             <div>
               <label className="block text-xs font-semibold text-foreground mb-2">สี</label>
@@ -381,8 +382,8 @@ const AdminThemeTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                 </div>
                 {form.theme.particles.linked && (
                   <div>
-                    <label className="block text-xs font-semibold text-foreground mb-2">ระยะเชื่อม ({form.theme.particles.linkDistance ?? 120}px)</label>
-                    <input type="range" min="50" max="300" step="10" value={form.theme.particles.linkDistance ?? 120} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, linkDistance: parseInt(e.target.value) } } })} className="w-full accent-primary" />
+                    <label className="block text-xs font-semibold text-foreground mb-2">ระยะเชื่อม</label>
+                    <RangeSlider display={`${form.theme.particles.linkDistance ?? 120}px`} min="50" max="300" step="10" value={form.theme.particles.linkDistance ?? 120} onChange={(e) => setForm({ ...form, theme: { ...form.theme, particles: { ...form.theme.particles!, linkDistance: parseInt(e.target.value) } } })} className="w-full accent-primary" />
                   </div>
                 )}
               </>

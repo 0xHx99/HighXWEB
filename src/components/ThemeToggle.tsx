@@ -1,6 +1,8 @@
 import { Moon, Sun, Monitor } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useState, useRef, useEffect } from "react";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { isMinimalPreset } from "@/lib/uiPreset";
 
 const options = [
   { value: "light" as const, label: "สว่าง", icon: Sun },
@@ -22,6 +24,10 @@ const ThemeToggle = () => {
   }, []);
 
   const CurrentIcon = resolvedTheme === "dark" ? Moon : Sun;
+  const { settings } = useSiteSettings();
+
+  // The V3 preset is dark-only, so there is nothing to switch.
+  if (isMinimalPreset(settings.uiVersion)) return null;
 
   return (
     <div className="relative" ref={ref}>

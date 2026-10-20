@@ -27,11 +27,11 @@ export function AdminCard({ title, description, icon, actions, children, classNa
   title?: ReactNode; description?: ReactNode; icon?: ReactNode; actions?: ReactNode; children?: ReactNode; className?: string;
 }) {
   return (
-    <section className={cn("glass-card !p-4 sm:!p-5 space-y-4 min-w-0", className)}>
+    <section className={cn("glass-card !p-4 space-y-3 min-w-0", className)}>
       {(title || actions) && (
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            {title && <h2 className="text-base font-bold text-foreground flex items-center gap-2">{icon}{title}</h2>}
+            {title && <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">{icon}{title}</h2>}
             {description && <p className="text-xs text-muted-foreground mt-0.5">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

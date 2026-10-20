@@ -128,7 +128,7 @@ function Metrics({ openTab }: { openTab: (id: string) => void }) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate">
                     <span className="font-medium">{a.userName || a.userEmail || "ระบบ"}</span>{" "}
-                    <code className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-cyan-300">{a.action}</code>
+                    <code className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-primary">{a.action}</code>
                     {a.target && <span className="text-muted-foreground"> → {a.target}</span>}
                   </p>
                   {a.details && <p className="text-[11px] text-muted-foreground truncate mt-0.5">{a.details}</p>}

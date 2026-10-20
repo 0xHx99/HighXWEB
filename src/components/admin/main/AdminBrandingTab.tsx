@@ -5,6 +5,7 @@ import { AdminTabProps } from "../shared/AdminTabProps";
 import ImageUploadField from "../shared/ImageUploadField";
 import { type HeroBannerConfig } from "@/contexts/SiteSettingsContext";
 import { getAnnouncements } from "@/lib/db";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const [tickerAnnouncements, setTickerAnnouncements] = useState<{ id: string; title: string }[]>([]);
@@ -32,8 +33,8 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
           <ImageUploadField value={form.logoUrl || ""} onChange={(url) => setForm({ ...form, logoUrl: url })} folder="logo" previewClassName="w-10 h-10 rounded-xl object-contain border border-border shrink-0" />
         </div>
         <div>
-          <label className="block text-sm font-semibold text-foreground mb-2">ขนาด Logo ({form.logoSize || 32}px)</label>
-          <input type="range" min="16" max="64" step="2" value={form.logoSize || 32} onChange={(e) => setForm({ ...form, logoSize: parseInt(e.target.value) })} className="w-full accent-primary" />
+          <label className="block text-sm font-semibold text-foreground mb-2">ขนาด Logo</label>
+          <RangeSlider display={`${form.logoSize || 32}px`} min="16" max="64" step="2" value={form.logoSize || 32} onChange={(e) => setForm({ ...form, logoSize: parseInt(e.target.value) })} className="w-full accent-primary" />
           <div className="mt-2 flex items-center gap-3">
             <div className="glass-panel p-3 rounded-xl inline-flex items-center gap-2">
               {form.logoUrl ? (
@@ -70,8 +71,8 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
 
         {form.heroBanner?.showLogo !== false && (
           <div>
-            <label className="block text-sm font-semibold text-foreground mb-2">ขนาด Logo ({form.heroBanner?.logoSize || 48}px)</label>
-            <input type="range" min="24" max="200" step="4" value={form.heroBanner?.logoSize || 48} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), logoSize: parseInt(e.target.value) } })} className="w-full accent-primary" />
+            <label className="block text-sm font-semibold text-foreground mb-2">ขนาด Logo</label>
+            <RangeSlider display={`${form.heroBanner?.logoSize || 48}px`} min="24" max="200" step="4" value={form.heroBanner?.logoSize || 48} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), logoSize: parseInt(e.target.value) } })} className="w-full accent-primary" />
             <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
               <span>24px</span><span>200px</span>
             </div>
@@ -178,10 +179,10 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-foreground mb-1.5">
-                      ตำแหน่งแนวนอน ({hb.imagePositionX ?? 50}%)
+                      ตำแหน่งแนวนอน
                     </label>
                     <div className="flex items-center gap-2">
-                      <input type="range" min={0} max={100} step={1} value={hb.imagePositionX ?? 50}
+                      <RangeSlider display={`${hb.imagePositionX ?? 50}%`} min={0} max={100} step={1} value={hb.imagePositionX ?? 50}
                         onChange={(e) => setHB({ imagePositionX: parseInt(e.target.value) })}
                         className="flex-1 accent-primary" />
                       <button onClick={() => setHB({ imagePositionX: 50 })}
@@ -192,10 +193,10 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-foreground mb-1.5">
-                      ตำแหน่งแนวตั้ง ({hb.imagePositionY ?? 50}%)
+                      ตำแหน่งแนวตั้ง
                     </label>
                     <div className="flex items-center gap-2">
-                      <input type="range" min={0} max={100} step={1} value={hb.imagePositionY ?? 50}
+                      <RangeSlider display={`${hb.imagePositionY ?? 50}%`} min={0} max={100} step={1} value={hb.imagePositionY ?? 50}
                         onChange={(e) => setHB({ imagePositionY: parseInt(e.target.value) })}
                         className="flex-1 accent-primary" />
                       <button onClick={() => setHB({ imagePositionY: 50 })}
@@ -333,8 +334,8 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
 
         {/* Font Size */}
         <div>
-          <label className="block text-sm font-semibold text-foreground mb-2">ขนาดฟอนต์ ({form.heroBanner?.fontSize || 24}px)</label>
-          <input type="range" min="14" max="64" step="2" value={form.heroBanner?.fontSize || 24} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), fontSize: parseInt(e.target.value) } })} className="w-full accent-primary" />
+          <label className="block text-sm font-semibold text-foreground mb-2">ขนาดฟอนต์</label>
+          <RangeSlider display={`${form.heroBanner?.fontSize || 24}px`} min="14" max="64" step="2" value={form.heroBanner?.fontSize || 24} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), fontSize: parseInt(e.target.value) } })} className="w-full accent-primary" />
         </div>
 
         {/* Text Alignment */}
@@ -430,15 +431,15 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
           {form.heroBanner?.typingEnabled !== false && (
             <>
               <div>
-                <label className="block text-xs font-medium text-foreground mb-1.5">ความเร็วพิมพ์ ({form.heroBanner?.typingSpeed || 80}ms)</label>
-                <input type="range" min="20" max="200" step="10" value={form.heroBanner?.typingSpeed || 80} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), typingSpeed: parseInt(e.target.value) } })} className="w-full accent-primary" />
+                <label className="block text-xs font-medium text-foreground mb-1.5">ความเร็วพิมพ์</label>
+                <RangeSlider display={`${form.heroBanner?.typingSpeed || 80}ms`} min="20" max="200" step="10" value={form.heroBanner?.typingSpeed || 80} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), typingSpeed: parseInt(e.target.value) } })} className="w-full accent-primary" />
                 <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
                   <span>เร็ว</span><span>ช้า</span>
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-foreground mb-1.5">Delay ก่อนลบ ({form.heroBanner?.typingDelay || 1500}ms)</label>
-                <input type="range" min="500" max="5000" step="250" value={form.heroBanner?.typingDelay || 1500} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), typingDelay: parseInt(e.target.value) } })} className="w-full accent-primary" />
+                <label className="block text-xs font-medium text-foreground mb-1.5">Delay ก่อนลบ</label>
+                <RangeSlider display={`${form.heroBanner?.typingDelay || 1500}ms`} min="500" max="5000" step="250" value={form.heroBanner?.typingDelay || 1500} onChange={(e) => setForm({ ...form, heroBanner: { ...(form.heroBanner || {} as HeroBannerConfig), typingDelay: parseInt(e.target.value) } })} className="w-full accent-primary" />
                 <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
                   <span>0.5 วินาที</span><span>5 วินาที</span>
                 </div>
@@ -513,8 +514,8 @@ const AdminBrandingTab = ({ form, setForm, handleSave }: AdminTabProps) => {
         {form.ticker?.enabled !== false && (
           <>
             <div>
-              <label className="block text-sm font-semibold text-foreground mb-2">ความเร็วลูป ({form.ticker?.speed || 30} วินาที)</label>
-              <input type="range" min="5" max="120" step="5" value={form.ticker?.speed || 30} onChange={(e) => setForm({ ...form, ticker: { ...(form.ticker || { enabled: true, popupEnabled: true, speed: 30, selectedIds: [] }), speed: parseInt(e.target.value) } })} className="w-full accent-primary" />
+              <label className="block text-sm font-semibold text-foreground mb-2">ความเร็วลูป</label>
+              <RangeSlider display={`${form.ticker?.speed || 30} วินาที`} min="5" max="120" step="5" value={form.ticker?.speed || 30} onChange={(e) => setForm({ ...form, ticker: { ...(form.ticker || { enabled: true, popupEnabled: true, speed: 30, selectedIds: [] }), speed: parseInt(e.target.value) } })} className="w-full accent-primary" />
               <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
                 <span>เร็ว (5s)</span><span>ช้า (120s)</span>
               </div>

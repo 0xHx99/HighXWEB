@@ -5,6 +5,7 @@ import { Loader2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { uploadMedia } from "@/lib/api";
 import { isCssColor, isSafeMediaUrl } from "../../../../server/_shared/linktree";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 export function Section({ title, children, description }: { title: string; description?: string; children: ReactNode }) {
   return (
@@ -83,8 +84,8 @@ export function Range({ label, value, onChange, min, max, step = 1, unit = "" }:
 }) {
   const id = useId();
   return (
-    <Field label={`${label}: ${Number.isInteger(step) ? value : value.toFixed(2)}${unit}`} htmlFor={id}>
-      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-[hsl(var(--primary))]" />
+    <Field label={label} htmlFor={id}>
+      <RangeSlider id={id} min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} display={`${Number.isInteger(step) ? value : value.toFixed(2)}${unit}`} className="w-full" />
     </Field>
   );
 }

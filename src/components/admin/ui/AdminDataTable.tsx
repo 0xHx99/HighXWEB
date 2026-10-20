@@ -340,7 +340,7 @@ const TONES: Record<BadgeTone, string> = {
   success: "bg-emerald-500/10 text-emerald-400 border-emerald-500/25",
   warning: "bg-amber-500/10 text-amber-400 border-amber-500/25",
   danger: "bg-rose-500/10 text-rose-400 border-rose-500/25",
-  info: "bg-cyan-500/10 text-cyan-400 border-cyan-500/25",
+  info: "bg-accent/10 text-accent border-accent/25",
   primary: "bg-primary/10 text-primary border-primary/25",
   muted: "bg-muted/40 text-muted-foreground border-border",
 };

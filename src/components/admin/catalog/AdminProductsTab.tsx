@@ -8,6 +8,7 @@ import { uploadMedia } from "@/lib/api";
 import { toast } from "sonner";
 import ProductTable from "./ProductTable";
 import { cn } from "@/lib/utils";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const [productSearch, setProductSearch] = useState("");
@@ -111,15 +112,16 @@ const AdminProductsTab = ({ form, setForm, handleSave }: AdminTabProps) => {
         </div>
         <div className="flex items-center gap-2 px-3 h-[42px] rounded-xl border border-border/40 bg-muted/20">
           <Minimize2 size={12} className="text-muted-foreground shrink-0" />
-          <input
-            type="range" min={120} max={320} step={10}
+          <RangeSlider
+            min={120} max={320} step={10}
             value={tileSize}
             onChange={(e) => setTileSize(parseInt(e.target.value))}
-            className="w-24 sm:w-32 accent-primary cursor-pointer"
+            className="w-36 sm:w-44 cursor-pointer"
+            display={`${tileSize}px`}
             title={`ขนาดรูป: ${tileSize}px`}
+            aria-label="ขนาดรูปสินค้า"
           />
           <Maximize2 size={12} className="text-muted-foreground shrink-0" />
-          <span className="text-[10px] font-mono text-muted-foreground w-9 text-right">{tileSize}px</span>
         </div>
       </div>
 

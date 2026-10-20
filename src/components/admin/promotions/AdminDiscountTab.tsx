@@ -16,6 +16,7 @@ import { AdminModal, fieldLabel } from "../ui/AdminModal";
 import { AdminCard, AdminSegmented, AdminSwitch, NumberField, PickList } from "../ui/AdminParts";
 import { useTableState } from "../ui/useTableState";
 import type { AdminTabProps } from "../shared/AdminTabProps";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 const DEFAULT_DISCOUNT: DiscountSettings = {
   enabled: false, globalPercent: 0, resellerGlobalPercent: 0, applyTo: "all", selectedProductIds: [], resellerApplyTo: "all", resellerSelectedProductIds: [],
@@ -130,7 +131,7 @@ function StoreDiscountEditor({ title, icon, note, type, percent, amount, scope, 
         </div>
       </div>
       {type === "percent" && (
-        <input type="range" min={0} max={90} value={percent} onChange={(e) => onChange({ percent: Number(e.target.value) })} aria-label={`${title} เปอร์เซ็นต์`} className="w-full accent-primary" />
+        <RangeSlider min={0} max={90} value={percent} onChange={(e) => onChange({ percent: Number(e.target.value) })} aria-label={`${title} เปอร์เซ็นต์`} display={`${percent}%`} className="w-full" />
       )}
       <div>
         <span className={fieldLabel}>ใช้กับ</span>

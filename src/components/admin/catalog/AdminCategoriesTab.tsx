@@ -3,6 +3,7 @@ import { Save, Plus, Trash2, Search, ChevronDown, ChevronUp, FolderOpen, LayoutG
 import { AdminTabProps, generateId } from "../shared/AdminTabProps";
 import { type ProductCategory, type BannerLayout, type CategorySubDisplayMode } from "@/contexts/SiteSettingsContext";
 import ImageUploadField from "../shared/ImageUploadField";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 const AdminCategoriesTab = ({ form, setForm, handleSave }: AdminTabProps) => {
   const [categorySearch, setCategorySearch] = useState("");
@@ -243,8 +244,8 @@ const AdminCategoriesTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                       <ImageUploadField value={cat.bannerUrl || ""} onChange={(url) => updateCategory(cat.id, { bannerUrl: url })} folder={`category-banner/${cat.id}`} compact />
                     </div>
                     <div>
-                      <label className="block text-xs text-muted-foreground mb-1">ความสูง Banner ({cat.bannerHeight || 128}px)</label>
-                      <input type="range" min="64" max="400" step="8" value={cat.bannerHeight || 128} onChange={(e) => updateCategory(cat.id, { bannerHeight: parseInt(e.target.value) })} className="w-full accent-primary" />
+                      <label className="block text-xs text-muted-foreground mb-1">ความสูง Banner</label>
+                      <RangeSlider display={`${cat.bannerHeight || 128}px`} min="64" max="400" step="8" value={cat.bannerHeight || 128} onChange={(e) => updateCategory(cat.id, { bannerHeight: parseInt(e.target.value) })} className="w-full accent-primary" />
                       <div className="flex justify-between text-[10px] text-muted-foreground mt-1"><span>64px</span><span>400px</span></div>
                     </div>
                     <div>

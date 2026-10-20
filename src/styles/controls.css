@@ -1,0 +1,77 @@
+/* ═══════════════════════════════════════════════════════════════
+   Shared form controls (every preset, storefront and admin).
+   Colours come from the theme tokens, so V1/V2/V3 and the admin
+   console each tint them their own way.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Range slider (src/components/ui/range-slider.tsx) ──
+   The fill is a gradient stop at --range-pct, set inline from the value. */
+.ui-range-field {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+}
+.ui-range {
+  --range-track: hsl(var(--muted));
+  --range-fill: hsl(var(--primary));
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 1.25rem; /* hit area; the visible track is 4px */
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  accent-color: hsl(var(--primary)); /* fallback for engines without the pseudo-elements */
+}
+.ui-range:disabled { cursor: not-allowed; opacity: 0.5; }
+.ui-range:focus { outline: none; }
+
+.ui-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--range-fill) 0 var(--range-pct, 0%), var(--range-track) var(--range-pct, 0%) 100%);
+}
+.ui-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px; /* centre on the 4px track */
+  border-radius: 9999px;
+  background: hsl(var(--foreground));
+  border: 2px solid var(--range-fill);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.ui-range:hover::-webkit-slider-thumb { transform: scale(1.1); }
+.ui-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px hsl(var(--primary) / 0.25); }
+
+.ui-range::-moz-range-track { height: 4px; border-radius: 9999px; background: var(--range-track); }
+.ui-range::-moz-range-progress { height: 4px; border-radius: 9999px; background: var(--range-fill); }
+.ui-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: hsl(var(--foreground));
+  border: 2px solid var(--range-fill);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+.ui-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px hsl(var(--primary) / 0.25); }
+
+.ui-range-value {
+  flex: none;
+  min-width: 2.75rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted) / 0.6);
+  color: hsl(var(--foreground));
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}

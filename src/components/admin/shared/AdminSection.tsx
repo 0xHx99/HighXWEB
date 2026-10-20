@@ -29,13 +29,13 @@ const AdminSection = forwardRef<HTMLDivElement, AdminSectionProps>(({
     <div ref={ref} className={`glass-card !p-0 overflow-hidden ${className}`}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between p-4 sm:p-5 hover:bg-muted/20 transition-colors"
+        className="w-full flex items-center justify-between px-4 py-3 hover:bg-muted/20 transition-colors"
       >
         <div className="flex items-center gap-2 min-w-0">
           {icon && <span className="text-primary shrink-0">{icon}</span>}
           <div className="text-left min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-foreground truncate">{title}</h3>
-            {description && <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5 truncate">{description}</p>}
+            <h3 className="text-sm font-semibold text-foreground truncate">{title}</h3>
+            {description && <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{description}</p>}
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -58,7 +58,7 @@ const AdminSection = forwardRef<HTMLDivElement, AdminSectionProps>(({
             transition={{ duration: 0.2, ease: "easeInOut" }}
             className="overflow-hidden"
           >
-            <div className="px-4 sm:px-5 pb-4 sm:pb-5 space-y-5 border-t border-border/20 pt-4">
+            <div className="px-4 pb-4 pt-3 space-y-4 border-t border-border">
               {children}
             </div>
           </motion.div>

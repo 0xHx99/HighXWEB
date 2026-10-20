@@ -1,0 +1,383 @@
+/* ═══════════════════════════════════════════════════════════════
+   UI PRESET V3 — MINIMAL DARK (Supabase / Cloudflare console style)
+
+   Active when <html data-ui-version="v3"> (src/lib/uiPreset.ts).
+   - zinc surfaces: #09090b page, #111113 panels, #27272a hairlines
+   - one accent: emerald (default) or indigo, <html data-ui-accent>;
+     the other one is the secondary accent (badges, info states)
+   - compact controls, 6–8px radii, no glass / glow / 3D / gradients
+   - dark only: the owner's theme colours and light mode don't apply
+
+   Unlayered and scoped by attribute, so it beats Tailwind utilities of
+   lower specificity without touching V1/V2. Token overrides that must
+   beat the inline --primary/--secondary written by SiteSettingsContext
+   use !important (a stylesheet !important wins over inline styles).
+   ═══════════════════════════════════════════════════════════════ */
+
+[data-ui-version="v3"] {
+  /* accent palettes */
+  --v3-primary: 160 84% 39%;          /* emerald-500 #10b981 */
+  --v3-primary-hover: 161 94% 30%;    /* emerald-600 */
+  --v3-primary-fg: 240 10% 4%;
+  --v3-accent: 239 84% 67%;           /* indigo-500 #6366f1 */
+  --v3-accent-fg: 0 0% 100%;
+
+  color-scheme: dark;
+
+  --background: 240 10% 3.9% !important;    /* #09090b */
+  --foreground: 0 0% 98% !important;
+  --card: 240 6% 7% !important;             /* #111113 */
+  --card-foreground: 0 0% 98% !important;
+  --popover: 240 6% 8% !important;
+  --popover-foreground: 0 0% 98% !important;
+  --primary: var(--v3-primary) !important;
+  --primary-foreground: var(--v3-primary-fg) !important;
+  --primary-glow: var(--v3-primary) !important;
+  --secondary: 240 4% 14% !important;
+  --secondary-foreground: 0 0% 98% !important;
+  --muted: 240 4% 12% !important;
+  --muted-foreground: 240 5% 65% !important; /* zinc-400 */
+  --accent: var(--v3-accent) !important;
+  --accent-foreground: var(--v3-accent-fg) !important;
+  --destructive: 0 72% 51% !important;
+  --destructive-foreground: 0 0% 100% !important;
+  --success: 160 84% 39% !important;
+  --warning: 38 92% 50% !important;
+  --border: 240 4% 16% !important;          /* #27272a */
+  --input: 240 4% 16% !important;
+  --ring: 240 4% 30% !important;            /* zinc-700-ish focus ring */
+  --radius: 0.5rem !important;
+
+  --v3-border-strong: 240 5% 26%;           /* #3f3f46 */
+  --v3-surface-hover: 240 4% 12%;
+  --v3-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Effects off: flat gradients, no glow / tilt */
+  --gradient-primary: linear-gradient(hsl(var(--v3-primary)), hsl(var(--v3-primary))) !important;
+  --fx-grad-from: hsl(var(--v3-primary)) !important;
+  --fx-grad-to: hsl(var(--v3-primary)) !important;
+  --fx-glow: 0 !important;
+  --fx-tilt: 0deg !important;
+  --glow-1: 240 4% 16% !important;
+  --glow-2: 240 4% 16% !important;
+
+  --font-body: "Inter", "Prompt", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-heading: "Inter", "Prompt", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-button: var(--font-body);
+  --font-product: var(--font-body);
+  --font-brand: var(--font-body);
+}
+[data-ui-version="v3"][data-ui-accent="indigo"] {
+  --v3-primary: 239 84% 67%;
+  --v3-primary-hover: 243 75% 59%;
+  --v3-primary-fg: 0 0% 100%;
+  --v3-accent: 160 84% 39%;
+  --v3-accent-fg: 240 10% 4%;
+}
+
+/* ── Page ── */
+[data-ui-version="v3"] body {
+  background: hsl(var(--background)) !important;
+  /* faint 32px grid, fading out below the fold */
+  background-image:
+    linear-gradient(to right, hsl(0 0% 100% / 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(0 0% 100% / 0.025) 1px, transparent 1px) !important;
+  background-size: 32px 32px !important;
+  background-attachment: fixed !important;
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+[data-ui-version="v3"] h1,
+[data-ui-version="v3"] h2,
+[data-ui-version="v3"] h3,
+[data-ui-version="v3"] h4 {
+  font-family: var(--font-heading);
+  letter-spacing: -0.015em;
+}
+[data-ui-version="v3"] ::selection { background: hsl(var(--primary) / 0.3); }
+
+/* ── Surfaces ── */
+[data-ui-version="v3"] .glass-card {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform: none;
+  /* padding stays with the component (many cards are p-0 / edge-to-edge) */
+}
+[data-ui-version="v3"] .glass-panel,
+[data-ui-version="v3"] .table-glass,
+[data-ui-version="v3"] .output-glass {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+[data-ui-version="v3"] .glass-card-hover { transition: border-color 120ms ease, background-color 120ms ease; }
+[data-ui-version="v3"] .glass-card-hover:hover,
+[data-ui-version="v3"] a.glass-card-hover:hover {
+  transform: none;
+  border-color: hsl(var(--v3-border-strong));
+  background: hsl(240 5% 9%);
+  box-shadow: none;
+}
+[data-ui-version="v3"] .nav-glass {
+  background: hsl(var(--background) / 0.85);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+[data-ui-version="v3"] .ticker-bar {
+  background: hsl(var(--card));
+  backdrop-filter: none;
+  border-bottom: 1px solid hsl(var(--border));
+}
+/* shadcn dialogs only (bg-background) — lightboxes and side sheets keep their own look */
+[data-ui-version="v3"] [role="dialog"].bg-background,
+[data-ui-version="v3"] [role="alertdialog"].bg-background {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  box-shadow: 0 16px 48px -12px rgb(0 0 0 / 0.7);
+}
+[data-ui-version="v3"] [role="separator"] { background: hsl(var(--border)); }
+
+/* Radii: sharp to slightly rounded. Pills / avatars (rounded-full) stay round. */
+[data-ui-version="v3"] .rounded-3xl,
+[data-ui-version="v3"] .rounded-2xl,
+[data-ui-version="v3"] .\!rounded-3xl,
+[data-ui-version="v3"] .\!rounded-2xl,
+[data-ui-version="v3"] .rounded-\[1\.5rem\] { border-radius: 0.5rem !important; }
+[data-ui-version="v3"] .rounded-xl,
+[data-ui-version="v3"] .\!rounded-xl { border-radius: 0.375rem !important; }
+
+/* ── Decoration off ── */
+[data-ui-version="v3"] .gradient-text,
+[data-ui-version="v3"] .gradient-text-subtle {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: hsl(var(--foreground));
+}
+[data-ui-version="v3"] .hover-glow::before,
+[data-ui-version="v3"] .glass-shine::after,
+[data-ui-version="v3"] .btn-magnetic::after,
+[data-ui-version="v3"] .nav-glass::after { display: none; }
+[data-ui-version="v3"] .aurora-bg { background: none; animation: none; }
+[data-ui-version="v3"] .card-3d:hover,
+[data-ui-version="v3"] .depth-lift:hover,
+[data-ui-version="v3"] .glass-card:hover { transform: none; }
+[data-ui-version="v3"] .depth-lift:hover { box-shadow: none; }
+[data-ui-version="v3"] .animate-glow-pulse,
+[data-ui-version="v3"] .animate-float,
+[data-ui-version="v3"] .animate-float-bounce,
+[data-ui-version="v3"] .float-soft,
+[data-ui-version="v3"] .float-soft-delay,
+[data-ui-version="v3"] .animate-subtle-rotate,
+[data-ui-version="v3"] .animate-shimmer,
+[data-ui-version="v3"] .aurora-bg { animation: none !important; }
+/* Blurred colour blobs behind heroes and cards */
+[data-ui-version="v3"] .absolute.blur-3xl,
+[data-ui-version="v3"] .absolute.blur-2xl,
+[data-ui-version="v3"] .fixed.blur-3xl { display: none !important; }
+/* Coloured glow shadows → a plain dark drop shadow */
+[data-ui-version="v3"] [class*="shadow-primary"],
+[data-ui-version="v3"] [class*="shadow-accent"],
+[data-ui-version="v3"] [class*="shadow-purple"],
+[data-ui-version="v3"] [class*="shadow-violet"],
+[data-ui-version="v3"] [class*="shadow-indigo"] { --tw-shadow-color: rgb(0 0 0 / 0.35); --tw-shadow: var(--tw-shadow-colored); }
+
+/* ── Buttons: px-3 py-1.5 text-sm, 6px radius ── */
+[data-ui-version="v3"] .btn-gradient,
+[data-ui-version="v3"] .btn-primary {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  border: 1px solid hsl(var(--v3-primary-hover));
+  border-radius: 0.375rem;
+  box-shadow: none;
+  font-weight: 500;
+  filter: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+[data-ui-version="v3"] .btn-gradient:hover,
+[data-ui-version="v3"] .btn-primary:hover {
+  background: hsl(var(--v3-primary-hover));
+  transform: none;
+  filter: none;
+  box-shadow: none;
+}
+[data-ui-version="v3"] .btn-gradient:active,
+[data-ui-version="v3"] .btn-primary:active { transform: none; }
+[data-ui-version="v3"] .btn-glass {
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+[data-ui-version="v3"] .btn-glass:hover {
+  background: hsl(var(--v3-surface-hover));
+  border-color: hsl(var(--v3-border-strong));
+}
+[data-ui-version="v3"] button:focus-visible,
+[data-ui-version="v3"] a:focus-visible,
+[data-ui-version="v3"] [role="button"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px hsl(var(--background)), 0 0 0 2px hsl(var(--primary) / 0.7);
+}
+
+/* ── Inputs: border-zinc-800, focus ring-1 ring-zinc-700 ── */
+[data-ui-version="v3"] .input-glass,
+[data-ui-version="v3"] textarea,
+[data-ui-version="v3"] select,
+[data-ui-version="v3"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]) {
+  background-color: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  color: hsl(var(--foreground));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+/* Compact height only: horizontal padding stays per field (pl-9 leaves room for search icons). */
+[data-ui-version="v3"] input.input-glass,
+[data-ui-version="v3"] select.input-glass {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+  min-height: 2.25rem;
+}
+[data-ui-version="v3"] .input-glass:focus,
+[data-ui-version="v3"] textarea:focus,
+[data-ui-version="v3"] select:focus,
+[data-ui-version="v3"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):focus {
+  outline: none;
+  border-color: hsl(var(--v3-border-strong));
+  box-shadow: 0 0 0 1px hsl(var(--ring));
+}
+[data-ui-version="v3"] input::placeholder,
+[data-ui-version="v3"] textarea::placeholder { color: hsl(240 4% 46%); }
+[data-ui-version="v3"] input[type="checkbox"],
+[data-ui-version="v3"] input[type="radio"] { accent-color: hsl(var(--primary)); }
+
+/* Native <select>: kept native (keyboard, screen readers, mobile pickers),
+   restyled with a chevron and a dark option list. */
+[data-ui-version="v3"] select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 2rem !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 1rem;
+  cursor: pointer;
+}
+[data-ui-version="v3"] select:hover { border-color: hsl(var(--v3-border-strong)); }
+[data-ui-version="v3"] select option,
+[data-ui-version="v3"] select optgroup {
+  background: hsl(var(--popover));
+  color: hsl(var(--foreground));
+}
+
+/* Legacy toggle switches */
+[data-ui-version="v3"] .toggle-slider { width: 2.25rem; height: 1.25rem; background: hsl(var(--v3-border-strong)); }
+[data-ui-version="v3"] .toggle-slider::before { width: 0.875rem; height: 0.875rem; left: 3px; bottom: 3px; background: #fafafa; }
+[data-ui-version="v3"] .toggle-active { background: hsl(var(--primary)); }
+[data-ui-version="v3"] .toggle-active::before { transform: translateX(16px); background: #fff; }
+[data-ui-version="v3"] [role="switch"][data-state="checked"] { background-color: hsl(var(--primary)); }
+
+/* Sliders take the accent; the badge reads as a mono chip */
+[data-ui-version="v3"] .ui-range { --range-track: hsl(var(--border)); }
+[data-ui-version="v3"] .ui-range-value { background: hsl(var(--card)); font-family: var(--v3-mono); }
+
+/* ── Menus, popovers, toasts ── */
+[data-ui-version="v3"] [role="menu"],
+[data-ui-version="v3"] [role="listbox"],
+[data-ui-version="v3"] [data-radix-popper-content-wrapper] > [role="dialog"] {
+  background: hsl(var(--popover));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  padding: 0.25rem;
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  backdrop-filter: none;
+}
+[data-ui-version="v3"] [role="menuitem"],
+[data-ui-version="v3"] [role="menuitemcheckbox"],
+[data-ui-version="v3"] [role="menuitemradio"],
+[data-ui-version="v3"] [role="option"] {
+  border-radius: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.8125rem;
+  color: hsl(var(--foreground));
+  transition: background-color 80ms ease;
+}
+/* shadcn highlights items with bg-accent; in V3 accent is a brand colour,
+   so hover/keyboard focus gets a neutral surface instead. */
+[data-ui-version="v3"] [role="menuitem"][data-highlighted],
+[data-ui-version="v3"] [role="menuitem"]:focus,
+[data-ui-version="v3"] [role="menuitemcheckbox"][data-highlighted],
+[data-ui-version="v3"] [role="menuitemradio"][data-highlighted],
+[data-ui-version="v3"] [role="option"][data-highlighted],
+[data-ui-version="v3"] [role="option"][aria-selected="true"] {
+  background: hsl(var(--v3-surface-hover)) !important;
+  color: hsl(var(--foreground)) !important;
+}
+[data-ui-version="v3"] [role="menuitem"].text-destructive[data-highlighted] { color: hsl(var(--destructive)) !important; }
+[data-ui-version="v3"] [data-sonner-toaster] [data-sonner-toast] {
+  background: hsl(var(--popover));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  color: hsl(var(--foreground));
+}
+
+/* ── Tabs: segmented, neutral ── */
+[data-ui-version="v3"] [role="tablist"] {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  padding: 2px;
+  backdrop-filter: none;
+}
+[data-ui-version="v3"] [role="tab"] { border-radius: 0.25rem; font-weight: 500; }
+[data-ui-version="v3"] [role="tab"][data-state="active"],
+[data-ui-version="v3"] [role="tab"][aria-selected="true"] {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+  box-shadow: inset 0 0 0 1px hsl(var(--v3-border-strong));
+}
+
+/* ── Tables ── */
+[data-ui-version="v3"] table thead th {
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid hsl(var(--border));
+}
+[data-ui-version="v3"] table tbody tr { border-color: hsl(var(--border)); }
+[data-ui-version="v3"] table tbody tr:hover { background: hsl(var(--v3-surface-hover) / 0.6); }
+
+/* ── Badges & numbers ── */
+[data-ui-version="v3"] [data-badge] { border-radius: 0.375rem; font-weight: 500; }
+[data-ui-version="v3"] .font-mono,
+[data-ui-version="v3"] code,
+[data-ui-version="v3"] kbd { font-family: var(--v3-mono); }
+[data-ui-version="v3"] [role="progressbar"] { background: hsl(var(--border)); }
+[data-ui-version="v3"] [role="progressbar"] > div { background: hsl(var(--primary)); }
+
+/* ── Scrollbars ── */
+[data-ui-version="v3"] * { scrollbar-color: hsl(var(--border)) transparent; }
+[data-ui-version="v3"] *::-webkit-scrollbar-thumb { background: hsl(var(--border)); }
+[data-ui-version="v3"] *::-webkit-scrollbar-thumb:hover { background: hsl(var(--v3-border-strong)); }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui-version="v3"] * { transition-duration: 0ms !important; }
+}

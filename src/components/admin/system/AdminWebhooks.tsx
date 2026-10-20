@@ -475,7 +475,7 @@ const SignupEmbedFieldToggles = ({ value, onChange }: { value: Partial<Record<Si
               type="button"
               onClick={() => toggle(opt.key)}
               aria-pressed={on}
-              className={`text-[11px] px-2 py-1 rounded-md border transition-colors whitespace-nowrap ${on ? "border-cyan-500/50 bg-cyan-500/10 text-foreground" : "border-zinc-800 bg-zinc-900 text-muted-foreground line-through"}`}
+              className={`text-[11px] px-2 py-1 rounded-md border transition-colors whitespace-nowrap ${on ? "border-primary/50 bg-primary/10 text-foreground" : "border-zinc-800 bg-zinc-900 text-muted-foreground line-through"}`}
             >
               {opt.emoji} {opt.label}
             </button>
@@ -640,7 +640,7 @@ const WebhookLogPanel = () => {
     <div key={entry.id} className="hover:bg-white/5 px-1 -mx-1 rounded">
       <span className="text-slate-500">[{t}]</span>{" "}
       <span className={`font-bold ${color}`}>{level}</span>{" "}
-      <span className="text-cyan-400">{entry.type}</span>
+      <span className="text-accent">{entry.type}</span>
       <span className="text-slate-500">{http}</span>
       {detail && <span className="text-slate-400"> — {detail}</span>}
     </div>

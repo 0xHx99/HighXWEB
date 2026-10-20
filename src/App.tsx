@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { useEffect, lazy, Suspense } from "react";
 import { AuthProvider } from "@/contexts/AuthContext";
-import { SiteSettingsProvider } from "@/contexts/SiteSettingsContext";
+import { SiteSettingsProvider, useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { isMinimalPreset } from "@/lib/uiPreset";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { CartProvider, useCart } from "@/contexts/CartContext";
 import Navbar from "@/components/Navbar";
@@ -127,7 +128,9 @@ const NotificationAuthBridge = () => {
 /** Renders heavy visual backdrops respecting the resource-saver setting. */
 const PerformanceBackdrops = () => {
   const { isSaver, isHigh } = usePerformanceMode();
-  if (isSaver) return null;
+  const { settings } = useSiteSettings();
+  // The V3 minimal preset has no decorative backdrops (and skips their canvas work).
+  if (isSaver || isMinimalPreset(settings.uiVersion)) return null;
   return (
     <>
       {isHigh && <GlowOrbs />}

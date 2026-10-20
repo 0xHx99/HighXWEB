@@ -5,6 +5,9 @@ import type { BackgroundEffect, LoaderStyle } from "@/contexts/SiteSettingsConte
 import Loader from "@/components/Loader";
 import { Sparkles, Grid3x3, Waves, CircleDot, Layers, Terminal, Command, UserCog, LogOut, Save, Zap, Gauge, Leaf, Cpu, Eye, EyeOff, Palette, RefreshCw, Stars, Cloud, CloudRain } from "lucide-react";
 import { usePerformanceMode, setPerformancePreview, type PerformanceMode } from "@/hooks/usePerformanceMode";
+import { RangeSlider } from "@/components/ui/range-slider";
+import { AdminSegmented } from "@/components/admin/ui/AdminParts";
+import { applyUiPreset, normalizeUiAccent, normalizeUiVersion, type UIVersion } from "@/lib/uiPreset";
 
 interface Props {
   form: any;
@@ -81,17 +84,18 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
     }
   };
 
-  // UI Version preset (V1 = Liquid Glass, V2 = Awang Violet)
-  const uiVersion: "v1" | "v2" = form.uiVersion === "v2" ? "v2" : "v1";
-  const [uiPreview, setUiPreview] = useState<"v1" | "v2" | null>(null);
-  const setUiVersion = (v: "v1" | "v2") => setForm({ ...form, uiVersion: v });
+  // Global UI preset (src/lib/uiPreset.ts) with live hover preview
+  const uiVersion = normalizeUiVersion(form.uiVersion);
+  const uiAccent = normalizeUiAccent(form.uiAccent);
+  const [uiPreview, setUiPreview] = useState<UIVersion | null>(null);
+  const setUiVersion = (v: UIVersion) => setForm({ ...form, uiVersion: v });
   useEffect(() => {
-    if (uiPreview) document.documentElement.setAttribute("data-ui-version", uiPreview);
+    if (uiPreview) applyUiPreset(uiPreview, uiAccent);
     return () => {
-      // restore saved
-      document.documentElement.setAttribute("data-ui-version", uiVersion);
+      // restore saved (the light/dark class comes back from ThemeContext on reload)
+      applyUiPreset(uiVersion, uiAccent);
     };
-  }, [uiPreview, uiVersion]);
+  }, [uiPreview, uiVersion, uiAccent]);
 
   const UI_PRESETS = [
     {
@@ -105,6 +109,12 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
       label: "Main Preset Hx",
       desc: "พรีเซ็ตหลักของ Hx — ดำสนิท ม่วงนีออน solid card ปุ่ม pill",
       swatch: ["#7c3aed", "#a855f7", "#c084fc", "#0a0510"],
+    },
+    {
+      id: "v3" as const,
+      label: "V3 — Minimal Dark",
+      desc: "สไตล์คอนโซล Supabase / Cloudflare — พื้น zinc เส้นขอบบาง ปุ่มกะทัดรัด สีเน้นเดียว ไม่มีเอฟเฟกต์ (ล็อกโหมดมืด)",
+      swatch: uiAccent === "indigo" ? ["#6366f1", "#10b981", "#27272a", "#09090b"] : ["#10b981", "#6366f1", "#27272a", "#09090b"],
     },
   ];
 
@@ -125,7 +135,7 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
           <b> วางเมาส์เพื่อพรีวิวสด</b> — กด "ตั้งเป็นค่านี้" เพื่อบันทึก จากนั้นกดปุ่มบันทึกด้านล่าง
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {UI_PRESETS.map((p) => {
             const isSaved = uiVersion === p.id;
             const isPreviewing = uiPreview === p.id;
@@ -169,6 +179,21 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
             );
           })}
         </div>
+
+        {uiVersion === "v3" && (
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border/40">
+            <span className="text-xs font-semibold text-foreground">สีเน้นของ V3</span>
+            <AdminSegmented
+              value={uiAccent}
+              onChange={(v) => setForm({ ...form, uiAccent: v })}
+              options={[
+                { value: "emerald", label: <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />Emerald</span> },
+                { value: "indigo", label: <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />Indigo</span> },
+              ]}
+            />
+            <span className="text-[10px] text-muted-foreground">ใช้กับปุ่มหลัก สถานะที่เลือก และป้าย — หน้าแอดมินใช้สีเดียวกัน · V3 ไม่ใช้สีธีม/พื้นหลัง/เอฟเฟกต์ที่ตั้งไว้ (ค่าเดิมยังเก็บไว้ เปลี่ยนกลับเมื่อไรก็ได้)</span>
+          </div>
+        )}
 
         <div className="flex items-center gap-2 pt-2 border-t border-border/40">
           <button
@@ -302,18 +327,18 @@ const AdminEffectsTab = ({ form, setForm, handleSave }: Props) => {
         {bg.effect !== "none" && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
             <label className="block">
-              <span className="text-[11px] text-muted-foreground">ความเข้ม ({Math.round((bg.opacity ?? 0.35) * 100)}%)</span>
-              <input
-                type="range" min={0} max={1} step={0.05}
+              <span className="text-[11px] text-muted-foreground">ความเข้ม</span>
+              <RangeSlider
+                display={`${Math.round((bg.opacity ?? 0.35) * 100)}%`} min={0} max={1} step={0.05}
                 value={bg.opacity ?? 0.35}
                 onChange={(e) => setBg({ opacity: parseFloat(e.target.value) })}
                 className="w-full accent-primary"
               />
             </label>
             <label className="block">
-              <span className="text-[11px] text-muted-foreground">ความเร็ว ({(bg.speed ?? 1).toFixed(1)}x)</span>
-              <input
-                type="range" min={0.1} max={3} step={0.1}
+              <span className="text-[11px] text-muted-foreground">ความเร็ว</span>
+              <RangeSlider
+                display={`${(bg.speed ?? 1).toFixed(1)}x`} min={0.1} max={3} step={0.1}
                 value={bg.speed ?? 1}
                 onChange={(e) => setBg({ speed: parseFloat(e.target.value) })}
                 className="w-full accent-primary"

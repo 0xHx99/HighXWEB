@@ -4,6 +4,7 @@ import { getSettingsWithAccess, saveSettings } from "@/lib/db";
 import { isPrivateSettingKey, withoutPrivateSettings } from "../../server/_shared/settingsPrivacy";
 import { getAccessToken } from "@/lib/api";
 import { TENANT_BRAND, TENANT_THEME, TENANT_HERO, TENANT_DEFAULT_CATEGORIES, TENANT_URLS } from "@/lib/tenantConfig";
+import { applyUiPreset, isMinimalPreset, normalizeUiAccent, normalizeUiVersion, type UIAccent, type UIVersion } from "@/lib/uiPreset";
 
 export type ParticleMode = "default" | "snow" | "stars" | "bubbles";
 export type BackgroundEffect = "none" | "grid" | "dots" | "waves" | "aurora" | "matrix" | "starfield" | "mesh" | "noise" | "ripple";
@@ -448,10 +449,12 @@ interface MatchReceiverAccount {
   type: 'bank' | 'promptpay' | 'truewallet';
 }
 
-export type UIVersion = "v1" | "v2";
+export type { UIVersion, UIAccent };
 
 interface SiteSettings {
   uiVersion?: UIVersion;
+  /** V3 only: the single accent colour (primary CTAs, active states, badges). */
+  uiAccent?: UIAccent;
   bankAccountInfo: string;
   matchReceiverAccount: string;
   matchReceiverAccounts: MatchReceiverAccount[];
@@ -1047,12 +1050,10 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setFontVar("--font-brand",   settings.theme.fontBrand);
   }, [settings.theme]);
 
-  // Apply UI version (v1 = Liquid Glass, v2 = Awang Violet)
+  // Apply UI preset (v1 Liquid Glass, v2 Main Preset Hx, v3 Minimal Dark — src/lib/uiPreset.ts)
   useEffect(() => {
-    const raw = (settings.uiVersion as string) || "v1";
-    const version: UIVersion = raw === "v2" ? "v2" : "v1";
-    document.documentElement.setAttribute("data-ui-version", version);
-  }, [settings.uiVersion]);
+    applyUiPreset(normalizeUiVersion(settings.uiVersion), normalizeUiAccent(settings.uiAccent));
+  }, [settings.uiVersion, settings.uiAccent]);
 
   // Apply 3D effect CSS variables (glow / tilt / gradient)
   useEffect(() => {
@@ -1127,8 +1128,8 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   return (
     <SiteSettingsContext.Provider value={{ settings, updateSettings, loading, setLivePreview, isLivePreviewing: !!livePreview, fullView }}>
 
-      {/* Background layers */}
-      {(settings.theme.backgroundImage || settings.theme.backgroundColor) && (
+      {/* Background layers (V3 is a flat, effect-free preset: none) */}
+      {!isMinimalPreset(settings.uiVersion) && (settings.theme.backgroundImage || settings.theme.backgroundColor) && (
         <div className="fixed inset-0 pointer-events-none" style={{ zIndex: 1 }}>
           {/* Color layer */}
           {settings.theme.backgroundColor && (

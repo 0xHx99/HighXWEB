@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Play, Pause, Volume2, VolumeX, ChevronDown, Music } from "lucide-react";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLocation } from "react-router-dom";
+import { RangeSlider } from "@/components/ui/range-slider";
 
 const GlobalMusicPlayer = () => {
   const { settings } = useSiteSettings();
@@ -196,17 +197,15 @@ const GlobalMusicPlayer = () => {
             </div>
 
             <div className="px-4 pb-1">
-              <input
-                type="range"
+              <RangeSlider
                 min={0}
                 max={duration || 100}
                 step={0.1}
                 value={currentTime}
                 onChange={seekTo}
-                className="w-full h-1 appearance-none rounded-full cursor-pointer"
-                style={{
-                  background: `linear-gradient(to right, hsl(var(--primary)) ${(currentTime / (duration || 1)) * 100}%, hsl(var(--muted)) ${(currentTime / (duration || 1)) * 100}%)`,
-                }}
+                showValue={false}
+                aria-label="ตำแหน่งเพลง"
+                className="w-full cursor-pointer"
               />
               <div className="flex justify-between mt-1">
                 <span className="text-[10px] text-muted-foreground/50">{formatTime(currentTime)}</span>
@@ -230,11 +229,12 @@ const GlobalMusicPlayer = () => {
                       exit={{ opacity: 0, x: -5 }}
                       className="absolute bottom-full left-0 mb-2 px-3 py-2 rounded-xl backdrop-blur-xl border border-border/30 bg-background/95"
                     >
-                      <input
-                        type="range"
+                      <RangeSlider
                         min={0}
                         max={1}
                         step={0.01}
+                        showValue={false}
+                        aria-label="ระดับเสียง"
                         value={isMuted ? 0 : volume}
                         onChange={(e) => {
                           const v = parseFloat(e.target.value);
@@ -242,7 +242,7 @@ const GlobalMusicPlayer = () => {
                           if (v > 0) setIsMuted(false);
                           else setIsMuted(true);
                         }}
-                        className="w-24 h-1 appearance-none rounded-full cursor-pointer"
+                        className="w-24 cursor-pointer"
                       />
                     </motion.div>
                   )}
