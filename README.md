@@ -62,8 +62,8 @@ Vite reads it when building. Only `VITE_*` keys reach the browser bundle, so **n
 |---|---|---|
 | `JWT_SECRET` | ✅ | `server/auth.ts`, `server/_shared/jwtAuth.ts`. Signs every login token. Needs **≥ 32 characters** (shorter counts as unset); **rotating it signs everyone out** |
 | `CRON_SECRET` | ✅ | `daily-summary`, `auto-archive-keys`, `cleanup-logs`, `send-webhook`. Must equal the cron Worker's `CRON_SECRET` |
-| `THUNDER_API_KEY` | optional | Slip verification / QR top-up (Thunder) |
-| `SLIP2GO_API_KEY`, `RDCW_CLIENT_ID`, `RDCW_CLIENT_SECRET`, `PLERNPAY_CLIENT_ID`, `PLERNPAY_CLIENT_SECRET`, `TRUEWALLET_API_URL` | optional | Other payment providers |
+| `PLERNPAY_CLIENT_ID`, `PLERNPAY_CLIENT_SECRET` | optional | QR PromptPay top-ups (PlernPay, the only payment provider) |
+| `TRUEWALLET_API_URL` | optional | TrueMoney voucher redeem endpoint |
 
 Provider keys saved on the **Admin page** (stored in D1) take priority over these env values.
 
@@ -122,7 +122,7 @@ It's safe to re-run, and it skips anything that already exists. Steps:
 2. Asks for the Pages project name, the R2 bucket name and the site URL, and saves the answers to `setup.config.json` (git-ignored).
 3. **D1:** creates `hightxclient-db` if `database_id` is a placeholder, writes the ID into `wrangler.toml` and applies `migrations/` remotely.
 4. **R2:** creates the bucket, enables its public `r2.dev` URL and writes it into `wrangler.toml` and `.env`.
-5. **Pages:** creates the project and sets the `CRON_SECRET` and `JWT_SECRET` secrets (random values that are never written to disk), plus `THUNDER_API_KEY` if you give one.
+5. **Pages:** creates the project and sets the `CRON_SECRET` and `JWT_SECRET` secrets (random values that are never written to disk), plus the PlernPay client ID/secret if you give them.
 6. Builds and deploys the site and API.
 7. Deploys the cron Worker and gives it the same `CRON_SECRET`.
 

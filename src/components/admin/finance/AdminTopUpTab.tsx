@@ -7,7 +7,6 @@ import { adminPromoUsage, type PromoUsageStat } from "@/lib/db";
 import AdminTopUpProviders from "./AdminTopUpProviders";
 import { AdminDrawer } from "../ui/AdminModal";
 import { AdminPageHeader } from "../ui/AdminDataTable";
-import SlipQuotaLive from "@/components/topup/SlipQuotaLive";
 import { absoluteUrl, siteOrigin } from "@/lib/links";
 
 interface BankAccountEntry {
@@ -71,9 +70,6 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
     <div className="space-y-6">
       <AdminPageHeader title="ช่องทางเติมเงิน" description="ช่องทางเติมเงิน บัญชีรับโอน Payment Gateway ค่าธรรมเนียม และ Gift Code" />
 
-      {/* Realtime Slip Quota */}
-      <SlipQuotaLive />
-
       {/* Master Toggle */}
       <div className="glass-card space-y-4">
         <h3 className="text-base font-bold text-foreground flex items-center gap-2"><Wallet size={16} /> ระบบเติมเงิน</h3>
@@ -111,10 +107,9 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
             <span className="text-sm font-semibold flex items-center gap-2"><QrCode size={15} className="text-primary" /> Payment Gateway & QR</span>
             <span className="text-[11px] text-muted-foreground">ตั้งค่า →</span>
           </div>
-          <p className="text-[12px] text-muted-foreground mt-1">API ตรวจสลิป / ซองอั่งเปา / QR PromptPay (PlernPay) และ Webhook</p>
+          <p className="text-[12px] text-muted-foreground mt-1">QR PromptPay (PlernPay) / ซองอั่งเปา และ Webhook</p>
           <div className="flex flex-wrap gap-1.5 mt-3 text-[11px]">
             <span className={`px-2 py-0.5 rounded border ${topUp.qrEnabled ? "border-emerald-500/30 text-emerald-300" : "border-border text-muted-foreground"}`}>QR {topUp.qrEnabled ? `เปิด · ${topUp.qrExpireMinutes ?? 15} นาที` : "ปิด"}</span>
-            <span className={`px-2 py-0.5 rounded border ${topUp.bankSlipEnabled ? "border-emerald-500/30 text-emerald-300" : "border-border text-muted-foreground"}`}>สลิป {topUp.bankSlipEnabled ? "เปิด" : "ปิด"}</span>
             <span className={`px-2 py-0.5 rounded border ${topUp.voucherEnabled ? "border-emerald-500/30 text-emerald-300" : "border-border text-muted-foreground"}`}>อั่งเปา {topUp.voucherEnabled ? "เปิด" : "ปิด"}</span>
           </div>
         </button>
@@ -278,9 +273,7 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
           <div className="glass-card space-y-4">
             <h3 className="text-base font-bold text-foreground flex items-center gap-2"><CreditCard size={16} /> ช่องทางเติมเงิน</h3>
             {([
-              { key: "bankSlipEnabled" as const, label: "สลิปธนาคาร (อัปโหลดรูป)", Icon: CreditCard },
               { key: "qrEnabled" as const, label: "สร้าง QR Code ให้สแกน (PromptPay)", Icon: QrCode },
-              { key: "truewalletEnabled" as const, label: "TrueWallet (สลิป)", Icon: Wallet },
               { key: "voucherEnabled" as const, label: "ซองอั่งเปา TrueWallet", Icon: Gift },
               { key: "giftCodeEnabled" as const, label: "Gift Code", Icon: Tag },
             ]).map(ch => (
@@ -353,13 +346,6 @@ const AdminTopUpTab = ({ form, setForm, handleSave }: AdminTabProps) => {
                   <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                     <Eye size={14} className="text-primary" /> Preview: บัญชีที่ระบบยอมรับ
                   </div>
-
-                  {allAccounts.length === 0 && !hasTwPhone && !form.matchReceiverName && (
-                    <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3 text-xs text-destructive flex items-start gap-2">
-                      <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                      <span><strong>⚠️ ยังไม่ได้ตั้งค่าบัญชีร้าน!</strong> ระบบจะพึ่ง Thunder API Whitelist เพียงอย่างเดียว หากไม่ได้ตั้งค่าใน Thunder Dashboard ด้วย ลูกค้าจะเอาสลิปจากบัญชีใดก็ได้มาเติมเงิน</span>
-                    </div>
-                  )}
 
                   {allAccounts.length > 0 && (
                     <div className="space-y-2">

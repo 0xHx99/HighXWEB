@@ -22,10 +22,8 @@ const handlers: Record<string, () => Promise<{ default: (req: Request, ctx: Requ
   "redeem-giftcode": () => import("../../server/redeem-giftcode"),
   "send-webhook": () => import("../../server/send-webhook"),
   "spin-wheel": () => import("../../server/spin-wheel"),
-  "thunder-info": () => import("../../server/thunder-info"),
   "topup-qr": () => import("../../server/topup-qr"),
   "upload-media": () => import("../../server/upload-media"),
-  "verify-slip": () => import("../../server/verify-slip"),
 };
 
 /**

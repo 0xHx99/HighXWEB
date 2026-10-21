@@ -1,5 +1,5 @@
 // /api/db — generic database actions for the frontend.
-// All money writes go through server-authoritative endpoints (claim-keys, verify-slip, etc.).
+// All money writes go through server-authoritative endpoints (claim-keys, topup-qr, etc.).
 // This file handles settings, users, wallet reads, announcements, notifications, and logging.
 
 import { verifyLiveCaller, corsHeaders, type LiveCaller } from "./_shared/jwtAuth.ts";
@@ -1198,24 +1198,6 @@ async function handle(req: Request): Promise<Response> {
         ).bind(productId, durationId, String(body.productName || ""), String(body.durationLabel || ""), id).run() as { meta?: { changes?: number } };
         await patchDoc("key_import_logs", id, { product_id: productId, duration_id: durationId });
         return json({ success: true, moved: Number(res?.meta?.changes ?? 0) });
-      }
-
-      // ── Thunder quota snapshots ──────────────────────────────────────────────
-      case "thunder-usage-save": {
-        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const date = String(body.date || "");
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ success: false, error: "invalid date" });
-        await rawDb().prepare(
-          `INSERT INTO thunder_usage (date, used, remaining, updated_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT (date) DO UPDATE SET used = excluded.used, remaining = excluded.remaining, updated_at = excluded.updated_at`,
-        ).bind(date, Number(body.used) || 0, Number(body.remaining) || 0, NOW()).run();
-        return json({ success: true });
-      }
-
-      case "thunder-usage-history": {
-        if (!caller || !MODERATOR_ROLES.includes(caller.role)) return json({ success: false, error: "insufficient permissions" });
-        const rows = await rawDb().prepare("SELECT date, used, remaining FROM thunder_usage ORDER BY date DESC LIMIT 30").bind().all<Record<string, unknown>>();
-        return json({ success: true, history: rows.results ?? [] });
       }
 
       // ── Wallet / top-up history (reads) ──────────────────────────────────────

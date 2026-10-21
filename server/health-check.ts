@@ -23,28 +23,29 @@ async function checkD1(): Promise<ServiceStatus> {
   }
 }
 
-async function checkThunderApi(): Promise<ServiceStatus> {
+async function checkPlernPay(): Promise<ServiceStatus> {
+  const name = "PlernPay";
   const start = Date.now();
   try {
-    // The key in effect: Admin-saved (a cleared one counts as none), else the env secret.
-    const thunderApiKey = (await loadProviderCreds()).thunder?.apiKey;
-    if (!thunderApiKey) {
-      return { name: "Thunder API", status: "down", latencyMs: 0, message: "API Key not configured", checkedAt: new Date().toISOString() };
+    // The creds in effect: Admin-saved (cleared ones count as none), else the env secrets.
+    const pp = (await loadProviderCreds()).plernpay;
+    if (!pp?.clientId || !pp?.clientSecret) {
+      return { name, status: "down", latencyMs: 0, message: "PlernPay not configured", checkedAt: new Date().toISOString() };
     }
-    const res = await fetch("https://api.thunder.in.th/v2/info", {
-      headers: { Authorization: `Bearer ${thunderApiKey}` },
+    // A made-up ref: 404 means the credentials were accepted, 401/403 that they were not.
+    const res = await fetch("https://api.plernpay.com/v1/topup/HEALTH-CHECK", {
+      headers: { "X-Client-ID": pp.clientId, "X-Client-Secret": pp.clientSecret },
       signal: AbortSignal.timeout(8000),
     });
+    await res.body?.cancel();
     const latencyMs = Date.now() - start;
-    if (res.ok) {
-      const data = await res.json();
-      const quota = data?.data?.quota;
-      const message = quota !== undefined && quota < 50 ? `โควต้าเหลือ ${quota} ครั้ง` : undefined;
-      return { name: "Thunder API", status: latencyMs > 3000 ? "degraded" : "operational", latencyMs, message, checkedAt: new Date().toISOString() };
+    if (res.status === 401 || res.status === 403) {
+      return { name, status: "down", latencyMs, message: "Credentials rejected", checkedAt: new Date().toISOString() };
     }
-    return { name: "Thunder API", status: res.status === 401 ? "down" : "degraded", latencyMs, message: `HTTP ${res.status}`, checkedAt: new Date().toISOString() };
+    if (res.status >= 500) return { name, status: "degraded", latencyMs, message: `HTTP ${res.status}`, checkedAt: new Date().toISOString() };
+    return { name, status: latencyMs > 3000 ? "degraded" : "operational", latencyMs, checkedAt: new Date().toISOString() };
   } catch (err) {
-    return { name: "Thunder API", status: "down", latencyMs: Date.now() - start, message: err instanceof Error ? err.message : "Unknown error", checkedAt: new Date().toISOString() };
+    return { name, status: "down", latencyMs: Date.now() - start, message: err instanceof Error ? err.message : "Unknown error", checkedAt: new Date().toISOString() };
   }
 }
 
@@ -56,8 +57,8 @@ export default async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const [d1, thunder, edge] = await Promise.all([checkD1(), checkThunderApi(), checkApi()]);
-    const services = [d1, thunder, edge];
+    const [d1, plernpay, edge] = await Promise.all([checkD1(), checkPlernPay(), checkApi()]);
+    const services = [d1, plernpay, edge];
     const allOperational = services.every((s) => s.status === "operational");
     const anyDown = services.some((s) => s.status === "down");
 

@@ -1,5 +1,5 @@
-// topup-qr: create / status / webhook for QR-based PromptPay top-ups
-// Providers: plernpay, rdcw, promptpay (pure fallback - generates QR locally)
+// topup-qr: create / status / webhook for QR-based PromptPay top-ups.
+// PlernPay is the only provider: it issues the QR and confirms the payment.
 import { verifyJwtRequest, verifyLiveCaller, getCallerRole, corsHeaders } from "./_shared/jwtAuth.ts";
 import { creditWallet } from "./_shared/wallet.ts";
 import { getDoc, setDoc, patchDoc } from "./_shared/d1.ts";
@@ -24,39 +24,6 @@ const saveConfigToPg = saveStoredProviderConfig;
 const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 const err = (message: string, code = 'ERROR') => ok({ success: false, error: { code, message } });
 
-// ─────────── Pure PromptPay TLV QR generator (fallback) ───────────
-function ppTLV(id: string, value: string) {
-  const len = value.length.toString().padStart(2, '0');
-  return id + len + value;
-}
-function ppCRC16(payload: string): string {
-  let crc = 0xFFFF;
-  for (let i = 0; i < payload.length; i++) {
-    crc ^= payload.charCodeAt(i) << 8;
-    for (let j = 0; j < 8; j++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
-  }
-  return crc.toString(16).toUpperCase().padStart(4, '0');
-}
-function generatePromptPayQR(target: string, amount: number): string {
-  const id = target.replace(/\D/g, '');
-  let proxyType: string, proxyValue: string;
-  if (id.length === 13) { proxyType = '02'; proxyValue = id; } // citizen ID
-  else if (id.length === 10) { proxyType = '01'; proxyValue = '0066' + id.slice(1); } // phone
-  else if (id.length >= 15) { proxyType = '03'; proxyValue = id; } // e-wallet
-  else { proxyType = '01'; proxyValue = id; }
-  const merchantInfo = ppTLV('00', 'A000000677010111') + ppTLV(proxyType, proxyValue);
-  const amt = amount.toFixed(2);
-  const payload =
-    ppTLV('00', '01') +
-    ppTLV('01', '12') + // dynamic QR
-    ppTLV('29', merchantInfo) +
-    ppTLV('53', '764') +
-    ppTLV('54', amt) +
-    ppTLV('58', 'TH') +
-    '6304';
-  return payload + ppCRC16(payload);
-}
-
 // ─────────── Provider Config (D1 secure_config, env fallback) ───────────
 let cachedConfig: { value: ProviderCreds; exp: number } | null = null;
 async function getProviderConfig(): Promise<ProviderCreds> {
@@ -64,9 +31,6 @@ async function getProviderConfig(): Promise<ProviderCreds> {
   // Saved values win, cleared ("") included; env secrets only for never-saved fields.
   const c = await loadProviderCreds();
   const merged: ProviderCreds = {
-    thunder: { ...c.thunder, enabled: c.thunder?.enabled ?? true },
-    rdcw: { ...c.rdcw, enabled: c.rdcw?.enabled ?? true },
-    slip2go: { ...c.slip2go, enabled: c.slip2go?.enabled ?? true },
     plernpay: { ...c.plernpay, enabled: c.plernpay?.enabled ?? true },
     // An endpoint, not a secret: empty means the default service.
     truewallet: { apiUrl: c.truewallet?.apiUrl || 'https://apiparkxd.pro/api/topup', enabled: c.truewallet?.enabled ?? true },
@@ -76,30 +40,46 @@ async function getProviderConfig(): Promise<ProviderCreds> {
 }
 
 // ─────────── Provider Adapters ───────────
-type CreateInput = { provider: string; amount: number; userId: string; promptpayTarget?: string };
+type CreateInput = { amount: number; userId: string };
 type CreateOutput = { reference: string; qrPayload: string; expiresAt: string; providerRef?: string };
+
+/** Thrown by createPlernPay; the router answers with its code instead of a 500. */
+class ProviderError extends Error {
+  constructor(public code: 'CONFIG_ERROR' | 'UPSTREAM_ERROR', message: string) { super(message); }
+}
+
+const PLERNPAY_NOT_CONFIGURED = 'ระบบเติมเงิน QR ยังไม่พร้อมใช้งาน (ยังไม่ได้ตั้งค่า PlernPay) — กรุณาติดต่อ Admin';
 
 async function createPlernPay(input: CreateInput): Promise<CreateOutput> {
   const cfg = await getProviderConfig();
   const id = cfg.plernpay?.clientId;
   const sec = cfg.plernpay?.clientSecret;
-  if (!id || !sec) throw new Error('PlernPay credentials ไม่ได้ตั้งค่า — ไปที่ Admin → Top-Up → API Providers');
+  if (!id || !sec) throw new ProviderError('CONFIG_ERROR', PLERNPAY_NOT_CONFIGURED);
   const memo = `user:${input.userId}`.slice(0, 255);
-  const res = await fetch('https://api.plernpay.com/v1/topup/create', {
-    method: 'POST',
-    headers: {
-      'X-Client-ID': id,
-      'X-Client-Secret': sec,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ amount: input.amount, memo }),
-  });
+  let res: Response;
+  try {
+    res = await fetch('https://api.plernpay.com/v1/topup/create', {
+      method: 'POST',
+      headers: {
+        'X-Client-ID': id,
+        'X-Client-Secret': sec,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ amount: input.amount, memo }),
+    });
+  } catch (e) {
+    console.error('[topup-qr] PlernPay create network error:', e);
+    throw new ProviderError('UPSTREAM_ERROR', 'เชื่อมต่อ PlernPay ไม่ได้ กรุณาลองใหม่อีกครั้ง');
+  }
   const data = await res.json().catch(() => ({}));
   const qrCode = data.qr_code || data.qrCode || data.payload || data.qrPayload;
   const ref = data.ref || data.reference;
   if (!res.ok || !qrCode || !ref) {
     const errMsg = data.error || data.message || `HTTP ${res.status}`;
-    throw new Error(`PlernPay error: ${errMsg}${data.code ? ` (code ${data.code})` : ''}`);
+    console.error(`[topup-qr] PlernPay create failed: ${errMsg}${data.code ? ` (code ${data.code})` : ''}`);
+    // Bad credentials are a setup problem, not a passing outage.
+    if (res.status === 401 || res.status === 403) throw new ProviderError('CONFIG_ERROR', PLERNPAY_NOT_CONFIGURED);
+    throw new ProviderError('UPSTREAM_ERROR', `PlernPay สร้าง QR ไม่สำเร็จ: ${errMsg}`);
   }
   return {
     reference: ref,
@@ -107,20 +87,6 @@ async function createPlernPay(input: CreateInput): Promise<CreateOutput> {
     expiresAt: data.expires_at || data.expireAt || data.expiresAt || new Date(Date.now() + QR_HOLD_MS).toISOString(),
     providerRef: ref,
   };
-}
-
-async function createRDCW(input: CreateInput): Promise<CreateOutput> {
-  const cfg = await getProviderConfig();
-  if (!cfg.rdcw?.clientId || !cfg.rdcw?.clientSecret) throw new Error('RDCW credentials ไม่ได้ตั้งค่า');
-  if (!input.promptpayTarget) throw new Error('RDCW QR mode ต้องการ PromptPay target');
-  const reference = `RD${Date.now()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
-  return { reference, qrPayload: generatePromptPayQR(input.promptpayTarget, input.amount), expiresAt: new Date(Date.now() + QR_HOLD_MS).toISOString() };
-}
-
-async function createPromptPay(input: CreateInput): Promise<CreateOutput> {
-  if (!input.promptpayTarget) throw new Error('PromptPay mode ต้องการ promptpayTarget (เลขบัญชี/เบอร์โทร)');
-  const reference = `QR${Date.now()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
-  return { reference, qrPayload: generatePromptPayQR(input.promptpayTarget, input.amount), expiresAt: new Date(Date.now() + QR_HOLD_MS).toISOString() };
 }
 
 // In-memory cache of PlernPay status per ref to avoid hitting their 30 req/min limit.
@@ -231,45 +197,6 @@ async function sweepExpired(): Promise<{ expired: number; paid: number; checked:
 async function testProvider(provider: string): Promise<{ ok: boolean; message: string }> {
   const cfg = await getProviderConfig();
   try {
-    if (provider === 'thunder') {
-      const k = cfg.thunder?.apiKey; if (!k) return { ok: false, message: 'ยังไม่ได้กรอก API Key' };
-      const r = await fetch('https://api.thunder.in.th/v2/info', { headers: { Authorization: `Bearer ${k}` } });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && d.success !== false) {
-        const used = d.data?.application?.quota?.used ?? '-';
-        const max = d.data?.application?.quota?.max ?? '-';
-        return { ok: true, message: `เช็กสลิป: ${used} / ${max}` };
-      }
-      if (r.status === 401 || r.status === 403) return { ok: false, message: 'API Key ไม่ถูกต้อง' };
-      return { ok: false, message: d.error?.message || d.message || `HTTP ${r.status}` };
-    }
-    if (provider === 'rdcw') {
-      const id = cfg.rdcw?.clientId; const s = cfg.rdcw?.clientSecret;
-      if (!id || !s) return { ok: false, message: 'ยังไม่ได้กรอก Client ID/Secret' };
-      const r = await fetch('https://suba.rdcw.co.th/v2/inquiry', { method: 'POST', headers: { Authorization: 'Basic ' + btoa(`${id}:${s}`), 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: 'PING' }) });
-      await r.text();
-      if (r.status === 401 || r.status === 403) return { ok: false, message: 'Client ID/Secret ไม่ถูกต้อง' };
-      return { ok: true, message: `เชื่อมต่อสำเร็จ (HTTP ${r.status})` };
-    }
-    if (provider === 'slip2go') {
-      const k = cfg.slip2go?.apiKey; if (!k) return { ok: false, message: 'ยังไม่ได้กรอก API Key' };
-      // Slip2Go ใช้ Authorization: Bearer <API Secret> ตามคู่มือ (https://slip2go.com/guide)
-      const r = await fetch('https://connect.slip2go.com/api/verify-slip/qr-code/info', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${k}` },
-        body: JSON.stringify({ payload: { qrCode: 'PING' } }),
-      });
-      const txt = await r.text();
-      let data: any = {}; try { data = JSON.parse(txt); } catch { /* ignore */ }
-      const code = String(data?.code || '');
-      const msg = String(data?.message || '').trim();
-      // 401001 = Token Mismatch (key ผิด), 401002+ = อื่นๆ เช่น IP whitelist
-      if (r.status === 401 && code === '401001') return { ok: false, message: 'API Key (Secret) ไม่ถูกต้อง' };
-      if (r.status === 401 || r.status === 403) return { ok: false, message: `Slip2Go ${r.status}: ${msg || code || 'Unauthorized'}` };
-      // 400 = qrCode ผิด format → แปลว่า auth ผ่านแล้ว ถือว่าเชื่อมต่อสำเร็จ
-      if (r.status === 400 || r.ok) return { ok: true, message: `เชื่อมต่อสำเร็จ (HTTP ${r.status})` };
-      return { ok: false, message: `Slip2Go ${r.status}: ${msg || code || 'error'}` };
-    }
     if (provider === 'plernpay') {
       const id = cfg.plernpay?.clientId; const s = cfg.plernpay?.clientSecret;
       if (!id || !s) return { ok: false, message: 'ยังไม่ได้กรอก Client ID/Secret' };
@@ -348,8 +275,9 @@ export default async function handler(req: Request): Promise<Response> {
 
     // ── CREATE ──
     if (action === 'create') {
-      const body = await req.json();
-      const { provider = 'promptpay', amount, promptpayTarget } = body;
+      const body = await req.json().catch(() => ({}));
+      // Only PlernPay creates QR top-ups; a legacy `provider` in the body is ignored.
+      const amount = Number(body.amount);
 
       let userId: string;
       try {
@@ -360,10 +288,10 @@ export default async function handler(req: Request): Promise<Response> {
         return err('unauthorized', 'UNAUTHORIZED');
       }
 
-      if (!amount || amount <= 0) return err('amount ต้องมากกว่า 0', 'BAD_AMOUNT');
+      if (!Number.isFinite(amount) || amount <= 0) return err('amount ต้องมากกว่า 0', 'BAD_AMOUNT');
 
       let result: CreateOutput;
-      const p = String(provider).toLowerCase();
+      const p = 'plernpay';
 
       // Same customer, provider and amount with an open window → hand back that
       // QR instead of a new one (refreshing or coming back from the banking app
@@ -372,7 +300,7 @@ export default async function handler(req: Request): Promise<Response> {
         `SELECT id, qr_payload, expires_at, provider_ref FROM qr_top_up_sessions
          WHERE user_id = ? AND provider = ? AND amount = ? AND status = 'pending' AND expires_at > ?
          ORDER BY created_at DESC LIMIT 1`,
-      ).bind(userId, p, Number(amount), new Date(Date.now() + 60_000).toISOString()).first<Session>();
+      ).bind(userId, p, amount, new Date(Date.now() + 60_000).toISOString()).first<Session>();
       if (open?.qr_payload) {
         return ok({
           success: true, reused: true, provider: p, reference: String(open.id), qrPayload: String(open.qr_payload),
@@ -380,9 +308,12 @@ export default async function handler(req: Request): Promise<Response> {
         });
       }
 
-      if (p === 'plernpay') result = await createPlernPay({ provider: p, amount, userId, promptpayTarget });
-      else if (p === 'rdcw') result = await createRDCW({ provider: p, amount, userId, promptpayTarget });
-      else result = await createPromptPay({ provider: 'promptpay', amount, userId, promptpayTarget });
+      try {
+        result = await createPlernPay({ amount, userId });
+      } catch (e) {
+        if (e instanceof ProviderError) return err(e.message, e.code);
+        throw e;
+      }
 
       await setDoc('qr_top_up_sessions', result.reference, {
         id: result.reference,
@@ -490,9 +421,6 @@ export default async function handler(req: Request): Promise<Response> {
       const stored = await loadConfigFromPg();
       const c = await loadProviderCreds();
       const merged = {
-        thunder: { apiKey: c.thunder?.apiKey || '', enabled: stored?.thunder?.enabled ?? true },
-        rdcw: { clientId: c.rdcw?.clientId || '', clientSecret: c.rdcw?.clientSecret || '', enabled: stored?.rdcw?.enabled ?? false },
-        slip2go: { apiKey: c.slip2go?.apiKey || '', enabled: stored?.slip2go?.enabled ?? false },
         plernpay: { clientId: c.plernpay?.clientId || '', clientSecret: c.plernpay?.clientSecret || '', enabled: stored?.plernpay?.enabled ?? false },
         truewallet: { apiUrl: c.truewallet?.apiUrl || 'https://apiparkxd.pro/api/topup', enabled: stored?.truewallet?.enabled ?? true },
       };

@@ -23,7 +23,7 @@ PowerShell (same commands).
 | **Cloudflare account** | Free plan works. Needs **Pages**, **D1**, **R2** (enable R2 once in the dashboard; it asks for a payment method even on the free tier) and **Workers** (for the cron Worker). |
 | **Git** | To clone the repository. |
 | Google OAuth client *(optional)* | Only if you want "Sign in with Google". See README → *Google OAuth setup*. |
-| Payment / slip providers *(optional)* | Thunder, Slip2Go, RDCW, PlernPay, TrueWallet API — keys can be added later from **Admin → การเงิน → ช่องทางเติมเงิน**. |
+| Payment provider *(optional)* | PlernPay (QR PromptPay top-ups) — keys can be added later from **Admin → การเงิน → ช่องทางเติมเงิน**. |
 
 ```sh
 node -v                 # v22.x or newer
@@ -68,8 +68,6 @@ cp .dev.vars.example .dev.vars   # local development only
 |---|---|---|
 | `JWT_SECRET` | **yes** | Signs login tokens. 32+ random bytes. Rotating it signs everyone out. |
 | `CRON_SECRET` | **yes** | Shared secret between the site and the cron Worker (daily summary, auto-archive, log cleanup, webhook fan-out). |
-| `THUNDER_API_KEY` | no | Slip verification (Thunder). |
-| `SLIP2GO_API_KEY`, `RDCW_CLIENT_ID`, `RDCW_CLIENT_SECRET` | no | Alternative slip providers. |
 | `PLERNPAY_CLIENT_ID`, `PLERNPAY_CLIENT_SECRET` | no | QR PromptPay top-ups. |
 | `TRUEWALLET_API_URL` | no | TrueMoney voucher redeem endpoint. |
 
@@ -85,7 +83,8 @@ Production (after the Pages project exists, step 5.1):
 npx wrangler pages secret put JWT_SECRET  --project-name <pages-project>
 npx wrangler pages secret put CRON_SECRET --project-name <pages-project>
 # optional providers, same pattern:
-npx wrangler pages secret put THUNDER_API_KEY --project-name <pages-project>
+npx wrangler pages secret put PLERNPAY_CLIENT_ID     --project-name <pages-project>
+npx wrangler pages secret put PLERNPAY_CLIENT_SECRET --project-name <pages-project>
 ```
 
 Provider keys saved from the Admin page take priority over these secrets.

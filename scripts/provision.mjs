@@ -149,7 +149,7 @@ async function main() {
       cfg.jwtSecretSet = true; save();
       ok("ตั้ง JWT_SECRET แล้ว");
     }
-    for (const [key, label] of [["THUNDER_API_KEY", "Thunder API key"]]) {
+    for (const [key, label] of [["PLERNPAY_CLIENT_ID", "PlernPay client ID"], ["PLERNPAY_CLIENT_SECRET", "PlernPay client secret"]]) {
       if (cfg[`${key}_asked`]) continue;
       const v = (await rl.question(`  ${label} (เว้นว่างได้ ตั้งทีหลังในหน้า Admin ได้): `)).trim();
       if (v) run(`${WRANGLER} pages secret put ${key} --project-name ${pagesProject}`, { input: v, quiet: true });

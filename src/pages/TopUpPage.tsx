@@ -5,10 +5,8 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
 import { Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { Wallet, Upload, CheckCircle, XCircle, History, CreditCard, AlertTriangle, Ban, Copy, Check, Smartphone, Gift, Info, CircleCheck, Megaphone, Bell } from "lucide-react";
+import { Wallet, Upload, CheckCircle, XCircle, History, CreditCard, AlertTriangle, Ban, Copy, Check, Gift, Info, CircleCheck, Megaphone, Bell } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
-import TopUpBankSlip from "@/components/topup/TopUpBankSlip";
-import TopUpTrueWallet from "@/components/topup/TopUpTrueWallet";
 import TopUpVoucher from "@/components/topup/TopUpVoucher";
 import TopUpGiftCode from "@/components/topup/TopUpGiftCode";
 import TopUpQR from "@/components/topup/TopUpQR";
@@ -18,22 +16,16 @@ import { toast } from "sonner";
 import { checkRateLimit, formatRetryTime } from "@/lib/rateLimiter";
 import { logActivity } from "@/lib/activityLogger";
 import { api } from "@/lib/api";
-import { parseUserAgent, sendWebhook } from "@/lib/webhookSender";
+import { sendWebhook } from "@/lib/webhookSender";
 import { invalidateCache } from "@/lib/queryCache";
 import { logError, getErrorMessage } from "@/lib/errorLogger";
 import { useNotifications } from "@/components/NotificationPanel";
 import {
-  topUpSuccessEmbed,
-  topUpTrueWalletSuccessEmbed,
-  duplicateSlipEmbed,
-  wrongAccountBankEmbed,
-  wrongAccountTrueWalletEmbed,
   topUpQrSuccessEmbed,
   giftCodeRedeemEmbed,
 } from "@/lib/webhookTemplates";
 
 // Hooks
-import { useSlipFile } from "@/hooks/useSlipFile";
 import { useTopUpWallet } from "@/hooks/useTopUpWallet";
 import { useTopUpHelpers } from "@/hooks/useTopUpHelpers";
 import { safeAddTopUpHistory } from "@/lib/topUpHistory";
@@ -48,13 +40,6 @@ interface SlipData {
   isDuplicate: boolean;
 }
 
-const imageAttachment = (prefix: string, dataUrl?: string | null) => {
-  if (!dataUrl?.startsWith("data:image/")) return null;
-  const contentType = dataUrl.match(/^data:([^;]+);/)?.[1] || "image/png";
-  const ext = contentType.split("/")[1]?.replace("jpeg", "jpg") || "png";
-  return { name: `${prefix}-${Date.now()}.${ext}`, contentType, dataUrl };
-};
-
 const TopUpPage = () => {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
@@ -64,22 +49,20 @@ const TopUpPage = () => {
   const { addNotification } = useNotifications();
 
   // Custom hooks
-  const bankSlip = useSlipFile();
-  const truewalletSlip = useSlipFile();
   const wallet = useTopUpWallet(user?.uid);
-  const { userDisplay, logSlipVerification, checkAndAutoBan } = useTopUpHelpers(user, profile, settings);
+  const { userDisplay, logSlipVerification } = useTopUpHelpers(user, profile, settings);
 
   // Local state
-  const getDefaultMode = (): "bank" | "truewallet" | "voucher" | "giftcode" | "qr" => {
-    if (topUpSettings.bankSlipEnabled) return "bank";
+  // Slip top-up (bank / TrueWallet) was removed with the slip verifier: QR
+  // payments go through PlernPay; vouchers and gift codes are unchanged.
+  const getDefaultMode = (): "voucher" | "giftcode" | "qr" => {
     if (topUpSettings.qrEnabled) return "qr";
-    if (topUpSettings.truewalletEnabled) return "truewallet";
     if (topUpSettings.voucherEnabled) return "voucher";
     if (topUpSettings.giftCodeEnabled) return "giftcode";
-    return "bank";
+    return "qr";
   };
 
-  const [topUpMode, setTopUpMode] = useState<"bank" | "truewallet" | "voucher" | "giftcode" | "qr">(getDefaultMode());
+  const [topUpMode, setTopUpMode] = useState<"voucher" | "giftcode" | "qr">(getDefaultMode());
   const [voucherUrl, setVoucherUrl] = useState("");
   const [verifying, setVerifying] = useState(false);
   const verifyLockRef = useRef(false);
@@ -89,24 +72,6 @@ const TopUpPage = () => {
   const [copiedRef, setCopiedRef] = useState(false);
   const [giftCodeInput, setGiftCodeInput] = useState("");
   const [redeemingGiftCode, setRedeemingGiftCode] = useState(false);
-  const [slipPayload, setSlipPayload] = useState("");
-
-  const webhookMeta = {
-    userName: profile?.displayName || user?.displayName || user?.email || "-",
-    userEmail: user?.email || "-",
-    deviceInfo: typeof navigator !== "undefined"
-      ? `${parseUserAgent(navigator.userAgent)} • ${navigator.platform || "Unknown"}`
-      : "Unknown",
-  };
-
-  const topUpWebhookOptions = (event: string, transRef: string, attachment?: ReturnType<typeof imageAttachment> | null) => ({
-    dedupeKey: `topup:${event}:${transRef || "-"}:${user?.uid || "-"}`,
-    ...(attachment ? { attachments: [attachment] } : {}),
-  });
-
-  // Phase 5: Only Thunder + PlernPay are supported. Legacy provider settings are ignored.
-  const slip2goMode = false;
-  const bankIsQr = false;
 
   if (!user) return <RedirectToLogin />;
   if (!topUpSettings.enabled) return (
@@ -119,131 +84,11 @@ const TopUpPage = () => {
   );
 
   const resetAll = () => {
-    bankSlip.reset();
-    truewalletSlip.reset();
     setVoucherUrl("");
-    setSlipPayload("");
     setVerifyResult(null);
     setVerifyError(null);
   };
 
-  // ───────────────── SLIP TOP-UP (bank + TrueWallet) ─────────────────
-  // The server (verify-slip action "topup") verifies the slip, checks the
-  // receiver, blocks replays and credits the wallet in one transaction. The
-  // browser only uploads the slip and then handles UI, webhooks and logs.
-  const runSlipTopUp = async (type: "bank" | "truewallet") => {
-    if (verifyLockRef.current) return;
-    const slipFile = type === "bank" ? bankSlip : truewalletSlip;
-    if (!slipFile.slipImage) { toast.error(type === "bank" ? "กรุณาอัปโหลดรูปสลิปก่อน" : "กรุณาอัปโหลดรูปสลิป TrueWallet ก่อน"); return; }
-    if (type === "truewallet" && (settings.truewalletPhone || "").replace(/\D/g, "").length < 9) {
-      toast.error("Admin ยังไม่ได้ตั้งค่าเบอร์ TrueWallet ปลายทาง — ระบบเติมสลิป TrueWallet ถูกปิดจนกว่าจะตั้งค่า");
-      setVerifyError("ยังไม่ได้ตั้งค่าเบอร์ TrueWallet ของร้าน — กรุณาแจ้ง Admin");
-      return;
-    }
-    const rl = checkRateLimit("topup", user?.uid);
-    if (!rl.allowed) { toast.error(`เติมเงินบ่อยเกินไป กรุณารออีก ${formatRetryTime(rl.retryAfterMs)}`); return; }
-
-    verifyLockRef.current = true;
-    setVerifying(true); setVerifyResult(null); setVerifyError(null);
-    const channel = type === "bank" ? "สลิปธนาคาร" : "TrueWallet";
-    const attachment = imageAttachment(type === "bank" ? "bank-slip" : "truewallet-slip", slipFile.slipImage);
-
-    try {
-      const { data, error } = await api.functions.invoke('verify-slip', {
-        body: { action: "topup", type, base64: slipFile.slipImage },
-      });
-      if (error) throw new Error(error.message);
-      if (!data?.slipData) {
-        const errMsg = data?.error?.message || data?.error || "ตรวจสอบสลิปไม่สำเร็จ";
-        setVerifyError(String(errMsg)); toast.error(String(errMsg)); return;
-      }
-
-      const slipData: SlipData = data.slipData;
-      const logBase = { method: type, amount: slipData.amount, transRef: slipData.transRef, senderName: slipData.sender.name, senderBank: slipData.sender.bank, receiverName: slipData.receiver.name, receiverBank: slipData.receiver.bank, slipImage: slipFile.slipImage };
-
-      if (data.status === "duplicate") {
-        setVerifyResult({ ...slipData, isDuplicate: true });
-        setVerifyError("สลิปนี้เคยถูกใช้แล้ว"); toast.error("สลิปนี้เคยถูกใช้แล้ว!");
-        logSlipVerification({ ...logBase, result: "duplicate", errorMessage: data.source }).catch(() => {});
-        sendWebhook(settings, "topUp", [duplicateSlipEmbed({
-          userDisplay, ...webhookMeta, amount: slipData.amount, transRef: slipData.transRef, channel, source: data.source || "-",
-          senderInfo: `${slipData.sender.bank} - ${slipData.sender.name}`, senderName: slipData.sender.name, senderBank: slipData.sender.bank,
-          receiverName: slipData.receiver.name, receiverBank: slipData.receiver.bank, date: slipData.date, brandName: settings.brandName,
-          slipAttachmentName: attachment?.name,
-        })], topUpWebhookOptions("duplicate", slipData.transRef, attachment)).catch((e) => logError(`${type}.dupWebhook`, e));
-        if (data.source !== "Thunder API") await checkAndAutoBan(user!.uid, userDisplay, "สลิปซ้ำ");
-        wallet.loadHistory(); return;
-      }
-
-      if (data.status === "wrong_account") {
-        const errMsg = String(data.error || "บัญชีปลายทางไม่ตรง");
-        setVerifyError(errMsg); toast.error(type === "bank" ? "❌ สลิปนี้ไม่ได้โอนเข้าบัญชีร้าน!" : "❌ สลิปนี้ไม่ได้โอนเข้า TrueWallet ร้าน!");
-        logSlipVerification({ ...logBase, result: "failed", errorMessage: errMsg }).catch(() => {});
-        const embed = type === "bank"
-          ? wrongAccountBankEmbed({
-            userDisplay, ...webhookMeta, amount: slipData.amount, transRef: slipData.transRef,
-            senderBank: slipData.sender.bank, senderName: slipData.sender.name,
-            receiverBank: slipData.receiver.bank, receiverName: slipData.receiver.name, receiverAccount: slipData.receiver.account,
-            channel, date: slipData.date, reasons: data.reasons || [errMsg],
-            thunderMatch: data.matchedAccount ? `✅ ${data.matchedAccount.nameTh || data.matchedAccount.nameEn}` : "❌ ไม่พบใน Whitelist",
-            localAccounts: data.configuredAccounts?.length ? data.configuredAccounts.join(', ') : undefined,
-            brandName: settings.brandName, slipAttachmentName: attachment?.name,
-          })
-          : wrongAccountTrueWalletEmbed({
-            userDisplay, ...webhookMeta, amount: slipData.amount, transRef: slipData.transRef,
-            senderName: slipData.sender.name, receiverName: slipData.receiver.name, receiverPhone: data.maskedPhone || "-", shopPhone: data.shopPhone || "-",
-            date: slipData.date, brandName: settings.brandName, slipAttachmentName: attachment?.name,
-          });
-        sendWebhook(settings, "topUp", [embed], topUpWebhookOptions("wrong-account", slipData.transRef, attachment)).catch((e) => logError(`${type}.wrongAccountWebhook`, e));
-        await checkAndAutoBan(user!.uid, userDisplay, errMsg);
-        wallet.loadHistory(); return;
-      }
-
-      if (data.status !== "success") {
-        const errMsg = String(data.error || "เติมเงินไม่สำเร็จ");
-        setVerifyError(errMsg); toast.error(errMsg);
-        logSlipVerification({ ...logBase, result: "failed", errorMessage: errMsg }).catch(() => {});
-        wallet.loadHistory(); return;
-      }
-
-      // ── Credited by the server ──
-      setVerifyResult(slipData);
-      const creditAmount = Number(data.creditAmount) || slipData.amount;
-      const feeEnabled = type === "truewallet" && creditAmount !== slipData.amount;
-      sendWebhook(settings, "topUp", [type === "bank"
-        ? topUpSuccessEmbed({
-          userDisplay, ...webhookMeta, amount: slipData.amount, transRef: slipData.transRef,
-          senderBank: slipData.sender.bank, senderName: slipData.sender.name,
-          receiverBank: slipData.receiver.bank, receiverName: slipData.receiver.name,
-          date: slipData.date, channel, brandName: settings.brandName, slipAttachmentName: attachment?.name,
-        })
-        : topUpTrueWalletSuccessEmbed({
-          userDisplay, ...webhookMeta, amount: slipData.amount, creditAmount,
-          feeEnabled, feePercent: topUpSettings.truewalletFeePercent,
-          transRef: slipData.transRef, senderName: slipData.sender.name, receiverName: slipData.receiver.name, receiverBank: slipData.receiver.bank,
-          date: slipData.date, channel, brandName: settings.brandName, slipAttachmentName: attachment?.name,
-        })], topUpWebhookOptions("success", slipData.transRef, attachment)).catch((e) => logError(`${type}.successWebhook`, e));
-      logActivity(user!, profile, "topup", `เติมเงิน${type === "bank" ? "" : " TrueWallet"} ฿${slipData.amount.toLocaleString()} (Ref: ${slipData.transRef})`).catch((e) => logError(`${type}.logActivity`, e));
-      logSlipVerification({ ...logBase, result: "success" }).catch((e) => logError(`${type}.logSlipVerification`, e));
-
-      const feeNote = feeEnabled ? ` (หลังหัก ${topUpSettings.truewalletFeePercent}% = ฿${creditAmount.toLocaleString()})` : "";
-      try { wallet.setBalance(prev => prev + creditAmount); } catch (e) { logError(`${type}.setBalance`, e); }
-      toast.success(`เติมเงิน${type === "bank" ? "" : " TrueWallet"}สำเร็จ ฿${slipData.amount.toLocaleString()}${feeNote}`);
-      addNotification("credit", "เติมเงินสำเร็จ", `เติมเงินผ่าน${channel} ฿${slipData.amount.toLocaleString()}${feeNote}`, "/wallet");
-      invalidateCache();
-      wallet.loadHistory();
-    } catch (err) {
-      const msg = getErrorMessage(err);
-      setVerifyError(msg); toast.error(msg);
-      logSlipVerification({ method: type, result: "failed", amount: 0, transRef: "-", errorMessage: msg, slipImage: slipFile.slipImage }).catch(() => {});
-      wallet.loadHistory();
-    } finally {
-      verifyLockRef.current = false;
-      setVerifying(false);
-    }
-  };
-  const verifySlip = () => runSlipTopUp("bank");
-  const verifyTrueWallet = () => runSlipTopUp("truewallet");
   // ───────────────── VOUCHER VERIFY ─────────────────
   const verifyVoucher = async () => {
     if (verifyLockRef.current) return;
@@ -341,8 +186,8 @@ const TopUpPage = () => {
   const formatDate = (ts: any) => { if (!ts) return "-"; const d = ts.toDate ? ts.toDate() : new Date(ts); return d.toLocaleDateString("th-TH", { day: "2-digit", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" }); };
 
   return (
-    <div className={`relative z-10 ${maxWidthClass()} mx-auto px-4 sm:px-6 py-6`} onPaste={bankSlip.handlePaste}>
-      <PageBreadcrumb items={[{ label: "เมนู", path: "/hub" }, { label: "เติมเงิน" }]} title="เติมเงิน" subtitle="อัปโหลดสลิปโอนเงินเพื่อเติมเงินเข้ากระเป๋า" icon={Wallet} />
+    <div className={`relative z-10 ${maxWidthClass()} mx-auto px-4 sm:px-6 py-6`}>
+      <PageBreadcrumb items={[{ label: "เมนู", path: "/hub" }, { label: "เติมเงิน" }]} title="เติมเงิน" subtitle="สแกน QR PromptPay เพื่อเติมเงินเข้ากระเป๋า" icon={Wallet} />
 
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
 
@@ -381,7 +226,7 @@ const TopUpPage = () => {
               </div>
               <div>
                 <p className="text-sm font-bold text-foreground">ข้อมูลบัญชีสำหรับโอนเงิน</p>
-                <p className="text-[10px] text-muted-foreground">โอนเงินแล้วอัปโหลดสลิปด้านล่าง</p>
+                <p className="text-[10px] text-muted-foreground">บัญชีของร้าน</p>
               </div>
             </div>
             {settings.bankAccounts && settings.bankAccounts.filter((a: any) => a.enabled).length > 0 ? (
@@ -468,16 +313,6 @@ const TopUpPage = () => {
         <div className="glass-card !p-5 !rounded-2xl space-y-4">
           {/* Mode Tabs */}
           <div className="flex gap-2 p-1 bg-muted/10 rounded-xl border border-border/20 overflow-x-auto">
-            {topUpSettings.bankSlipEnabled && (
-              <button onClick={() => { setTopUpMode("bank"); resetAll(); }} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${topUpMode === "bank" ? "bg-primary/15 text-primary border border-primary/20 shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/10"}`}>
-                <CreditCard size={14} /> {bankIsQr ? "QR เติมเงิน" : "สลิปธนาคาร"}
-              </button>
-            )}
-            {topUpSettings.truewalletEnabled && (
-              <button onClick={() => { setTopUpMode("truewallet"); resetAll(); }} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${topUpMode === "truewallet" ? "bg-orange-500/15 text-orange-500 border border-orange-500/20 shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/10"}`}>
-                <Smartphone size={14} /> TrueWallet
-              </button>
-            )}
             {topUpSettings.voucherEnabled && (
               <button onClick={() => { setTopUpMode("voucher"); resetAll(); }} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${topUpMode === "voucher" ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/20 shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/10"}`}>
                 <Gift size={14} /> ซองอั่งเปา
@@ -488,7 +323,7 @@ const TopUpPage = () => {
                 <Gift size={14} /> Gift Code
               </button>
             )}
-            {topUpSettings.qrEnabled && !bankIsQr && (
+            {topUpSettings.qrEnabled && (
               <button onClick={() => { setTopUpMode("qr"); resetAll(); }} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${topUpMode === "qr" ? "bg-blue-500/15 text-blue-500 border border-blue-500/20 shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/10"}`}>
                 <CreditCard size={14} /> QR Code
               </button>
@@ -496,69 +331,14 @@ const TopUpPage = () => {
           </div>
 
           {/* TrueWallet Fee Notice */}
-          {topUpSettings.truewalletFeeEnabled && (topUpMode === "truewallet" || topUpMode === "voucher") && (
+          {topUpSettings.truewalletFeeEnabled && topUpMode === "voucher" && (
             <div className="flex items-center gap-2 p-3 rounded-xl bg-yellow-500/5 border border-yellow-500/15">
               <AlertTriangle size={14} className="text-yellow-500 shrink-0" />
               <p className="text-[10px] text-yellow-500">การเติมผ่าน TrueWallet จะถูกหักค่าธรรมเนียม {topUpSettings.truewalletFeePercent}%</p>
             </div>
           )}
 
-          {/* Mode hint (no provider exposure) */}
-          {topUpMode === "bank" && (slip2goMode || bankIsQr) && (
-            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-primary/5 border border-primary/15">
-              <CircleCheck size={13} className="text-primary shrink-0" />
-              <p className="text-[10px] text-muted-foreground">
-                {bankIsQr && <span className="text-blue-500">กรอกจำนวนเงิน → สร้าง QR → สแกนจ่าย</span>}
-                {slip2goMode && <span className="text-yellow-500">กรุณาวาง QR payload จากสลิป</span>}
-              </p>
-            </div>
-          )}
-
-          {topUpMode === "bank" ? (
-            bankIsQr ? (
-              <TopUpQR
-                userId={user.uid}
-                minAmount={topUpSettings.minTopUp || 0}
-                maxAmount={topUpSettings.maxTopUp || 0}
-                provider="plernpay"
-                promptpayTarget={topUpSettings.qrPromptPayTarget || ''}
-                onPaid={async ({ amount, reference }) => {
-                  try {
-                    // Wallet + history were credited server-side (topup-qr mark_credited).
-                    await logActivity(user, profile, "topup", `เติมเงิน QR (PlernPay) ฿${amount.toLocaleString()} (Ref: ${reference})`);
-                    wallet.setBalance(prev => prev + amount);
-                    toast.success(`เติมเงินสำเร็จ ฿${amount.toLocaleString()}`);
-                    addNotification("credit", "เติมเงิน QR สำเร็จ", `฿${amount.toLocaleString()}`, "/wallet");
-                    try {
-                      await sendWebhook(settings, "topUpQR", [topUpQrSuccessEmbed({
-                        userDisplay, amount, reference, provider: "plernpay", brandName: settings.brandName,
-                      })], { dedupeKey: `qr:${reference}` });
-                    } catch (e) { logError("qr.legacy.webhook", e); }
-                    invalidateCache();
-                    wallet.loadHistory();
-                  } catch (e) {
-                    logError("qr.creditWallet", e);
-                    toast.error(getErrorMessage(e));
-                  }
-                }}
-              />
-            ) : (
-              <TopUpBankSlip
-                slipImage={bankSlip.slipImage}
-                verifying={verifying}
-                verifyResult={verifyResult}
-                verifyError={verifyError}
-                onFileSelect={bankSlip.handleFileSelect}
-                onVerify={verifySlip}
-                onReset={resetAll}
-                payloadMode={slip2goMode}
-                payload={slipPayload}
-                onPayloadChange={(v) => { setSlipPayload(v); setVerifyResult(null); setVerifyError(null); }}
-              />
-            )
-          ) : topUpMode === "truewallet" ? (
-            <TopUpTrueWallet slipImage={truewalletSlip.slipImage} verifying={verifying} verifyResult={verifyResult} verifyError={verifyError} onFileSelect={truewalletSlip.handleFileSelect} onPaste={truewalletSlip.handlePaste} onVerify={verifyTrueWallet} onReset={resetAll} />
-          ) : topUpMode === "voucher" ? (
+          {topUpMode === "voucher" ? (
             <TopUpVoucher voucherUrl={voucherUrl} verifying={verifying} verifyResult={verifyResult} verifyError={verifyError} truewalletPhone={settings.truewalletPhone || ""} onUrlChange={(url) => { setVoucherUrl(url); setVerifyResult(null); setVerifyError(null); }} onVerify={verifyVoucher} />
           ) : topUpMode === "giftcode" ? (
             <TopUpGiftCode

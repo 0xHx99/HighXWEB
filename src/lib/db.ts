@@ -542,17 +542,6 @@ export async function adminGetAllTopUps(status?: string): Promise<Row[]> {
   return out;
 }
 
-// ── Thunder quota snapshots ───────────────────────────────────────────────────
-
-export async function saveThunderUsage(date: string, used: number, remaining: number): Promise<void> {
-  await dbFetch("thunder-usage-save", { date, used, remaining });
-}
-
-export async function getThunderUsageHistory(): Promise<{ date: string; used: number; remaining: number }[]> {
-  const res = await dbFetch<{ history: { date: string; used: number; remaining: number }[] }>("thunder-usage-history");
-  return res.history ?? [];
-}
-
 // ── Top-up & wallet history ───────────────────────────────────────────────────
 
 const parseMeta = (v: unknown): Row => {

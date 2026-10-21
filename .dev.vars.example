@@ -23,12 +23,9 @@ CRON_SECRET=""
 # setting, then the request's own origin).
 # SITE_URL="https://hightxclient.space"
 
-# ── Payment / slip-verification providers (all optional) ──
-# Provider keys can also be saved from the Admin page, which takes priority.
-THUNDER_API_KEY=""
-# SLIP2GO_API_KEY=""
-# RDCW_CLIENT_ID=""
-# RDCW_CLIENT_SECRET=""
+# ── Payment provider (optional) ──
+# PlernPay is the only payment provider (QR PromptPay top-ups). Its keys can
+# also be saved from the Admin page, which takes priority.
 # PLERNPAY_CLIENT_ID=""
 # PLERNPAY_CLIENT_SECRET=""
 # TRUEWALLET_API_URL="https://apiparkxd.pro/api/topup"

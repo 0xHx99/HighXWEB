@@ -69,7 +69,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: "dash.wallet_tx", label: "ธุรกรรมกระเป๋า", defaultRoles: ADMIN_UP },
       { id: "dash.topup_breakdown", label: "สรุปการเติมเงิน", defaultRoles: ADMIN_UP },
       { id: "dash.wheel_activity", label: "กิจกรรมวงล้อ", defaultRoles: MOD_UP },
-      { id: "dash.thunder_quota", label: "โควต้า Thunder", defaultRoles: STAFF_UP },
       { id: "dash.purchase_analytics", label: "วิเคราะห์การซื้อ", defaultRoles: MOD_UP },
       { id: "dash.daily_claim_breakdown", label: "แยกการกดรายวัน", defaultRoles: MOD_UP },
     ],

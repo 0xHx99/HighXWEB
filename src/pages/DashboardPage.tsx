@@ -6,18 +6,16 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { Navigate, Link } from "react-router-dom";
 import RedirectToLogin from "@/components/RedirectToLogin";
-import { getAllUsers, adminGetAllKeys, adminGetAllTopUps, saveThunderUsage, getThunderUsageHistory, toTimestamp } from "@/lib/db";
+import { getAllUsers, adminGetAllKeys, adminGetAllTopUps, toTimestamp } from "@/lib/db";
 import { invalidateCache } from "@/lib/queryCache";
-import { api } from "@/lib/api";
 import { toThaiDateKey, thaiNow } from "@/lib/utils";
 import { classifyClaim } from "@/lib/claimClassifier";
-import { TrendingUp, Clock, Shield, AlertTriangle, Package, Lock, Minimize2, Maximize2, Send, Wallet, BarChart3, Download, ListChecks, ShoppingCart, Zap, RefreshCw, Settings, RotateCcw } from "lucide-react";
+import { TrendingUp, Clock, Shield, AlertTriangle, Package, Lock, Minimize2, Maximize2, Send, Wallet, BarChart3, Download, ListChecks, ShoppingCart, RefreshCw, Settings, RotateCcw } from "lucide-react";
 const DailyClaimBreakdown = lazy(() => import("@/components/dashboard/DailyClaimBreakdown"));
 const PurchaseAnalytics = lazy(() => import("@/components/dashboard/PurchaseAnalytics"));
 const TodaySalesSummary = lazy(() => import("@/components/dashboard/TodaySalesSummary"));
 const DashboardSummaryCards = lazy(() => import("@/components/dashboard/DashboardSummaryCards"));
 const DashboardTopUpBreakdown = lazy(() => import("@/components/dashboard/DashboardTopUpBreakdown"));
-const DashboardThunderQuota = lazy(() => import("@/components/dashboard/DashboardThunderQuota"));
 const DashboardWheelActivity = lazy(() => import("@/components/dashboard/DashboardWheelActivity"));
 import { ROLE_LABELS, type UserRole } from "@/contexts/AuthContext";
 import { useFeatureChecker } from "@/hooks/useFeature";
@@ -163,9 +161,6 @@ const DashboardPage = () => {
   const [dailyProductClaims, setDailyProductClaims] = useState<DailyProductClaim[]>([]);
   const [loading, setLoading] = useState(true);
   const [sendingSummary, setSendingSummary] = useState(false);
-  const [thunderInfo, setThunderInfo] = useState<any>(null);
-  const [thunderLoading, setThunderLoading] = useState(false);
-  const [thunderHistory, setThunderHistory] = useState<{ date: string; used: number; remaining: number }[]>([]);
   const [topUpBreakdown, setTopUpBreakdown] = useState<TopUpBreakdown>({
     bank: { count: 0, total: 0 }, truewallet: { count: 0, total: 0 },
     voucher: { count: 0, total: 0 }, giftcode: { count: 0, total: 0 },
@@ -183,23 +178,21 @@ const DashboardPage = () => {
   const [showStockDetail, toggleStockDetail, setStockOpen] = useCollapsible("dash-stockdetail", true);
   const [showRoles, toggleRoles, setRolesOpen] = useCollapsible("dash-roles", true);
   const [showRecent, toggleRecent, setRecentOpen] = useCollapsible("dash-recent", true);
-  const [showThunder, toggleThunder, setThunderOpen] = useCollapsible("dash-thunder", true);
   const [showWheel, toggleWheel] = useCollapsible("dash-wheel", true);
   const [showSettings, toggleSettings, setSettingsOpen] = useCollapsible("dash-settings", false);
 
-  const collapseAll = () => { setPurchaseAnalyticsOpen(false); setLowStockOpen(false); setRevenueOpen(false); setChartsOpen(false); setStockOpen(false); setRolesOpen(false); setRecentOpen(false); setTopUpOpen(false); setProductBreakdownOpen(false); setDailyClaimsOpen(false); setThunderOpen(false); setSettingsOpen(false); };
-  const expandAll = () => { setPurchaseAnalyticsOpen(true); setLowStockOpen(true); setRevenueOpen(true); setChartsOpen(true); setStockOpen(true); setRolesOpen(true); setRecentOpen(true); setTopUpOpen(true); setProductBreakdownOpen(true); setDailyClaimsOpen(true); setThunderOpen(true); setSettingsOpen(true); };
+  const collapseAll = () => { setPurchaseAnalyticsOpen(false); setLowStockOpen(false); setRevenueOpen(false); setChartsOpen(false); setStockOpen(false); setRolesOpen(false); setRecentOpen(false); setTopUpOpen(false); setProductBreakdownOpen(false); setDailyClaimsOpen(false); setSettingsOpen(false); };
+  const expandAll = () => { setPurchaseAnalyticsOpen(true); setLowStockOpen(true); setRevenueOpen(true); setChartsOpen(true); setStockOpen(true); setRolesOpen(true); setRecentOpen(true); setTopUpOpen(true); setProductBreakdownOpen(true); setDailyClaimsOpen(true); setSettingsOpen(true); };
 
   const handleRefreshData = () => {
     invalidateCache(); // ล้างแคชทั้งหมด (รวม index-*, store-*, dash-*)
     setLoading(true);
     loadStats();
-    loadThunderInfo();
     toast.success("รีเฟรชข้อมูลทั้งหมดแล้ว");
   };
 
   const handleResetCollapsible = () => {
-    const keys = ["dash-topup", "dash-dailyclaims", "dash-productbreakdown", "dash-purchase-analytics", "dash-lowstock", "dash-revenue", "dash-charts", "dash-stockdetail", "dash-roles", "dash-recent", "dash-thunder", "dash-settings"];
+    const keys = ["dash-topup", "dash-dailyclaims", "dash-productbreakdown", "dash-purchase-analytics", "dash-lowstock", "dash-revenue", "dash-charts", "dash-stockdetail", "dash-roles", "dash-recent", "dash-settings"];
     keys.forEach(k => localStorage.removeItem(`collapsible-${k}`));
     expandAll();
     toast.success("รีเซ็ตการแสดงผลแล้ว");
@@ -209,89 +202,12 @@ const DashboardPage = () => {
   const canSeeRecentKeys = hasFeature("dash.recent_keys");
 
 
-  const sendThunderLowQuotaWebhook = async (remaining: number, max: number, used: number) => {
-    // Only send once per day
-    const today = toThaiDateKey();
-    const sentKey = `thunder-low-quota-sent-${today}`;
-    if (localStorage.getItem(sentKey)) return;
-    try {
-      const { sendWebhook } = await import("@/lib/webhookSender");
-      await sendWebhook(settings, "lowStock", [{
-        title: '⚡ โควต้า Thunder API เหลือน้อย!',
-        color: 0xff3333,
-        fields: [
-          { name: '📊 ใช้ไป', value: `${used.toLocaleString()} / ${max.toLocaleString()}`, inline: true },
-          { name: '⚠️ คงเหลือ', value: `${remaining.toLocaleString()} ครั้ง`, inline: true },
-          { name: '📈 เปอร์เซ็นต์', value: `${((used / max) * 100).toFixed(1)}%`, inline: true },
-        ],
-        footer: { text: settings.brandName || 'HightXClient' },
-        timestamp: new Date().toISOString(),
-      }]);
-      localStorage.setItem(sentKey, '1');
-    } catch (e) {
-      console.error('Failed to send Thunder quota webhook:', e);
-    }
-  };
-
-  const saveThunderSnapshot = async (used: number, remaining: number | null) => {
-    const today = toThaiDateKey();
-    try {
-      await saveThunderUsage(today, used, remaining ?? 0);
-    } catch (e) {
-      console.error('Failed to save Thunder snapshot:', e);
-    }
-  };
-
-  const loadThunderHistory = async () => {
-    try {
-      const history = (await getThunderUsageHistory()).reverse();
-      setThunderHistory(history);
-    } catch (e) {
-      console.error('Failed to load Thunder history:', e);
-    }
-  };
-
-  const loadThunderInfo = async () => {
-    if (!hasLevel(profile?.role || "", "crew")) { setThunderInfo(null); return; } // thunder-info is team-only
-    // skip when Thunder isn't the active slip provider
-    if ((settings.slipProvider || 'thunder') !== 'thunder') { setThunderInfo(null); return; }
-    setThunderLoading(true);
-    try {
-      const { data, error } = await api.functions.invoke('thunder-info', {
-        body: {}, // SECURITY: API key is server-side only (Deno.env.THUNDER_API_KEY)
-      });
-      if (error) throw error;
-      if (data?.success) {
-        setThunderInfo(data.data);
-        const appQuota = data.data?.application?.quota;
-        if (appQuota) {
-          const used = appQuota.used ?? 0;
-          const max = appQuota.max;
-          const remaining = appQuota.remaining;
-          // Save daily snapshot
-          await saveThunderSnapshot(used, remaining);
-          // Discord alert if low
-          if (remaining !== null && remaining !== undefined && remaining < (settings.thunderQuotaThreshold || 100) && max) {
-            await sendThunderLowQuotaWebhook(remaining, max, used);
-          }
-        }
-        await loadThunderHistory();
-      } else {
-        setThunderInfo(null);
-      }
-    } catch (err) {
-      console.error('Failed to load Thunder info:', err);
-    } finally {
-      setThunderLoading(false);
-    }
-  };
-
   // Auto-refresh every 60 seconds
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
 
   useEffect(() => {
-    if (user) { loadStats(); loadThunderInfo(); }
+    if (user) loadStats();
   }, [user, profile]);
 
   // Each refresh pages through every key / top-up, so it is skipped while the
@@ -953,27 +869,6 @@ const DashboardPage = () => {
               </div>
             )}
 
-            {/* Provider Quota — show only when Thunder is the active slip provider */}
-            {hasFeature("dash.thunder_quota") && (settings.slipProvider || 'thunder') === 'thunder' && (
-              <div className="mb-3">
-                <CollapsibleSection title="โควต้า Thunder API" icon={<Zap size={18} />} isOpen={showThunder} onToggle={toggleThunder} glass>
-                  <Suspense fallback={<p className="text-sm text-muted-foreground text-center py-4">กำลังโหลด...</p>}>
-                    <DashboardThunderQuota
-                      thunderInfo={thunderInfo}
-                      thunderLoading={thunderLoading}
-                      thunderHistory={thunderHistory}
-                      threshold={settings.thunderQuotaThreshold || 100}
-                      onRefresh={loadThunderInfo}
-                    />
-                  </Suspense>
-                </CollapsibleSection>
-              </div>
-            )}
-            {hasFeature("dash.thunder_quota") && (settings.slipProvider || 'thunder') !== 'thunder' && (
-              <div className="mb-3 glass-card text-center text-sm text-muted-foreground py-3">
-                กำลังใช้ผู้ให้บริการตรวจสลิป: <strong className="text-foreground">{(settings.slipProvider || 'thunder').toUpperCase()}</strong> — ระบบนี้ไม่รองรับการแสดงโควต้า
-              </div>
-            )}
             {hasFeature("dash.wheel_activity") && (
               <div className="mb-3">
                 <CollapsibleSection title="กิจกรรมวงล้อ (Wheel)" icon={<RotateCcw size={18} />} isOpen={showWheel} onToggle={toggleWheel} glass>
@@ -1252,10 +1147,6 @@ const DashboardPage = () => {
                       <div>
                         <p className="text-muted-foreground">แจ้งเตือนสต็อกต่ำ</p>
                         <p className="font-semibold text-foreground">≤ {settings.lowStockThreshold || 5} คีย์</p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">แจ้งเตือนโควต้า Thunder</p>
-                        <p className="font-semibold text-foreground">≤ {settings.thunderQuotaThreshold || 100} ครั้ง</p>
                       </div>
                     </div>
                   </div>

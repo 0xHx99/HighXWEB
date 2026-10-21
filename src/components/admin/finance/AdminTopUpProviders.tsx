@@ -4,28 +4,26 @@ import { patchSettings } from "@/lib/db";
 import { api, getAccessToken } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  Save, Plug, Loader2, Eye, EyeOff, Zap, Wallet,
+  Save, Plug, Loader2, Eye, EyeOff, Wallet,
   CheckCircle2, XCircle, KeyRound, Radio,
 } from "lucide-react";
 
 
+// PlernPay is the only payment provider (slip verification was removed).
 interface ProviderCreds {
-  thunder: { apiKey: string; enabled: boolean };
   plernpay: { clientId: string; clientSecret: string; enabled: boolean };
 }
 
 const DEFAULT: ProviderCreds = {
-  thunder: { apiKey: "", enabled: true },
-  plernpay: { clientId: "", clientSecret: "", enabled: false },
+  plernpay: { clientId: "", clientSecret: "", enabled: true },
 };
 
 type ProviderKey = keyof ProviderCreds;
 
 const META: Record<ProviderKey, {
-  name: string; tag: string; color: string; icon: typeof Zap;
+  name: string; tag: string; color: string; icon: typeof Wallet;
   desc: string; docs?: string;
 }> = {
-  thunder: { name: "Thunder", tag: "ตรวจสลิปธนาคาร + TrueWallet (รูป)", color: "from-amber-500 to-orange-500", icon: Zap, desc: "API ตรวจสอบสลิปด้วยรูปภาพ พร้อม Whitelist บัญชี (บังคับตรวจปลายทาง)", docs: "https://document.thunder.in.th" },
   plernpay: { name: "PlernPay", tag: "Payment Gateway (สร้าง QR + auto verify)", color: "from-violet-500 to-fuchsia-500", icon: Wallet, desc: "สร้าง PromptPay QR ให้ลูกค้าสแกน — ระบบยืนยันการชำระอัตโนมัติผ่าน webhook" },
 };
 
@@ -48,12 +46,9 @@ export default function AdminTopUpProviders() {
 
   const saveConfig = async (next: ProviderCreds) => {
     const idToken = await getIdToken();
-    // Persist only supported providers (thunder + plernpay). Clear legacy fields.
+    // The server keeps only supported providers, so old slip-verifier keys are dropped on save.
     const payload = {
-      thunder: next.thunder,
-      plernpay: next.plernpay,
-      rdcw: { clientId: "", clientSecret: "", enabled: false },
-      slip2go: { apiKey: "", enabled: false },
+      plernpay: { ...next.plernpay, enabled: true },
       truewallet: { apiUrl: "", enabled: false },
     };
     const { data, error } = await api.functions.invoke("topup-qr", {
@@ -62,13 +57,8 @@ export default function AdminTopUpProviders() {
     if (error) throw new Error(error.message);
     if (!data?.success) throw new Error(data?.error || "save failed");
     try {
-      await patchSettings({
-        slipProvider: "thunder",
-        truewalletProvider: "thunder",
-        topUp: { qrProvider: "plernpay" },
-      });
+      await patchSettings({ topUp: { qrProvider: "plernpay" } });
     } catch (e) { console.warn("sync settings failed", e); }
-    api.functions.invoke("verify-slip", { body: { action: "invalidate_cache", idToken } }).catch(() => {});
   };
 
   const reload = async () => {
@@ -82,7 +72,6 @@ export default function AdminTopUpProviders() {
       if (data?.success) {
         const d = (data.config || {}) as Partial<ProviderCreds>;
         setCreds({
-          thunder: { ...DEFAULT.thunder, ...(d.thunder || {}), enabled: true },
           plernpay: { ...DEFAULT.plernpay, ...(d.plernpay || {}) },
         });
       } else {
@@ -102,18 +91,12 @@ export default function AdminTopUpProviders() {
     setCreds(prev => ({ ...prev, [k]: { ...prev[k], ...patch } }));
   };
 
-  const toggleEnabled = (k: ProviderKey) => {
-    // Thunder is always on (single slip verifier)
-    if (k === "thunder") return;
-    setCreds(prev => ({ ...prev, [k]: { ...prev[k], enabled: !prev[k].enabled } }));
-  };
-
   const handleSave = async () => {
     setSaving(true);
     try {
       await saveConfig(creds);
       toast.success("บันทึกค่า API Providers สำเร็จ");
-      if (!creds.thunder.apiKey.trim()) toast.warning("ลบ Thunder API Key แล้ว — ระบบตรวจสลิปจะใช้งานไม่ได้จนกว่าจะใส่ Key ใหม่");
+      if (!creds.plernpay.clientId.trim() || !creds.plernpay.clientSecret.trim()) toast.warning("ยังไม่มี PlernPay Client ID/Secret — ระบบเติมเงิน QR จะใช้งานไม่ได้จนกว่าจะกรอก");
     } catch (e: any) {
       toast.error("บันทึกไม่สำเร็จ: " + (e?.message || e));
     } finally {
@@ -183,10 +166,6 @@ export default function AdminTopUpProviders() {
 
   const cards: { key: ProviderKey; fields: React.ReactNode }[] = [
     {
-      key: "thunder",
-      fields: renderField("thunder", "apiKey", "API Key", true, creds.thunder.apiKey, (v) => update("thunder", { apiKey: v }), "Bearer token จาก Thunder dashboard"),
-    },
-    {
       key: "plernpay",
       fields: (
         <div className="space-y-2">
@@ -205,7 +184,7 @@ export default function AdminTopUpProviders() {
             <KeyRound size={16} className="text-primary" /> API Providers — ตั้งค่า Credentials
           </h3>
           <p className="text-xs text-muted-foreground mt-1">
-            ใช้เฉพาะ <strong className="text-amber-500">Thunder</strong> (ตรวจสลิป) และ <strong className="text-violet-500">PlernPay</strong> (Payment Gateway) — ระบบซองอั่งเปาใช้ tw-angpao ไม่ต้องตั้งค่า API
+            ใช้เฉพาะ <strong className="text-violet-500">PlernPay</strong> (Payment Gateway) — ระบบซองอั่งเปาใช้ tw-angpao ไม่ต้องตั้งค่า API
           </p>
         </div>
         <div className="flex gap-2">
@@ -223,11 +202,9 @@ export default function AdminTopUpProviders() {
 
 
 
-      <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/20">
-        <Radio size={13} className="text-amber-500 shrink-0" />
+      <div className="flex items-center gap-2 p-2.5 rounded-xl bg-violet-500/5 border border-violet-500/20">
+        <Radio size={13} className="text-violet-500 shrink-0" />
         <p className="text-[10px] text-muted-foreground">
-          <strong className="text-amber-500">Thunder</strong>: ใช้สำหรับตรวจสลิปธนาคาร + TrueWallet ทั้งหมด (มีระบบตรวจปลายทางบังคับ)
-          <br />
           <strong className="text-violet-500">PlernPay</strong>: ใช้สร้าง QR PromptPay อัตโนมัติ (ลูกค้าสแกน → เครดิตอัตโนมัติผ่าน webhook)
         </p>
       </div>
@@ -237,15 +214,14 @@ export default function AdminTopUpProviders() {
           const m = META[key];
           const Icon = m.icon;
           const result = results[key];
-          const isThunder = key === "thunder";
-          // Thunder has no on/off switch: an empty (cleared) key is what turns it off.
-          const thunderCleared = isThunder && !creds.thunder.apiKey.trim();
+          // No on/off switch: missing credentials are what turn QR top-up off.
+          const notConfigured = !creds[key].clientId.trim() || !creds[key].clientSecret.trim();
           return (
             <motion.div
               key={key}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              className={`relative rounded-2xl border overflow-hidden transition-all ${creds[key].enabled ? "border-border/40 bg-card/80" : "border-border/20 bg-muted/20 opacity-75"}`}
+              className={`relative rounded-2xl border overflow-hidden transition-all ${notConfigured ? "border-border/20 bg-muted/20" : "border-border/40 bg-card/80"}`}
             >
               <div className={`h-1 w-full bg-gradient-to-r ${m.color}`} />
               <div className="p-4 space-y-3">
@@ -257,29 +233,26 @@ export default function AdminTopUpProviders() {
                     <div className="min-w-0">
                       <h4 className="text-sm font-bold text-foreground truncate flex items-center gap-1.5">
                         {m.name}
-                        {thunderCleared ? (
+                        {notConfigured ? (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30">
                             ยังไม่ได้ตั้งค่า
                           </span>
-                        ) : creds[key].enabled && (
+                        ) : (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
-                            {isThunder ? "บังคับใช้" : "กำลังใช้งาน"}
+                            กำลังใช้งาน
                           </span>
                         )}
                       </h4>
                       <p className="text-[10px] text-muted-foreground truncate">{m.tag}</p>
                     </div>
                   </div>
-                  {!isThunder && (
-                    <div className={`toggle-slider scale-75 ${creds[key].enabled ? "toggle-active" : ""}`} onClick={() => toggleEnabled(key)} />
-                  )}
                 </div>
 
                 <p className="text-[10px] text-muted-foreground/80 leading-relaxed">{m.desc}</p>
 
                 {fields}
-                {thunderCleared && (
-                  <p className="text-[10px] text-amber-500">ไม่มี API Key — เมื่อบันทึก การตรวจสลิปธนาคาร/TrueWallet จะปิดใช้งาน (รวมถึง Key สำรองใน env)</p>
+                {notConfigured && (
+                  <p className="text-[10px] text-amber-500">ไม่มี Client ID/Secret — เมื่อบันทึก ระบบเติมเงิน QR จะปิดใช้งาน (รวมถึงค่าสำรองใน env)</p>
                 )}
 
                 <div className="flex items-center justify-between gap-2 pt-1">

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Wifi, Database, Zap } from "lucide-react";
+import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Activity, Clock, Wifi, Database, Wallet } from "lucide-react";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import { api } from "@/lib/api";
 import { useLayoutConfig } from "@/hooks/useLayoutConfig";
@@ -28,7 +28,7 @@ const statusConfig = {
 
 const serviceIcons: Record<string, typeof Activity> = {
   "D1 Database": Database,
-  "Thunder API": Zap,
+  "PlernPay": Wallet,
   "API (Cloudflare)": Wifi,
 };
 

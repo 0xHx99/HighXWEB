@@ -55,34 +55,40 @@ describe("security headers", () => {
 
 // ── 2. QR top-up hold window ─────────────────────────────────────────────────
 describe("QR top-up 15-minute hold", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     ({ sql, d1 } = freshDb());
-    env();
+    env({ PLERNPAY_CLIENT_ID: "id", PLERNPAY_CLIENT_SECRET: "sec" });
     addUser(sql, "u1", { balance: 0 });
     addUser(sql, "u2", { balance: 0 });
+    // PlernPay issues each QR (a fresh ref per create) and reports it still unpaid.
+    let n = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).endsWith("/v1/topup/create")
+      ? new Response(JSON.stringify({ qr_code: `000201-${++n}`, ref: `PP-NEW-${n}` }), { status: 200 })
+      : new Response(JSON.stringify({ status: "pending" }), { status: 200 })));
+    await qr(null, { action: "invalidate_cache" });
   });
   const qr = (uid: string | null, body: Record<string, unknown>) => enveloped(topupQr, `http://x/api/topup-qr?action=${body.action}`, uid, body);
   const session = (ref: string) => sql.prepare("SELECT * FROM qr_top_up_sessions WHERE id = ?").get(ref) as Record<string, any>;
   const balance = (uid: string) => Number((sql.prepare("SELECT balance FROM wallets WHERE user_id = ?").get(uid) as any)?.balance ?? 0);
 
   it("creates a pending session that expires 15 minutes out, and hands the same QR back while open", async () => {
-    const a = await qr("u1", { action: "create", provider: "promptpay", amount: 100, promptpayTarget: "0812345678" });
+    const a = await qr("u1", { action: "create", amount: 100 });
     expect(a.body.success).toBe(true);
     const ms = Date.parse(a.body.data.expiresAt) - Date.now();
     expect(ms).toBeGreaterThan(14 * 60_000);
     expect(ms).toBeLessThanOrEqual(15 * 60_000);
     expect(session(a.body.data.reference).status).toBe("pending");
 
-    const again = await qr("u1", { action: "create", provider: "promptpay", amount: 100, promptpayTarget: "0812345678" });
+    const again = await qr("u1", { action: "create", amount: 100 });
     expect(again.body.data.reference).toBe(a.body.data.reference);
     expect(again.body.data.reused).toBe(true);
     // A different amount is a different invoice.
-    const other = await qr("u1", { action: "create", provider: "promptpay", amount: 200, promptpayTarget: "0812345678" });
+    const other = await qr("u1", { action: "create", amount: 200 });
     expect(other.body.data.reference).not.toBe(a.body.data.reference);
   });
 
   it("cancel: owner only, closes the session", async () => {
-    const { body } = await qr("u1", { action: "create", provider: "promptpay", amount: 50, promptpayTarget: "0812345678" });
+    const { body } = await qr("u1", { action: "create", amount: 50 });
     const ref = body.data.reference;
     expect((await qr("u2", { action: "cancel", reference: ref })).body.error.code).toBe("FORBIDDEN");
     expect((await qr("u1", { action: "cancel", reference: ref })).body.data.status).toBe("cancelled");
@@ -107,7 +113,6 @@ describe("QR top-up 15-minute hold", () => {
   });
 
   it("a PlernPay payment confirmed after the window is still credited (webhook), exactly once", async () => {
-    env({ PLERNPAY_CLIENT_ID: "id", PLERNPAY_CLIENT_SECRET: "sec" });
     sql.prepare("INSERT INTO qr_top_up_sessions (id, user_id, amount, provider, status, qr_payload, provider_ref, expires_at) VALUES ('PP-1', 'u1', 150, 'plernpay', 'expired', 'x', 'ref-1', ?)")
       .run(new Date(Date.now() - 120_000).toISOString());
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "confirmed" }), { status: 200 })));
